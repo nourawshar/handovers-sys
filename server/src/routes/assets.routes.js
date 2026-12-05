@@ -427,9 +427,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const b = req.body;
     const defs = await svc.fieldDefsFor(b.categoryId);
-    if (!defs) throw badRequest('categoryId does not exist');
-    if (!defs.category.isActive) throw badRequest('Category is deactivated');
-    if (b.roomId && !(await prisma.room.findUnique({ where: { id: b.roomId } }))) throw badRequest('roomId does not exist');
+    if (!defs) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
+    if (!defs.category.isActive) throw badRequest('Category is deactivated', [{ path: 'categoryId', message: 'Category is deactivated' }]);
+    // Phase 10 C1: an unknown room must not reach the foreign key (raw uuid / FK 409) — name it.
+    if (b.roomId && !(await prisma.room.findUnique({ where: { id: b.roomId }, select: { id: true } })))
+      throw badRequest('Room not found', [{ path: 'roomId', message: 'Room not found' }]);
     const entries = svc.resolveCustomFields(defs.fields, b.customFields, { partial: false });
 
     const asset = await prisma.$transaction(async (tx) => {
@@ -470,12 +472,14 @@ router.patch(
     const activeItem = await prisma.assignmentItem.findFirst({ where: { assetId: id, isActive: true }, select: { id: true } });
     if (activeItem && (scalar.status || scalar.condition === 'DISPOSED' || scalar.categoryId))
       throw conflict('Asset is part of an active assignment; return it before changing status, category or disposing it');
-    if (scalar.roomId && !(await prisma.room.findUnique({ where: { id: scalar.roomId } }))) throw badRequest('roomId does not exist');
+    if (scalar.roomId && !(await prisma.room.findUnique({ where: { id: scalar.roomId }, select: { id: true } })))
+      throw badRequest('Room not found', [{ path: 'roomId', message: 'Room not found' }]);
 
     const targetCategory = scalar.categoryId ?? existing.categoryId;
     if (scalar.categoryId && scalar.categoryId !== existing.categoryId) {
       const nc = await prisma.assetCategory.findUnique({ where: { id: scalar.categoryId } });
-      if (!nc || !nc.isActive) throw badRequest('categoryId does not exist or is deactivated');
+      if (!nc) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
+      if (!nc.isActive) throw badRequest('Category is deactivated', [{ path: 'categoryId', message: 'Category is deactivated' }]);
     }
     const defs = await svc.fieldDefsFor(targetCategory);
     let entries = [];

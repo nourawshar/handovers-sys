@@ -136,13 +136,16 @@ async function assertPhonePartsValid(body, tx = prisma) {
 }
 
 /** Assert that none of the given account ids is currently bound to an ACTIVE assignment.
- * Throws 409 CONFLICT on the first offender (dual-active guard for accounts, §7.6).
+ * Throws 409 CONFLICT on the first offender (dual-active guard for accounts, §7.6). The conflict carries
+ * `details: [{ path, message, assignmentCode }]` (Phase 10 C9) so the wizard can highlight the field that
+ * names the taken account (`path` is the request field, e.g. `bitrixAccountId`).
  * NOTE: This only checks actual account IDs (Bitrix). WhatsApp identifiers (wa1:/wa2:)
  * are checked separately by the route handler because they are not UUIDs.
  * @param {string[]} accountIds - Actual account IDs (UUIDs)
  * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ * @param {string} [path] request field the ids come from — reported in `details`
  */
-async function assertAccountsFree(accountIds, tx = prisma) {
+async function assertAccountsFree(accountIds, tx = prisma, path = 'bitrixAccountId') {
   const unique = [...new Set(accountIds.filter(Boolean))];
   if (!unique.length) return;
   const used = await tx.account.findFirst({
@@ -150,8 +153,112 @@ async function assertAccountsFree(accountIds, tx = prisma) {
     select: { id: true, identifier: true, currentAssignment: { select: { assignmentCode: true, status: true } } },
   });
   if (used) {
-    throw conflict(`Account "${used.identifier}" is already in use by assignment ${used.currentAssignment?.assignmentCode ?? '(unknown)'}`);
+    const assignmentCode = used.currentAssignment?.assignmentCode ?? null;
+    const message = `Account "${used.identifier}" is already in use by assignment ${assignmentCode ?? '(unknown)'}`;
+    throw conflict(message, [{ path, message, assignmentCode }]);
   }
+}
+
+/** The request fields that carry a WhatsApp backup e-mail, in report order. */
+const BACKUP_EMAIL_SLOTS = ['wa1BackupEmail', 'wa2BackupEmail'];
+
+/** Assert that the backup e-mail(s) of a phone handover are not already taken (Phase 10 C9): a
+ * `wa1BackupEmail` / `wa2BackupEmail` must not be the backup address of another ACTIVE assignment, and it must not
+ * be the identifier of a WHATSAPP account that an ACTIVE assignment currently holds. Before this the only
+ * double-booking guard was the Bitrix account / phone numbers, so one Gmail address could back two live handovers.
+ *
+ * Addresses are compared trimmed + case-insensitively (the same rule the accounts list uses for `backupInUse`).
+ * Concurrent handovers naming the same address serialise on an advisory lock, so the loser sees the winner's
+ * committed row instead of both passing the check. Throws 409 with
+ * `details: [{ path: 'wa1BackupEmail'|'wa2BackupEmail', message, assignmentCode }]`.
+ * @param {{ wa1BackupEmail?: string|null, wa2BackupEmail?: string|null }} body
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ */
+async function assertBackupEmailFree(body, tx = prisma) {
+  const wanted = BACKUP_EMAIL_SLOTS
+    .map((path) => ({ path, email: typeof body[path] === 'string' ? body[path].trim() : '' }))
+    .filter((slot) => slot.email);
+  if (!wanted.length) return;
+  await lockKeys(tx, 'handover-backup-email', wanted.map((slot) => slot.email.toLowerCase()));
+
+  const live = { status: 'ACTIVE' };
+  const sameEmail = wanted.flatMap(({ email }) => [
+    { wa1BackupEmail: { equals: email, mode: 'insensitive' } },
+    { wa2BackupEmail: { equals: email, mode: 'insensitive' } },
+  ]);
+
+  // 1) The address is the WhatsApp backup of another ACTIVE phone assignment.
+  const details = await tx.phoneAssignmentDetail.findMany({
+    where: { assignment: live, OR: sameEmail },
+    select: { wa1BackupEmail: true, wa2BackupEmail: true, assignment: { select: { assignmentCode: true } } },
+  });
+  for (const { path, email } of wanted) {
+    const hit = details.find((d) => [d.wa1BackupEmail, d.wa2BackupEmail].some((v) => typeof v === 'string' && v.trim().toLowerCase() === email.toLowerCase()));
+    if (hit) {
+      const assignmentCode = hit.assignment.assignmentCode;
+      const message = `Backup email "${email}" is already used by assignment ${assignmentCode}`;
+      throw conflict(message, [{ path, message, assignmentCode }]);
+    }
+  }
+
+  // 2) The address is the identifier of a WhatsApp ACCOUNT an ACTIVE assignment holds (the account is bound, so
+  //    reusing its login as somebody else's backup address would double-book it).
+  const account = await tx.account.findFirst({
+    where: { kind: 'WHATSAPP', currentAssignment: live, OR: wanted.map(({ email }) => ({ identifier: { equals: email, mode: 'insensitive' } })) },
+    select: { identifier: true, currentAssignment: { select: { assignmentCode: true } } },
+  });
+  if (account) {
+    const assignmentCode = account.currentAssignment?.assignmentCode ?? null;
+    const slot = wanted.find(({ email }) => email.toLowerCase() === account.identifier.trim().toLowerCase()) ?? wanted[0];
+    const message = `Backup email "${slot.email}" is the identifier of a WhatsApp account already in use by assignment ${assignmentCode ?? '(unknown)'}`;
+    throw conflict(message, [{ path: slot.path, message, assignmentCode }]);
+  }
+}
+
+/** DepartmentTeam.type of the call-center department — the flag the API exposes per department (`isCallCenter` on the
+ * client is derived from it). The name is NOT the flag: a renamed call-center department keeps the type. */
+const CALL_CENTER_DEPARTMENT = 'CALLCENTER';
+
+/**
+ * Phase 10 C5 — a Call Center employee may only be handed assets at a NAMED seat (a work identity): without one the
+ * handover is silently recorded in the employee's real name and drops out of the seat tracking. The seat-name rule
+ * also cannot be left to the client's department dropdown (a Call Center employee assigned under an IT department
+ * used to skip it), so the server judges it from the employee record.
+ *
+ * The department the handover happens under is the caller's override when the request declares one
+ * (`departmentTeamId`), else the employee's own department. The seat is required when that department is the call
+ * center one. A deliberate override to a non-call-center department lifts the requirement.
+ *
+ * A request is only judged when it DECLARES how it is scoped — a `departmentTeamId` override, or an explicit
+ * `workIdentity: null` ("looked, there is no seat"). A request that says nothing keeps the pre-Phase-10 behaviour:
+ * every existing client (and the whole Phase 1–9 suite) creates call-center handovers without a seat. The Phase 10
+ * wizard is the client that opts in; see the BE-1 handoff note about `assignments.routes.js` (the strict bodies there
+ * do not accept `departmentTeamId` yet, so today the wizard's marker is `workIdentity: null`).
+ *
+ * @param {{ employeeId: string, workIdentityId?: string|null, workIdentity?: { name?: string }|null, departmentTeamId?: string|null }} body
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ */
+async function assertSeatNameAvailable(body, tx = prisma) {
+  const hasSeat = Boolean(body.workIdentityId) || Boolean(String(body.workIdentity?.name ?? '').trim());
+  if (hasSeat) return;
+  const declaresNoSeat = Object.prototype.hasOwnProperty.call(body, 'workIdentity') && body.workIdentity == null;
+  if (!body.departmentTeamId && !declaresNoSeat) return; // nothing declared — old client, old behaviour
+
+  const employee = await tx.employee.findUnique({
+    where: { id: body.employeeId },
+    select: { fullName: true, departmentTeam: { select: { id: true, name: true, type: true } } },
+  });
+  if (!employee) throw badRequest('employeeId does not exist');
+
+  let department = employee.departmentTeam;
+  if (body.departmentTeamId && body.departmentTeamId !== department?.id) {
+    department = await tx.departmentTeam.findUnique({ where: { id: body.departmentTeamId }, select: { id: true, name: true, type: true } });
+    if (!department) throw badRequest('departmentTeamId does not exist');
+  }
+  if (department?.type !== CALL_CENTER_DEPARTMENT) return; // a non-call-center department (the override) needs no seat
+
+  const message = `This employee is in the Call Center — a seat name is required (${employee.fullName})`;
+  throw badRequest(message, [{ path: 'workIdentity.name', message }]);
 }
 
 /** Assert that the given IMEI is not already assigned to an ACTIVE phone assignment.
@@ -346,6 +453,10 @@ async function resolveWorkIdentity({ name, departmentTeamId, roomId }, tx = pris
   const n = String(name ?? '').trim();
   if (!n) throw badRequest('workIdentity.name is required');
   if (roomId) {
+    // Phase 10 C1: an unknown room would otherwise surface as a raw foreign-key 409 from the upsert.
+    if (!(await tx.room.findUnique({ where: { id: roomId }, select: { id: true } }))) {
+      throw badRequest('Room not found', [{ path: 'roomId', message: 'Room not found' }]);
+    }
     // Call-center seat: unique index @unique([name, roomId]) matches exactly.
     return tx.workIdentity.upsert({
       where: { name_roomId: { name: n, roomId } },
@@ -418,6 +529,9 @@ async function createPhoneAssignment(body, userId) {
   const phoneNumbers = [sim1Number, sim2Number, wa1PhoneNumber, wa2PhoneNumber];
 
   return prisma.$transaction(async (tx) => {
+    // Phase 10 C5: a Call Center employee needs a named seat (checked before anything is written).
+    await assertSeatNameAvailable(body, tx);
+
     // workIdentityId (legacy) takes precedence; otherwise upsert the seat on-the-fly.
     const wid = workIdentityId ?? (workIdentity && (await resolveWorkIdentity(workIdentity, tx)).id);
 
@@ -438,10 +552,11 @@ async function createPhoneAssignment(body, userId) {
     // SIM / charger ids must exist and be of the right category (400, not a FK 409) — QA F-10.
     await assertPhonePartsValid({ sim1AssetId, sim2AssetId, chargerCableAssetId, chargerAdapterAssetId }, tx);
 
-    // Dual-use guards: assets (status/holder/active item), IMEI, accounts, phone numbers.
+    // Dual-use guards: assets (status/holder/active item), IMEI, accounts, backup e-mails, phone numbers.
     await assertAssetsFree(assetIds, tx);
     await assertImeiFree(imei ?? assetImei, tx);
     await assertAccountsFree(accountIds, tx);
+    await assertBackupEmailFree(body, tx);
     await assertNumbersFree(phoneNumbers, tx);
 
     // Handover condition of the phone and of every part (R4): the submitted value, else the asset's current one.
@@ -677,6 +792,9 @@ async function createGenericAssignment(body, userId) {
   }
 
   return prisma.$transaction(async (tx) => {
+    // Phase 10 C5: a Call Center employee needs a named seat (checked before anything is written).
+    await assertSeatNameAvailable(body, tx);
+
     // The PRIMARY asset must exist and must NOT be a Phones-category asset.
     const asset = await tx.asset.findUnique({
       where: { id: assetId },
@@ -760,6 +878,8 @@ module.exports = {
   nextAssignmentCode,
   assertAssetsFree,
   assertAccountsFree,
+  assertBackupEmailFree,
+  assertSeatNameAvailable,
   assertImeiFree,
   assertNumbersFree,
   assertPhonePartsValid,

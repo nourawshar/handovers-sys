@@ -9,7 +9,7 @@ import { CONDITIONS } from '@/api/types'
 import { useDebounce } from '@/lib/useDebounce'
 import { fmtDate, titleCase } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
-import { WorkIdentityFields, type WorkIdentityValue } from './WorkIdentityFields'
+import { WorkIdentityFields, workIdentityFromEmployee, workIdentityIsCallCenter, type WorkIdentityValue } from './WorkIdentityFields'
 
 /** Non-phone asset types assignable via /assignments/generic (CHANGE 1, BE-5 + computers BE-18/CHANGE 3). */
 export const GENERIC_ASSET_TYPES = ['LAPTOP', 'PRINTER', 'SIM', 'GENERAL', 'COMPUTERS', 'MONITORS', 'MOUSE', 'KEYBOARDS', 'HEADPHONES'] as const
@@ -82,19 +82,10 @@ export function validateGenericStep(schema: z.ZodTypeAny, draft: GenericDraft): 
 
 export function buildGenericPayload(draft: GenericDraft, isCallCenter: boolean): GenericAssignmentPayload {
   const wi = draft.workIdentity
-  // Non-call-center identities use the employee's real name — no work identity is sent.
-  const workIdentity: WorkIdentityInput | undefined = isCallCenter
-    ? {
-        name: wi.name.trim(),
-        departmentTeamId: wi.departmentTeamId || null,
-        roomId: wi.roomId || null,
-      }
-    : undefined
-  return {
+  const payload: GenericAssignmentPayload = {
     type: draft.type as string,
     employeeId: draft.employeeId,
     workIdentityId: undefined,
-    workIdentity,
     assetId: draft.assetId,
     accessoryAssetIds: draft.accessories.length ? draft.accessories.map((a) => a.id) : undefined,
     accessoryConditions: draft.accessories.length ? draft.accessories.map((a) => ({ assetId: a.id, condition: a.chosenCondition })) : undefined,
@@ -102,6 +93,22 @@ export function buildGenericPayload(draft: GenericDraft, isCallCenter: boolean):
     expectedReturnAt: draft.expectedReturnAt || null,
     notes: draft.notes || null,
   }
+  if (isCallCenter) {
+    // C5 — the effective department/room: the employee's own ids while the identity is locked to the
+    // record, the operator's overridden ids once unlocked. Empty strings are never sent (the API
+    // validates them as UUIDs); an id is simply omitted when there is none.
+    payload.workIdentity = {
+      name: wi.name.trim(),
+      ...(wi.departmentTeamId ? { departmentTeamId: wi.departmentTeamId } : {}),
+      ...(wi.roomId ? { roomId: wi.roomId } : {}),
+    }
+  } else {
+    // C5/BE-1 — an explicit `workIdentity: null` tells the server "this handover declares no seat", which
+    // is what lets it enforce the seat rule for a Call Center employee. types.ts still types the field as
+    // `WorkIdentityInput | undefined`, so the null goes in through one documented cast.
+    ;(payload as { workIdentity?: WorkIdentityInput | null }).workIdentity = null
+  }
+  return payload
 }
 
 /** Conditions offered at handover (DISPOSED makes no sense for an asset going out — unless it already is the value). */
@@ -402,13 +409,35 @@ export default function GenericAssignPage() {
   const departments = useDepartments()
   const rooms = useRooms()
 
+  /** C5 — department & room are locked to the employee record until the operator clicks "Change". */
+  const [identityLocked, setIdentityLocked] = useState(true)
+  const employee = employees.data?.items.find((e) => e.id === draft.employeeId) ?? null
+  const isCallCenter = workIdentityIsCallCenter(draft.workIdentity, departments.data, employee)
+
+  const pickEmployee = (employeeId: string) => {
+    const emp = employees.data?.items.find((e) => e.id === employeeId)
+    setDraft({
+      ...draft,
+      employeeId,
+      // C5 — choosing an employee prefills BOTH department and room from their record and re-locks them.
+      workIdentity: { ...workIdentityFromEmployee(emp), name: employeeId === draft.employeeId ? draft.workIdentity.name : '' },
+    })
+    setIdentityLocked(true)
+    setErrors({})
+  }
+
   const next = () => {
     const e = validateGenericStep(stepSchemas[step], draft)
     if (step === 0) {
-      const dept = departments.data?.find((d) => d.id === draft.workIdentity.departmentTeamId)
-      if (dept?.type === 'CALLCENTER') {
+      if (!draft.workIdentity.departmentTeamId && employee) e['workIdentity.departmentTeamId'] = 'This employee has no department on their record — use “Change” and pick one'
+      // The seat block follows the EFFECTIVE department (record or unlocked override), C5.
+      if (isCallCenter) {
         if (!draft.workIdentity.name.trim()) e['workIdentity.name'] = 'Work identity name is required for call-center'
-        if (!draft.workIdentity.roomId) e['workIdentity.roomId'] = 'Select a room for call-center identity'
+        if (!draft.workIdentity.roomId) {
+          e['workIdentity.roomId'] = identityLocked
+            ? 'No room on the employee record — click “Change” and pick a room'
+            : 'Select a room for call-center identity'
+        }
       }
     }
     setErrors(e)
@@ -420,8 +449,6 @@ export default function GenericAssignPage() {
   const create = useCreateGenericAssignment()
 
   const submit = () => {
-    const dept = departments.data?.find((d) => d.id === draft.workIdentity.departmentTeamId)
-    const isCallCenter = dept?.type === 'CALLCENTER'
     create.mutate(buildGenericPayload(draft, isCallCenter), {
       onSuccess: async (assignment) => {
         const failed: string[] = []
@@ -467,7 +494,7 @@ export default function GenericAssignPage() {
               <SearchableSelect
                 options={(employees.data?.items ?? []).map((emp) => ({ value: emp.id, label: emp.fullName }))}
                 value={draft.employeeId}
-                onChange={(employeeId) => setDraft({ ...draft, employeeId })}
+                onChange={pickEmployee}
                 placeholder="Type to filter employees…"
                 selectPlaceholder="— select employee —"
               />
@@ -476,6 +503,9 @@ export default function GenericAssignPage() {
               value={draft.workIdentity}
               onChange={(patch) => setDraft({ ...draft, workIdentity: { ...draft.workIdentity, ...patch } })}
               errors={errors}
+              employee={employee}
+              locked={identityLocked}
+              onToggleLock={setIdentityLocked}
             />
           </div>
         )}
@@ -492,8 +522,10 @@ export default function GenericAssignPage() {
                 ))}
               </div>
             </Field>
-            <AssetPicker draft={draft} setDraft={setDraft} errors={errors} />
+            {/* C8 — accessories sit ABOVE the main-asset list (right under the asset-type choice) and stay
+                visible while the list below grows; the picked chips + per-item condition selects stay here. */}
             <AccessoryPicker draft={draft} setDraft={setDraft} />
+            <AssetPicker draft={draft} setDraft={setDraft} errors={errors} />
           </div>
         )}
 
@@ -520,9 +552,11 @@ export default function GenericAssignPage() {
             <h2 className="text-base font-semibold text-slate-900">Review the handover</h2>
             <dl className="divide-y divide-slate-100">
               {reviewRow('Employee', employees.data?.items.find((e) => e.id === draft.employeeId)?.fullName)}
-              {reviewRow('Work identity', draft.workIdentity.name)}
-              {reviewRow('Department', departments.data?.find((d) => d.id === draft.workIdentity.departmentTeamId)?.name)}
-              {reviewRow('Room', rooms.data?.find((r) => r.id === draft.workIdentity.roomId)?.code)}
+              {reviewRow('Work identity', isCallCenter
+                ? draft.workIdentity.name
+                : <span className="text-slate-500">Employee's real name (no seat)</span>)}
+              {reviewRow('Department', departments.data?.find((d) => d.id === draft.workIdentity.departmentTeamId)?.name ?? employee?.departmentTeam?.name)}
+              {reviewRow('Room', rooms.data?.find((r) => r.id === draft.workIdentity.roomId)?.code ?? employee?.room?.code)}
               {reviewRow('Asset type', draft.type && titleCase(draft.type))}
               {reviewRow('Asset', draft.assetInfo ? <span><span className="font-mono text-xs font-semibold">{draft.assetInfo.code}</span> · {draft.assetInfo.name}</span> : draft.assetId)}
               {reviewRow('Accessories', draft.accessories.length ? (

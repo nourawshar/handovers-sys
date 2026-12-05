@@ -4,12 +4,12 @@ import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X
 import { z } from 'zod'
 import { api } from '@/api/client'
 import { useAccounts, useAsset, useAssets, useCategories, useCreatePhoneAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
-import type { PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
+import type { Account, PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
 import { WA_VARIANTS } from '@/api/types'
 import { useDebounce } from '@/lib/useDebounce'
 import { fmtDate, titleCase } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
-import { WorkIdentityFields, type WorkIdentityValue } from '@/pages/assignments/WorkIdentityFields'
+import { WorkIdentityFields, workIdentityFromEmployee, workIdentityIsCallCenter, type WorkIdentityValue } from '@/pages/assignments/WorkIdentityFields'
 import { ConditionHint, handoverConditions } from '@/pages/assignments/GenericAssignPage'
 
 /* ------------------------------------------------------------------ */
@@ -158,18 +158,9 @@ export function buildPhonePayload(draft: WizardDraft, isCallCenter: boolean): Ph
   const useSim2 = hasSim && draft.includeSim2
   const w2 = draft.wa2
   const wi = draft.workIdentity
-  // Non-call-center identities use the employee's real name — no work identity is sent.
-  const workIdentity: WorkIdentityInput | undefined = isCallCenter
-    ? {
-        name: wi.name.trim(),
-        departmentTeamId: wi.departmentTeamId || null,
-        roomId: wi.roomId || null,
-      }
-    : undefined
-  return {
+  const payload: PhoneAssignmentPayload = {
     employeeId: draft.employeeId,
     workIdentityId: undefined,
-    workIdentity,
     phoneAssetId: draft.phoneAssetId,
     phoneCondition: draft.phoneCondition || undefined,
     imei: draft.imei || null,
@@ -201,11 +192,40 @@ export function buildPhonePayload(draft: WizardDraft, isCallCenter: boolean): Ph
     chargerAdapterAssetId: toStr(draft.chargerAdapterAssetId) ?? undefined,
     notes: toStr(draft.notes) ?? undefined,
   }
+  if (isCallCenter) {
+    // C5 — effective department/room: the employee's own ids while locked to the record, the operator's
+    // overridden ids once unlocked. Empty strings are never sent (the API validates them as UUIDs).
+    payload.workIdentity = {
+      name: wi.name.trim(),
+      ...(wi.departmentTeamId ? { departmentTeamId: wi.departmentTeamId } : {}),
+      ...(wi.roomId ? { roomId: wi.roomId } : {}),
+    }
+  } else {
+    // C5/BE-1 — explicit `workIdentity: null` = "this handover declares no seat", which lets the server
+    // enforce the seat rule for a Call Center employee (types.ts still omits null; one documented cast).
+    ;(payload as { workIdentity?: WorkIdentityInput | null }).workIdentity = null
+  }
+  return payload
 }
 
 /* ------------------------------------------------------------------ */
 /* Small presentational helpers                                        */
 /* ------------------------------------------------------------------ */
+
+/**
+ * C6 — Bitrix picker options: only accounts that are NOT bound to another active assignment.
+ * Taken and inactive accounts are HIDDEN (not shown disabled); the label is the account identifier.
+ */
+export const bitrixAccountOptions = (accounts?: Account[] | null): { value: string; label: string }[] =>
+  (accounts ?? [])
+    .filter((a) => !a.currentAssignmentId && a.isActive !== false)
+    .map((a) => ({ value: a.id, label: a.identifier || a.email || a.id }))
+
+/** C6 — WhatsApp backup-email options: same free-account rule, keyed by the email itself. */
+export const backupEmailOptions = (accounts?: Account[] | null): { value: string; label: string }[] =>
+  (accounts ?? [])
+    .filter((a) => !a.currentAssignmentId)
+    .map((a) => ({ value: a.email || a.identifier, label: a.email || a.identifier }))
 
 const STEP_TITLES = [
   'Employee & identity', 'Phone', 'SIM 1 + WhatsApp', 'SIM 2 + WhatsApp', 'Bitrix & chargers', 'Photos', 'Review',
@@ -398,6 +418,8 @@ export default function PhoneAssignPage() {
   const [draft, setDraft] = useState<WizardDraft>(emptyDraft)
   const [photos, setPhotos] = useState<PhotoPick[]>([])
   const [errors, setErrors] = useState<Record<string, string>>({})
+  /** C5 — department & room are locked to the employee record until the operator clicks "Change". */
+  const [identityLocked, setIdentityLocked] = useState(true)
 
   const employees = useEmployees({ pageSize: 100 })
   const departments = useDepartments()
@@ -423,10 +445,11 @@ export default function PhoneAssignPage() {
   const simCat = categories.data?.find((c) => !c.parentId && /sim/i.test(c.name))
   const sims = useAssets({ categoryId: simCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!simCat)
   const gmailBackups = useAccounts({ kind: 'GMAIL', isActive: true, pageSize: 100 })
-  const gmailOptions = (gmailBackups.data?.items ?? []).map((a) => ({
-    value: a.email || a.identifier,
-    label: a.email || a.identifier,
-  }))
+
+  /* C6 — only accounts that are not bound to another ACTIVE assignment may be picked. Used ones are
+     hidden (not shown disabled): the picker shows the identifier and nothing else. */
+  const bitrixOptions = bitrixAccountOptions(accounts.data?.items)
+  const gmailOptions = backupEmailOptions(gmailBackups.data?.items)
   const simNumber = (a: { customFields: Record<string, unknown> } | undefined): string => {
       const v = a?.customFields?.phone_number
       if (typeof v === 'string') return v
@@ -434,14 +457,33 @@ export default function PhoneAssignPage() {
       return ''
     }
 
+  const employee = employees.data?.items.find((e) => e.id === draft.employeeId) ?? null
+  const isCallCenter = workIdentityIsCallCenter(draft.workIdentity, departments.data, employee)
+
+  const pickEmployee = (employeeId: string) => {
+    const emp = employees.data?.items.find((e) => e.id === employeeId)
+    setDraft({
+      ...draft,
+      employeeId,
+      // C5 — choosing an employee prefills BOTH department and room from their record and re-locks them.
+      workIdentity: { ...workIdentityFromEmployee(emp), name: employeeId === draft.employeeId ? draft.workIdentity.name : '' },
+    })
+    setIdentityLocked(true)
+    setErrors({})
+  }
+
   const next = () => {
     const e = step === 2 ? validateSimStep(draft) : validateStep(stepSchemas[step], draft)
-    // Call-center identities require a work name + room (CHANGE 4).
+    // C5 — the seat block follows the EFFECTIVE department (employee record or unlocked override).
     if (step === 0) {
-      const dept = departments.data?.find((d) => d.id === draft.workIdentity.departmentTeamId)
-      if (dept?.type === 'CALLCENTER') {
+      if (!draft.workIdentity.departmentTeamId && employee) e['workIdentity.departmentTeamId'] = 'This employee has no department on their record — use “Change” and pick one'
+      if (isCallCenter) {
         if (!draft.workIdentity.name.trim()) e['workIdentity.name'] = 'Work identity name is required for call-center'
-        if (!draft.workIdentity.roomId) e['workIdentity.roomId'] = 'Select a room for call-center identity'
+        if (!draft.workIdentity.roomId) {
+          e['workIdentity.roomId'] = identityLocked
+            ? 'No room on the employee record — click “Change” and pick a room'
+            : 'Select a room for call-center identity'
+        }
       }
     }
     setErrors(e)
@@ -453,8 +495,6 @@ export default function PhoneAssignPage() {
   const create = useCreatePhoneAssignment()
 
   const submit = async () => {
-    const dept = departments.data?.find((d) => d.id === draft.workIdentity.departmentTeamId)
-    const isCallCenter = dept?.type === 'CALLCENTER'
     create.mutate(buildPhonePayload(draft, isCallCenter), {
       onSuccess: async (assignment) => {
         // Upload collected photos to the newly created assignment (contract §4.12 pattern).
@@ -506,7 +546,7 @@ export default function PhoneAssignPage() {
               <SearchableSelect
                 options={(employees.data?.items ?? []).map((emp) => ({ value: emp.id, label: emp.fullName }))}
                 value={draft.employeeId}
-                onChange={(employeeId) => setDraft({ ...draft, employeeId })}
+                onChange={pickEmployee}
                 placeholder="Type to filter employees…"
                 selectPlaceholder="— select employee —"
               />
@@ -515,9 +555,12 @@ export default function PhoneAssignPage() {
               value={draft.workIdentity}
               onChange={(patch) => setDraft({ ...draft, workIdentity: { ...draft.workIdentity, ...patch } })}
               errors={errors}
+              employee={employee}
+              locked={identityLocked}
+              onToggleLock={setIdentityLocked}
             />
-            {!rooms.data?.length && departments.data?.some((d) => d.type === 'CALLCENTER') && (
-              <p className="text-xs text-amber-700">No rooms loaded — call-center identities need a room to be selected above.</p>
+            {identityLocked && isCallCenter && !rooms.data?.length && (
+              <p className="text-xs text-amber-700">No rooms loaded — call-center identities need a room; use “Change” to pick one.</p>
             )}
           </div>
         )}
@@ -598,12 +641,16 @@ export default function PhoneAssignPage() {
           <div className="space-y-4">
             <Field label="Bitrix account" error={errors.bitrixAccountId}>
               <SearchableSelect
-                options={(accounts.data?.items ?? []).map((a) => ({ value: a.id, label: a.identifier || a.email || a.id }))}
+                options={bitrixOptions}
                 value={draft.bitrixAccountId}
                 onChange={(bitrixAccountId) => setDraft({ ...draft, bitrixAccountId })}
                 placeholder="Type to filter accounts…"
                 selectPlaceholder="— none —"
               />
+              <p className="mt-1 text-xs text-slate-500">
+                Only accounts that are not on another active assignment are listed. Not in the list? Add the account on the{' '}
+                <Link to="/accounts" className="text-brand-700 underline">Accounts page</Link> first.
+              </p>
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Charger cable" error={errors.chargerCableAssetId}>

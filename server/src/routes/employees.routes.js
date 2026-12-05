@@ -110,10 +110,17 @@ function orderByFor(f) {
   ];
 }
 
+/**
+ * Phase 10 C3 — the Employees list accepts a page of up to 500 rows (the shared `paginationQuery` caps at 100, and the
+ * Employee filter combobox asks for 200 since Phase 10; R2). Pagination itself is unchanged: same defaults, same
+ * `paginate` / `pageMeta`.
+ */
+const employeesPageSize = z.coerce.number().int().min(1).max(500).default(25);
+
 router.get(
   '/',
   read,
-  validate({ query: z.object({ ...paginationQuery, q: z.string().trim().max(100).optional(), roomId: z.uuid().optional(), departmentTeamId: z.uuid().optional(), ...sortQuery }) }),
+  validate({ query: z.object({ ...paginationQuery, pageSize: employeesPageSize, q: z.string().trim().max(100).optional(), roomId: z.uuid().optional(), departmentTeamId: z.uuid().optional(), ...sortQuery }) }),
   asyncHandler(async (req, res) => {
     const f = req.validQuery;
     const where = { ...scopeWhere(req.user, f), ...(f.departmentTeamId && { departmentTeamId: f.departmentTeamId }), ...(f.q && { fullName: { contains: f.q, mode: 'insensitive' } }) };

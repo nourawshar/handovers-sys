@@ -746,14 +746,15 @@ test('handover-history: an item still owed (OPEN) and one that came back late �
   const cableRow = (await historyOf(admin, kit.cable.id)).rows;
   const adapter = () => historyOf(admin, kit.adapter.id);
 
-  // the phone came back as it left: its row has the assignment's discrepancy (the missing adapter) but nothing owed
-  assert.deepEqual(phoneRow, [row(kit.assignment, emp, { returnedAt: ret.returnedAt, returnCondition: 'GOOD', change: 'same', discrepancyCount: 1 })]);
+  // the phone came back as it left: its row has the assignment's discrepancies (the missing adapter,
+  // plus the cable coming back FAIR instead of GOOD — Phase 10 item-condition row) but nothing owed
+  assert.deepEqual(phoneRow, [row(kit.assignment, emp, { returnedAt: ret.returnedAt, returnCondition: 'GOOD', change: 'same', discrepancyCount: 2 })]);
   // the cable: a non-primary item with its own return condition → worse
-  assert.deepEqual(cableRow, [row(kit.assignment, emp, { role: 'CHARGER_CABLE', returnedAt: ret.returnedAt, returnCondition: 'FAIR', change: 'worse', discrepancyCount: 1 })]);
+  assert.deepEqual(cableRow, [row(kit.assignment, emp, { role: 'CHARGER_CABLE', returnedAt: ret.returnedAt, returnCondition: 'FAIR', change: 'worse', discrepancyCount: 2 })]);
 
   // the adapter: still owed → no return condition, unreturnedOpen
   let h = await adapter();
-  assert.deepEqual(h.rows, [row(kit.assignment, emp, { role: 'CHARGER_ADAPTER', returnedAt: ret.returnedAt, unreturnedOpen: true, discrepancyCount: 1 })]);
+  assert.deepEqual(h.rows, [row(kit.assignment, emp, { role: 'CHARGER_ADAPTER', returnedAt: ret.returnedAt, unreturnedOpen: true, discrepancyCount: 2 })]);
   assert.equal(h.rows[0].change, 'unknown');
   assert.equal(h.asset.condition, 'GOOD');
   assert.equal(h.current.source, 'created');
@@ -762,7 +763,7 @@ test('handover-history: an item still owed (OPEN) and one that came back late �
   const resolved = await fx.resolve(kit.assignment.id, { assetId: kit.adapter.id, resolution: 'RETURNED', condition: 'DAMAGED', notes: 'found in a drawer' });
   assert.equal(resolved.status, 200, JSON.stringify(resolved.body));
   h = await adapter();
-  assert.deepEqual(h.rows, [row(kit.assignment, emp, { role: 'CHARGER_ADAPTER', returnedAt: ret.returnedAt, returnCondition: 'DAMAGED', change: 'worse', discrepancyCount: 1 })]);
+  assert.deepEqual(h.rows, [row(kit.assignment, emp, { role: 'CHARGER_ADAPTER', returnedAt: ret.returnedAt, returnCondition: 'DAMAGED', change: 'worse', discrepancyCount: 2 })]);
   assert.equal(h.asset.condition, 'DAMAGED');
   // …and the asset page says it came back at THIS assignment, not that somebody edited it by hand
   assert.deepEqual({ ...h.current, at: undefined }, { condition: 'DAMAGED', at: undefined, source: 'return', assignmentCode: code });
