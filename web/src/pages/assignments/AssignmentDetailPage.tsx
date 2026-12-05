@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRightLeft, FileText, Printer, TriangleAlert } from 'lucide-react'
 import { useAssignmentDetail, useAssignmentTimeline, useReturnRecord } from '@/api/hooks'
@@ -48,16 +48,70 @@ const eventTone: Record<string, 'green' | 'blue' | 'amber' | 'red' | 'violet' | 
   ASSIGNED: 'blue', RETURNED: 'green', REASSIGNED: 'violet', UPDATED: 'slate', DISCREPANCY: 'red', NOTE: 'amber',
 }
 
-function TimelineItem({ e }: { e: { id: string; eventType: string; createdAt?: string; createdBy?: { fullName: string } | null; snapshot?: Record<string, unknown> | null } }) {
+type TimelineRow = {
+  id: string
+  eventType: string
+  createdAt?: string
+  createdBy?: { fullName: string } | null
+  snapshot?: Record<string, unknown> | null
+}
+
+/**
+ * Same-event bucket key. The server stamps every entry of one transaction with the same timestamp,
+ * so `eventType` + the timestamp cut at the seconds identifies "one event, several assets" (R3).
+ */
+function groupKey(e: TimelineRow): string {
+  return `${e.eventType}|${e.createdAt ? e.createdAt.slice(0, 19) : ''}`
+}
+
+/**
+ * R3: a handover writes one ASSIGNED entry per handed-over asset with the SAME snapshot (a phone +
+ * cable + adapter produced four identical rows), and a return writes one RETURNED entry per item plus
+ * the summary. Group neighbouring entries that share eventType AND the same second into ONE row;
+ * a different type or a different second always stays its own row.
+ */
+function groupTimeline(items: TimelineRow[]): TimelineRow[][] {
+  const groups: TimelineRow[][] = []
+  for (const e of items) {
+    const last = groups[groups.length - 1]
+    if (last && groupKey(last[0]) === groupKey(e)) last.push(e)
+    else groups.push([e])
+  }
+  return groups
+}
+
+/** Asset ids carried by a timeline snapshot (handover `items`, return `returnItems`, primary `assetId`). */
+function snapshotAssetIds(snapshot: Record<string, unknown> | null | undefined): string[] {
+  if (!snapshot) return []
+  const ids: string[] = []
+  const push = (v: unknown) => { if (typeof v === 'string' && v) ids.push(v) }
+  push(snapshot.assetId)
+  for (const key of ['items', 'returnItems'] as const) {
+    const list = snapshot[key]
+    if (!Array.isArray(list)) continue
+    for (const row of list) if (row && typeof row === 'object') push((row as Record<string, unknown>).assetId)
+  }
+  return [...new Set(ids)]
+}
+
+function TimelineItem({ entries, assetCodes }: { entries: TimelineRow[]; assetCodes: string[] }) {
   const [open, setOpen] = useState(false)
+  // Every grouped entry carries the same snapshot (that is why it was written several times), so the
+  // first one is the primary entry for the body.
+  const e = entries[0]
+  const merged = entries.length > 1
   return (
-    <li className="relative">
+    <li className="relative" data-testid="timeline-row">
       <span className="absolute -left-[31px] top-1 h-3 w-3 rounded-full border-2 border-white bg-brand-500 ring-2 ring-brand-200" />
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={eventTone[e.eventType] ?? 'slate'}>{titleCase(e.eventType)}</Badge>
         <span className="text-xs text-slate-500">{fmtDate(e.createdAt, true)}</span>
         {e.createdBy && <span className="text-xs text-slate-400">by {e.createdBy.fullName}</span>}
+        {merged && <span className="text-xs text-slate-400">· {entries.length} entries</span>}
       </div>
+      {merged && assetCodes.length > 0 && (
+        <p className="mt-1 text-sm text-slate-700">· {assetCodes.join(', ')}</p>
+      )}
       {e.snapshot && (
         <>
           <button onClick={() => setOpen((o) => !o)} className="mt-1 text-xs font-medium text-brand-700 hover:underline">{open ? 'Hide' : 'Show'} snapshot</button>
@@ -79,6 +133,17 @@ export default function AssignmentDetailPage() {
   const rr = useReturnRecord(data?.status === 'RETURNED' ? id : undefined)
   const unreturnedOpen = rr.data?.unreturned.filter((u) => u.status === 'OPEN').length ?? 0
 
+  // assetId → code for every asset of this assignment (timeline rows only carry ids). Computed before
+  // the early returns so the hook order never changes between renders.
+  const codeById = useMemo(() => {
+    const m = new Map<string, string>()
+    if (data?.asset) m.set(data.asset.id, data.asset.code)
+    for (const it of data?.items ?? []) if (it.asset) m.set(it.asset.id, it.asset.code)
+    return m
+  }, [data])
+  // One row per event: entries sharing eventType + the same second collapse into a single group (C4).
+  const timelineGroups = useMemo(() => groupTimeline((tl.data?.items ?? []) as TimelineRow[]), [tl.data])
+
   if (isLoading) return <Spinner />
   if (isError || !data) return <ErrorState error={error} onRetry={() => refetch()} />
   const a = data
@@ -88,6 +153,13 @@ export default function AssignmentDetailPage() {
   const retState: ReturnStateData | null = retEntry?.snapshot
     ? ((retEntry.snapshot as Record<string, unknown>).returnState as ReturnStateData)
     : null
+
+  /** Codes of the assets a merged row covers (empty for a single-entry row: nothing was merged). */
+  const assetCodesFor = (entries: TimelineRow[]): string[] => {
+    if (entries.length < 2) return []
+    const ids = snapshotAssetIds(entries[0].snapshot)
+    return [...new Set(ids.map((assetId) => codeById.get(assetId)))].filter((c): c is string => !!c)
+  }
 
   /** Safely convert an unknown value to a display string. */
 
@@ -134,7 +206,13 @@ export default function AssignmentDetailPage() {
           ) : (
             <>
               <ol className="relative ml-2 space-y-5 border-l border-slate-200 pl-6">
-                {tl.data?.items.map((e) => <TimelineItem key={e.id} e={e} />)}
+                {timelineGroups.map((entries) => (
+                  <TimelineItem
+                    key={entries[0].id}
+                    entries={entries}
+                    assetCodes={assetCodesFor(entries)}
+                  />
+                ))}
               </ol>
               <Pagination page={tl.data?.page ?? 1} pageSize={tl.data?.pageSize ?? 20} total={tl.data?.total ?? 0} onChange={setTlPage} />
             </>

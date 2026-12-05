@@ -79,8 +79,12 @@ function foldTr(s: string): string[] {
  * ONE control: a text input that shows the selected label when closed. Focus/click opens a listbox
  * right under it; typing filters (substring, case- and Turkish-insensitive); ArrowUp/Down moves,
  * Enter picks, Escape/Tab/outside-click close. A small (x) clears the value when one is set.
+ *
+ * Filtering is CLIENT-SIDE by default. Pass `onSearch` when the option list is a server page: the typed
+ * text is then handed up (debounced 250 ms, trimmed, '' when the box is cleared) so the parent can
+ * query the server, while the local filter keeps working on whatever the caller renders.
  */
-export function SearchableSelect({ options, value, onChange, placeholder = 'Type to filter…', selectPlaceholder = '— select —', notFound = 'No matching options', disabled, className, ariaLabel }: {
+export function SearchableSelect({ options, value, onChange, placeholder = 'Type to filter…', selectPlaceholder = '— select —', notFound = 'No matching options', disabled, className, ariaLabel, onSearch }: {
   options: SearchableOption[]
   value: string
   onChange: (value: string) => void
@@ -90,6 +94,8 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
   disabled?: boolean
   className?: string
   ariaLabel?: string
+  /** Optional: called with the typed text (debounced 250 ms) — used to search the server. */
+  onSearch?: (q: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -118,6 +124,22 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
     setOpen(true)
   }
   const pick = (v: string) => { onChange(v); close() }
+
+  // Optional server search: hand the typed text up 250 ms after the last keystroke (and '' when the
+  // box closes / clears). Without `onSearch` nothing at all happens — default behaviour is untouched.
+  const onSearchRef = useRef(onSearch)
+  onSearchRef.current = onSearch
+  const searchedRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!onSearchRef.current) return
+    const q = query.trim()
+    if (searchedRef.current === q) return
+    const t = setTimeout(() => {
+      searchedRef.current = q
+      onSearchRef.current?.(q)
+    }, 250)
+    return () => clearTimeout(t)
+  }, [query])
 
   useEffect(() => {
     if (!open) return

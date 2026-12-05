@@ -7,6 +7,8 @@ import { Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import { useAuthStore } from '@/store/auth'
 import { demoEnabled, signIn } from '@/features/auth/auth'
 import { homeFor } from '@/lib/permissions'
+import { ApiError } from '@/api/client'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { Button, Field, Input } from '@/components/ui'
 
 const schema = z.object({
@@ -20,8 +22,8 @@ export default function LoginPage() {
   const nav = useNavigate()
   const loc = useLocation()
   const [show, setShow] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema) })
+  const [error, setError] = useState<unknown>(null)
+  const { register, handleSubmit, setError: setFieldError, clearErrors, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema) })
 
   if (status === 'authenticated' && user) return <Navigate to={homeFor(user.role)} replace />
 
@@ -29,11 +31,17 @@ export default function LoginPage() {
 
   const onSubmit = handleSubmit(async (v) => {
     setError(null)
+    clearErrors()
     try {
       const u = await signIn(v.username, v.password)
       nav(from && from !== '/login' ? from : homeFor(u.role), { replace: true })
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Sign in failed')
+      setError(e)
+      if (e instanceof ApiError) {
+        for (const [path, message] of Object.entries(e.fieldErrors)) {
+          if (path === 'username' || path === 'password') setFieldError(path, { type: 'server', message })
+        }
+      }
     }
   })
 
@@ -46,7 +54,7 @@ export default function LoginPage() {
           <p className="mt-1 text-sm text-brand-100">IT asset &amp; device handover system</p>
         </div>
         <form onSubmit={onSubmit} noValidate className="card space-y-4 p-6">
-          {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+          <ApiErrorBanner error={error} onDismiss={() => setError(null)} />
           <Field label="Username" error={errors.username?.message}>
             <Input autoComplete="username" autoFocus invalid={!!errors.username} {...register('username')} />
           </Field>

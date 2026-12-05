@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Pencil, Plus, X } from 'lucide-react'
 import { useAssignments, useDeleteDepartment, useDeleteRoom, useDepartments, useEmployees, useRooms, useSaveDepartment, useSaveRoom } from '@/api/hooks'
 import type { Department, Employee, Room } from '@/api/types'
@@ -8,12 +8,15 @@ import { useAuthStore } from '@/store/auth'
 import { can, isAdmin } from '@/lib/permissions'
 import { fmtDate, titleCase } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, StatusBadge, TableWrap } from '@/components/ui'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { SortTh, sortParams, useSort, type SortOrder } from '@/components/SortHeader'
 
 export function AssignmentsPage() {
   const [status, setStatus] = useState('')
   const [type, setType] = useState('')
   const [employeeId, setEmployeeId] = useState('')
+  const [employeeQ, setEmployeeQ] = useState('')
+  const [pickedEmployee, setPickedEmployee] = useState<{ value: string; label: string } | null>(null)
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [showReturns, setShowReturns] = useState(true)
@@ -22,8 +25,15 @@ export function AssignmentsPage() {
   const [page, setPage] = useState(1)
   const { sort, order, toggle } = useSort('assignedAt', 'desc')
   const user = useAuthStore((s) => s.user)
-  const employees = useEmployees({ pageSize: 200, sort: 'fullName', order: 'asc' })
-  const employeeOpts = (employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))
+  // `/employees` caps pageSize at 100 — asking for 200 was a 400, which left the Employee filter with
+  // zero options. Typing searches the server via `q`, so 100 rows per request is plenty.
+  const employees = useEmployees({ q: employeeQ || undefined, pageSize: 100, sort: 'fullName', order: 'asc' })
+  const employeeOpts = useMemo(() => {
+    const opts = (employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))
+    // Keep the current selection visible even when a later server search does not return it.
+    if (pickedEmployee && !opts.some((o) => o.value === pickedEmployee.value)) opts.unshift(pickedEmployee)
+    return opts
+  }, [employees.data, pickedEmployee])
   const list = useAssignments({
     status: status || undefined,
     type: type || undefined,
@@ -70,7 +80,20 @@ export function AssignmentsPage() {
           </Select>
         </Field>
         <Field label="Employee">
-          <SearchableSelect ariaLabel="Employee" options={employeeOpts} value={employeeId} onChange={(v) => { setEmployeeId(v); setPage(1) }} placeholder="Type to filter…" selectPlaceholder="Any employee" />
+          <SearchableSelect
+            ariaLabel="Employee"
+            options={employeeOpts}
+            value={employeeId}
+            onChange={(v) => {
+              setPickedEmployee(employeeOpts.find((o) => o.value === v) ?? null)
+              setEmployeeId(v)
+              setPage(1)
+            }}
+            onSearch={setEmployeeQ}
+            placeholder="Type a name to search…"
+            selectPlaceholder={employees.isLoading ? 'Loading employees…' : 'Any employee'}
+            notFound={employees.isError ? 'Could not load employees' : 'No matching employees'}
+          />
         </Field>
         <Field label="Assigned from">
           <Input type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setPage(1) }} aria-label="Assigned from" />
@@ -83,7 +106,7 @@ export function AssignmentsPage() {
           Show return rows
         </label>
         <div className="flex items-end gap-2">
-          <Button variant="secondary" className="w-full" onClick={() => { setQ(''); setSearch(''); setStatus(''); setType(''); setEmployeeId(''); setFrom(''); setTo(''); setShowReturns(true); setPage(1) }}>Clear</Button>
+          <Button variant="secondary" className="w-full" onClick={() => { setQ(''); setSearch(''); setStatus(''); setType(''); setEmployeeId(''); setEmployeeQ(''); setPickedEmployee(null); setFrom(''); setTo(''); setShowReturns(true); setPage(1) }}>Clear</Button>
         </div>
       </div>
       <div className="card overflow-hidden">
@@ -162,19 +185,20 @@ function managerOpts(employees: Employee[]) {
 }
 
 /** Create/edit modal (New room / Edit). Writes Admin-only in the caller. */
-function RoomFormModal({ room, employees, onClose }: { room: Room | null; employees: Employee[]; onClose: () => void }) {
+function RoomFormModal({ room, employees, onClose, onSearchEmployee }: { room: Room | null; employees: Employee[]; onClose: () => void; onSearchEmployee?: (q: string) => void }) {
   const isEdit = !!room
   const save = useSaveRoom(room?.id)
   const [code, setCode] = useState(room?.code ?? '')
   const [teamType, setTeamType] = useState<TeamType>(room?.teamType === 'HOSPITAL' ? 'HOSPITAL' : 'CALLCENTER')
   const [managerEmployeeId, setManagerId] = useState(room?.managerEmployeeId ?? '')
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<unknown>(null)
+  const fieldErrors = err instanceof ApiError ? err.fieldErrors : {}
 
   const submit = () => {
     setErr(null)
     save.mutate(
       { code: code.trim(), teamType, managerEmployeeId: managerEmployeeId || null },
-      { onError: (e) => setErr((e as Error).message), onSuccess: onClose },
+      { onError: (e) => setErr(e), onSuccess: onClose },
     )
   }
 
@@ -186,18 +210,18 @@ function RoomFormModal({ room, employees, onClose }: { room: Room | null; employ
           <button onClick={onClose} aria-label="Close" className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
         </div>
         <div className="grid gap-4">
-          <Field label="Code" required>
-            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. TR1" autoFocus />
+          <Field label="Code" required error={fieldErrors.code}>
+            <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. TR1" autoFocus invalid={!!fieldErrors.code} />
           </Field>
-          <Field label="Team type" required>
+          <Field label="Team type" required error={fieldErrors.teamType}>
             <Select value={teamType} onChange={(e) => setTeamType(e.target.value as TeamType)} aria-label="Team type">
               {TEAM_TYPES.map((t) => <option key={t} value={t}>{titleCase(t)}</option>)}
             </Select>
           </Field>
-          <Field label="Manager">
-            <SearchableSelect ariaLabel="Manager" options={managerOpts(employees)} value={managerEmployeeId} onChange={setManagerId} placeholder="Type to filter employees…" selectPlaceholder="— No manager —" />
+          <Field label="Manager" error={fieldErrors.managerEmployeeId}>
+            <SearchableSelect ariaLabel="Manager" options={managerOpts(employees)} value={managerEmployeeId} onChange={setManagerId} onSearch={onSearchEmployee} placeholder="Type a name to search…" selectPlaceholder="— No manager —" />
           </Field>
-          {err && <p className="text-sm text-red-600">{err}</p>}
+          <ApiErrorBanner error={err} onDismiss={() => setErr(null)} title={isEdit ? 'The room could not be saved' : 'The room could not be created'} />
         </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -209,9 +233,9 @@ function RoomFormModal({ room, employees, onClose }: { room: Room | null; employ
 }
 
 /** Quick inline manager setter on each card → PATCH managerEmployeeId. Admin-only in the caller. */
-function SetManagerSelect({ room, employees }: { room: Room; employees: Employee[] }) {
+function SetManagerSelect({ room, employees, onSearchEmployee }: { room: Room; employees: Employee[]; onSearchEmployee?: (q: string) => void }) {
   const save = useSaveRoom(room.id)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<unknown>(null)
   return (
     <div>
       <SearchableSelect
@@ -222,15 +246,16 @@ function SetManagerSelect({ room, employees }: { room: Room; employees: Employee
           setErr(null)
           save.mutate(
             { managerEmployeeId: v || null },
-            { onError: (er) => setErr((er as Error).message) },
+            { onError: (er) => setErr(er) },
           )
         }}
         disabled={save.isPending}
-        placeholder="Type to filter employees…"
+        onSearch={onSearchEmployee}
+        placeholder="Type a name to search…"
         selectPlaceholder="— No manager —"
         className="text-xs"
       />
-      {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+      {err instanceof Error && <p className="mt-1 text-xs text-red-600" role="alert">{err.message}</p>}
     </div>
   )
 }
@@ -238,23 +263,25 @@ function SetManagerSelect({ room, employees }: { room: Room; employees: Employee
 /** Delete with confirmation; surfaces a 409 (room still referenced) clearly. Admin-only caller. */
 function DeleteRoomButton({ room }: { room: Room }) {
   const del = useDeleteRoom(room.id)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<unknown>(null)
   const confirm = () => {
     if (!window.confirm(`Delete room "${room.code}"?\n\nThis cannot be undone.`)) return
     setErr(null)
     del.mutate(undefined, {
-      onError: (e) => {
-        const status = (e as ApiError).status
-        setErr(status === 409
-          ? `Cannot delete "${room.code}" — it is still referenced by employees, work identities, users or assets.`
-          : (e as Error).message)
-      },
+      onError: (e) => setErr(e),
     })
   }
   return (
     <div>
       <Button size="sm" variant="danger" onClick={confirm} loading={del.isPending}>Delete</Button>
-      {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+      {!!err && (
+        <ApiErrorBanner
+          className="mt-2 px-2 py-1.5 text-xs"
+          error={err instanceof ApiError && err.status === 409
+            ? new ApiError(409, `Cannot delete "${room.code}" — it is still referenced by employees, work identities, users or assets.`, err.details, err.code)
+            : err}
+        />
+      )}
     </div>
   )
 }
@@ -262,7 +289,8 @@ function DeleteRoomButton({ room }: { room: Room }) {
 export function RoomsPage() {
   const user = useAuthStore((s) => s.user)
   const rooms = useRooms()
-  const employees = useEmployees({ pageSize: 100 })
+  const [empQ, setEmpQ] = useState('')
+  const employees = useEmployees({ q: empQ || undefined, pageSize: 100 })
   // Reads stay MGR via the route (RequireRole access="rooms"); writes are Admin-only (people:write).
   const admin = isAdmin(user)
   const [form, setForm] = useState<Room | 'new' | null>(null)
@@ -295,7 +323,7 @@ export function RoomsPage() {
                 <div className="mt-auto space-y-3 border-t border-slate-100 pt-3">
                   <div>
                     <p className="mb-1 text-xs font-medium text-slate-600">Set manager</p>
-                    <SetManagerSelect room={r} employees={employees.data?.items ?? []} />
+                    <SetManagerSelect room={r} employees={employees.data?.items ?? []} onSearchEmployee={setEmpQ} />
                   </div>
                   <div className="flex gap-2">
                     <Button size="sm" variant="secondary" onClick={() => setForm(r)}><Pencil className="h-3.5 w-3.5" /> Edit</Button>
@@ -307,7 +335,7 @@ export function RoomsPage() {
           ))}
         </div>
       )}
-      {form && <RoomFormModal room={form === 'new' ? null : form} employees={employees.data?.items ?? []} onClose={() => setForm(null)} />}
+      {form && <RoomFormModal room={form === 'new' ? null : form} employees={employees.data?.items ?? []} onSearchEmployee={setEmpQ} onClose={() => setForm(null)} />}
     </>
   )
 }
@@ -327,7 +355,8 @@ function DepartmentFormModal({ dept, departments, onClose }: { dept: Department 
   const [type, setType] = useState<DeptType>(dept?.type === 'HOSPITAL' ? 'HOSPITAL' : 'CALLCENTER')
   const [parentId, setParentId] = useState(dept?.parentId ?? '')
   const [sortOrder, setSortOrder] = useState(dept?.sortOrder != null ? String(dept.sortOrder) : '')
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<unknown>(null)
+  const fieldErrors = err instanceof ApiError ? err.fieldErrors : {}
 
   // Parent options exclude the department itself (self-parent is rejected server-side anyway).
   const parentOptions = departments.filter((d) => d.id !== dept?.id)
@@ -341,7 +370,7 @@ function DepartmentFormModal({ dept, departments, onClose }: { dept: Department 
         parentId: parentId || null,
         sortOrder: sortOrder === '' ? undefined : Number(sortOrder),
       },
-      { onError: (e) => setErr((e as Error).message), onSuccess: onClose },
+      { onError: (e) => setErr(e), onSuccess: onClose },
     )
   }
 
@@ -353,21 +382,21 @@ function DepartmentFormModal({ dept, departments, onClose }: { dept: Department 
           <button onClick={onClose} aria-label="Close" className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
         </div>
         <div className="grid gap-4">
-          <Field label="Name" required>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Reception" autoFocus />
+          <Field label="Name" required error={fieldErrors.name}>
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Reception" autoFocus invalid={!!fieldErrors.name} />
           </Field>
-          <Field label="Type" required>
+          <Field label="Type" required error={fieldErrors.type}>
             <Select value={type} onChange={(e) => setType(e.target.value as DeptType)} aria-label="Type">
               {DEPT_TYPES.map((t) => <option key={t} value={t}>{titleCase(t)}</option>)}
             </Select>
           </Field>
-          <Field label="Parent department">
+          <Field label="Parent department" error={fieldErrors.parentId}>
             <SearchableSelect ariaLabel="Parent department" options={parentOptions.map((d) => ({ value: d.id, label: d.name }))} value={parentId} onChange={setParentId} placeholder="Type to filter departments…" selectPlaceholder="— No parent —" />
           </Field>
-          <Field label="Sort order">
-            <Input type="number" min={0} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} placeholder="0" />
+          <Field label="Sort order" error={fieldErrors.sortOrder}>
+            <Input type="number" min={0} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} placeholder="0" invalid={!!fieldErrors.sortOrder} />
           </Field>
-          {err && <p className="text-sm text-red-600">{err}</p>}
+          <ApiErrorBanner error={err} onDismiss={() => setErr(null)} title={isEdit ? 'The department could not be saved' : 'The department could not be created'} />
         </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -381,23 +410,25 @@ function DepartmentFormModal({ dept, departments, onClose }: { dept: Department 
 /** Delete with confirmation; surfaces a 409 (department still referenced) clearly. Admin-only caller. */
 function DeleteDepartmentButton({ dept }: { dept: Department }) {
   const del = useDeleteDepartment(dept.id)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<unknown>(null)
   const confirm = () => {
     if (!window.confirm(`Delete department "${dept.name}"?\n\nThis cannot be undone.`)) return
     setErr(null)
     del.mutate(undefined, {
-      onError: (e) => {
-        const status = (e as ApiError).status
-        setErr(status === 409
-          ? `Cannot delete "${dept.name}" — it is still referenced by an employee, work identity, or child department.`
-          : (e as Error).message)
-      },
+      onError: (e) => setErr(e),
     })
   }
   return (
     <div>
       <Button size="sm" variant="danger" onClick={confirm} loading={del.isPending}>Delete</Button>
-      {err && <p className="mt-1 text-xs text-red-600">{err}</p>}
+      {!!err && (
+        <ApiErrorBanner
+          className="mt-2 px-2 py-1.5 text-xs"
+          error={err instanceof ApiError && err.status === 409
+            ? new ApiError(409, `Cannot delete "${dept.name}" — it is still referenced by an employee, work identity, or child department.`, err.details, err.code)
+            : err}
+        />
+      )}
     </div>
   )
 }

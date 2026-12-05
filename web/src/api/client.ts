@@ -2,13 +2,38 @@ import { useAuthStore } from '@/store/auth'
 
 export const API_BASE = '/api/v1'
 
+/** One entry of the server's `error.details` array (`{ path, message }`). */
+export interface FieldErrorDetail {
+  path: string
+  message: string
+}
+
+/**
+ * Every failed request is an `ApiError`. It carries:
+ *  - `status`      — HTTP status (0 when the request never reached the server),
+ *  - `code`        — the server envelope's `error.code` (VALIDATION_ERROR, CONFLICT, NOT_FOUND, FORBIDDEN, …),
+ *  - `message`     — a human sentence, already translated by code (see `humanMessage`),
+ *  - `fieldErrors` — `details` keyed by their dotted `path`, so a form can `setError(pathOnForm, …)`,
+ *  - `details`     — the raw parsed body (kept for callers that need more than the mapped fields).
+ */
 export class ApiError extends Error {
   status: number
+  code?: string
   details?: unknown
-  constructor(status: number, message: string, details?: unknown) {
+  fieldErrors: Record<string, string>
+
+  constructor(status: number, message: string, details?: unknown, code?: string, fieldErrors: Record<string, string> = {}) {
     super(message)
+    this.name = 'ApiError'
     this.status = status
+    this.code = code
     this.details = details
+    this.fieldErrors = fieldErrors
+  }
+
+  /** True when the server told us which fields are wrong (VALIDATION_ERROR / CONFLICT with details). */
+  get hasFieldErrors(): boolean {
+    return Object.keys(this.fieldErrors).length > 0
   }
 }
 
@@ -35,17 +60,61 @@ async function parse(res: Response) {
   }
 }
 
-function errorMessage(body: unknown, fallback: string): string {
-  if (body && typeof body === 'object') {
-    const b = body as Record<string, unknown>
-    const err = b.error
-    if (typeof b.message === 'string') return b.message
-    if (typeof err === 'string') return err
-    if (err && typeof err === 'object' && typeof (err as Record<string, unknown>).message === 'string') {
-      return (err as Record<string, string>).message
+/** The human message to show per error code (spec C1). Anything unknown falls back to the server text. */
+function humanMessage(status: number, code: string | undefined, serverMessage: string | undefined): string {
+  if (status === 0) return 'The server did not answer. Is the API running?'
+  switch (code) {
+    case 'VALIDATION_ERROR':
+      return 'Check the highlighted fields'
+    case 'FORBIDDEN':
+      return "You don't have permission for this action"
+    case 'UNAUTHORIZED':
+      return 'Your session expired, sign in again'
+    case 'CONFLICT':
+    case 'NOT_FOUND':
+      // These spell out exactly what conflicted / was missing — never replace them.
+      return serverMessage || (code === 'CONFLICT' ? 'This change conflicts with the current data' : 'The requested record was not found')
+    default:
+      break
+  }
+  if (status === 401) return serverMessage || 'Your session expired, sign in again'
+  if (status === 403) return "You don't have permission for this action"
+  return serverMessage || `Request failed (${status})`
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' ? (v as Record<string, unknown>) : null
+}
+
+/**
+ * Turn a parsed error body into an `ApiError`. Understands the standard envelope
+ * `{ error: { code, message, details: [{ path, message }] } }` and keeps working with the older
+ * shapes (`{ message }`, `{ error: 'text' }`, a bare string) so nothing regresses.
+ */
+export function toApiError(status: number, body: unknown): ApiError {
+  const root = asRecord(body)
+  const envelope = asRecord(root?.error)
+  const code = (typeof envelope?.code === 'string' ? envelope.code : undefined) ?? (status === 401 ? 'UNAUTHORIZED' : undefined)
+  const rawDetails = envelope?.details
+  const serverMessage =
+    (typeof envelope?.message === 'string' ? envelope.message : undefined) ??
+    (typeof root?.message === 'string' ? root.message : undefined) ??
+    (typeof root?.error === 'string' ? root.error : undefined) ??
+    (typeof body === 'string' && body.trim() ? body.trim().slice(0, 300) : undefined)
+
+  const fieldErrors: Record<string, string> = {}
+  if (Array.isArray(rawDetails)) {
+    for (const d of rawDetails) {
+      const item = asRecord(d) as Partial<FieldErrorDetail> | null
+      const path = typeof item?.path === 'string' ? item.path : undefined
+      const message = typeof item?.message === 'string' ? item.message : undefined
+      if (!path || !message) continue
+      // Keep a dotted path as-is; a field reported twice keeps both messages.
+      fieldErrors[path] = fieldErrors[path] ? `${fieldErrors[path]}; ${message}` : message
     }
   }
-  return fallback
+
+  return new ApiError(status, humanMessage(status, code, serverMessage), body, code, fieldErrors)
 }
 
 // Single-flight refresh so parallel 401s trigger only one rotation of the refresh cookie.
@@ -60,6 +129,12 @@ function refreshSession(): Promise<boolean> {
       })
   }
   return refreshing
+}
+
+/** The 401 that survives a refresh attempt: the session is really gone. */
+function sessionExpired(): ApiError {
+  useAuthStore.getState().clear()
+  return new ApiError(401, 'Your session expired, sign in again', undefined, 'UNAUTHORIZED')
 }
 
 interface RequestOpts {
@@ -88,7 +163,7 @@ export async function request<T = unknown>(path: string, opts: RequestOpts = {})
   try {
     res = await doFetch()
   } catch {
-    throw new ApiError(0, 'Cannot reach the server. Check your connection or the backend.')
+    throw new ApiError(0, 'The server did not answer. Is the API running?', undefined, 'NETWORK_ERROR')
   }
 
   if (res.status === 401 && !noAuthRetry) {
@@ -96,21 +171,17 @@ export async function request<T = unknown>(path: string, opts: RequestOpts = {})
     if (ok) {
       res = await doFetch()
     }
-    if (res.status === 401) {
-      useAuthStore.getState().clear()
-      throw new ApiError(401, 'Your session has expired. Please sign in again.')
-    }
+    if (res.status === 401) throw sessionExpired()
   }
 
   const data = await parse(res)
-  if (!res.ok) {
-    throw new ApiError(res.status, errorMessage(data, `Request failed (${res.status})`), data)
-  }
+  if (!res.ok) throw toApiError(res.status, data)
   return data as T
 }
 
 export const api = {
   get: <T = unknown>(path: string, query?: Query) => request<T>(path, { query }),
+  // Auth endpoints opt out of the refresh/redirect handling: a 401 there means "wrong password", not "expired".
   post: <T = unknown>(path: string, body?: unknown, opts?: RequestOpts) =>
     request<T>(path, { ...opts, method: 'POST', body: body ?? (opts?.form ? undefined : {}) }),
   patch: <T = unknown>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
@@ -131,19 +202,20 @@ export const api = {
     try {
       res = await doFetch()
     } catch {
-      throw new ApiError(0, 'Cannot reach the server. Check your connection or the backend.')
+      throw new ApiError(0, 'The server did not answer. Is the API running?', undefined, 'NETWORK_ERROR')
     }
     if (res.status === 401) {
       const ok = await refreshSession()
       if (ok) res = await doFetch()
-      if (res.status === 401) {
-        useAuthStore.getState().clear()
-        throw new ApiError(401, 'Your session has expired. Please sign in again.')
-      }
+      if (res.status === 401) throw sessionExpired()
     }
     if (!res.ok) {
       const text = await res.text().catch(() => '')
-      throw new ApiError(res.status, errorMessage(text, `Export failed (${res.status})`), text)
+      let body: unknown = text
+      try { body = JSON.parse(text) } catch { /* keep the raw text */ }
+      const err = toApiError(res.status, body)
+      if (err.message.startsWith('Request failed (')) err.message = `Export failed (${res.status})`
+      throw err
     }
     return res.blob()
   },

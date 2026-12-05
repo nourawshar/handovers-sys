@@ -5,6 +5,8 @@ import { useDeleteUser, useResetUserPassword, useRooms, useSaveUser, useUsers } 
 import type { UserSavePayload } from '@/api/types'
 import type { User } from '@/api/types'
 import type { Role } from '@/api/types'
+import { ApiError } from '@/api/client'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { useAuthStore } from '@/store/auth'
 import { ROLE_LABEL } from '@/lib/permissions'
 import { useDebounce } from '@/lib/useDebounce'
@@ -27,17 +29,19 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
   const [role, setRole] = useState<Role>(user?.role ?? 'MANAGER')
   const [roomId, setRoomId] = useState(user?.roomId ?? '')
   const [isActive, setIsActive] = useState(user?.isActive ?? true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
   const needsRoom = role === 'TEAM_LEADER'
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (!fullName.trim()) { setError('Full name is required.'); return }
-    if (needsRoom && !roomId) { setError('Room is required for a Team Leader.'); return }
-    if (!isEdit && !password) { setError('Password is required on create.'); return }
-    if (!isEdit && password.length < 10) { setError('Password must be at least 10 characters.'); return }
+    setFieldErrors({})
+    if (!fullName.trim()) { setFieldErrors({ fullName: 'Full name is required.' }); return }
+    if (needsRoom && !roomId) { setFieldErrors({ roomId: 'Room is required for a Team Leader.' }); return }
+    if (!isEdit && !password) { setFieldErrors({ password: 'Password is required on create.' }); return }
+    if (!isEdit && password.length < 10) { setFieldErrors({ password: 'Password must be at least 10 characters.' }); return }
     const payload: UserSavePayload = {
       fullName: fullName.trim(),
       role,
@@ -52,7 +56,8 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
       await save.mutateAsync(payload)
       onClose()
     } catch (err) {
-      setError((err as Error).message)
+      setError(err)
+      if (err instanceof ApiError) setFieldErrors(err.fieldErrors)
     }
   }
 
@@ -69,14 +74,14 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
               <Input value={user.username} disabled className="bg-slate-50 font-mono text-xs" />
             </Field>
           ) : (
-            <Field label="Username" required hint="Letters, digits, dots, dashes and underscores only.">
-              <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. jane.doe" autoFocus />
+            <Field label="Username" required hint="Letters, digits, dots, dashes and underscores only." error={fieldErrors.username}>
+              <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. jane.doe" autoFocus invalid={!!fieldErrors.username} />
             </Field>
           )}
-          <Field label="Full name" required>
-            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Staff member name" />
+          <Field label="Full name" required error={fieldErrors.fullName}>
+            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Staff member name" invalid={!!fieldErrors.fullName} />
           </Field>
-          <Field label="Role" required hint={isSelf ? 'You cannot change your own role.' : undefined}>
+          <Field label="Role" required hint={isSelf ? 'You cannot change your own role.' : undefined} error={fieldErrors.role}>
             <Select value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Role" disabled={isSelf}>
               {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </Select>
@@ -85,6 +90,7 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
             label="Room"
             required={needsRoom}
             hint={needsRoom ? 'Team Leaders are scoped to their room.' : 'Only Team Leaders are assigned to a room.'}
+            error={fieldErrors.roomId}
           >
             <SearchableSelect ariaLabel="Room" options={(rooms.data ?? []).map((r) => ({ value: r.id, label: `${r.code}${r.teamType ? ` · ${r.teamType}` : ''}` }))} value={roomId} onChange={setRoomId} disabled={!needsRoom} placeholder="Type to filter rooms…" selectPlaceholder={needsRoom ? 'Select room…' : 'No room'} />
           </Field>
@@ -96,13 +102,19 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
               </label>
             </Field>
           ) : (
-            <Field label="Password" required hint="At least 10 characters. The user must use it on first login.">
-              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••••" />
+            <Field label="Password" required hint="At least 10 characters. The user must use it on first login." error={fieldErrors.password}>
+              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••••" invalid={!!fieldErrors.password} />
             </Field>
           )}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error && <p className="mr-auto text-xs text-red-600">{error}</p>}
+          {error instanceof Error && (
+            <ApiErrorBanner
+              className="mr-auto px-3 py-2 text-xs"
+              error={error}
+              onDismiss={() => { setError(null); setFieldErrors({}) }}
+            />
+          )}
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? 'Save changes' : 'Create user'}</Button>
         </div>
@@ -115,17 +127,20 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
 function ResetPasswordModal({ user, onClose }: { user: User; onClose: () => void }) {
   const reset = useResetUserPassword(user.id)
   const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [fieldError, setFieldError] = useState<string | undefined>()
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (password.length < 10) { setError('Password must be at least 10 characters.'); return }
+    setFieldError(undefined)
+    if (password.length < 10) { setFieldError('Password must be at least 10 characters.'); return }
     try {
       await reset.mutateAsync(password)
       onClose()
     } catch (err) {
-      setError((err as Error).message)
+      setError(err)
+      if (err instanceof ApiError) setFieldError(err.fieldErrors.password)
     }
   }
 
@@ -138,12 +153,18 @@ function ResetPasswordModal({ user, onClose }: { user: User; onClose: () => void
         </div>
         <div className="grid gap-4 px-5 py-4">
           <p className="text-sm text-slate-600">Set a new password for <b>{user.fullName}</b>. All of their active sessions will be signed out.</p>
-          <Field label="New password" required hint="At least 10 characters.">
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••••" autoFocus />
+          <Field label="New password" required hint="At least 10 characters." error={fieldError}>
+            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••••" autoFocus invalid={!!fieldError} />
           </Field>
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error && <p className="mr-auto text-xs text-red-600">{error}</p>}
+          {error instanceof Error && (
+            <ApiErrorBanner
+              className="mr-auto px-3 py-2 text-xs"
+              error={error}
+              onDismiss={() => { setError(null); setFieldError(undefined) }}
+            />
+          )}
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" loading={reset.isPending}>Set password</Button>
         </div>

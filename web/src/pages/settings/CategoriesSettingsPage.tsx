@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useCategoriesWithFields, useDeleteCategory, useDeleteCategoryField, useSaveCategory, useSaveCategoryField } from '@/api/hooks'
 import { ApiError } from '@/api/client'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import type { Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, FieldType } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin as isAdminUser } from '@/lib/permissions'
@@ -16,17 +17,16 @@ const slugify = (s: string) => {
   return /^[a-z]/.test(k) ? k : k ? `f_${k}`.slice(0, 50) : ''
 }
 
-/** Human-readable API error; 409 (in use) is spelled out. */
+/** Human-readable API error; 409 (in use) is spelled out. The message itself now comes from `ApiError`. */
 function errText(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 409) return `Cannot delete: ${err.message}`
-    if (err.status === 403) return 'You do not have permission to do this.'
     return err.message
   }
   return (err as Error)?.message ?? 'Something went wrong.'
 }
 
-function Modal({ title, onClose, onSubmit, children, footer, error }: { title: string; onClose: () => void; onSubmit: (e: React.FormEvent) => void; children: React.ReactNode; footer: React.ReactNode; error: string | null }) {
+function Modal({ title, onClose, onSubmit, children, footer, error, onDismissError }: { title: string; onClose: () => void; onSubmit: (e: React.FormEvent) => void; children: React.ReactNode; footer: React.ReactNode; error: unknown; onDismissError?: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={title}>
       <form onSubmit={onSubmit} className="card mt-4 w-full max-w-lg gap-4">
@@ -34,9 +34,11 @@ function Modal({ title, onClose, onSubmit, children, footer, error }: { title: s
           <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
           <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
         </div>
-        <div className="grid gap-4 px-5 py-4">{children}</div>
+        <div className="grid gap-4 px-5 py-4">
+          <ApiErrorBanner error={error} onDismiss={onDismissError} />
+          {children}
+        </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error && <p className="mr-auto text-xs text-red-600" role="alert">{error}</p>}
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           {footer}
         </div>
@@ -53,35 +55,40 @@ function CategoryModal({ category, cats, onClose, onSaved }: { category: Categor
   const [kind, setKind] = useState<string>(category?.kind ?? 'physical')
   const [codePrefix, setCodePrefix] = useState(category?.codePrefix ?? 'AST')
   const [isActive, setIsActive] = useState(category?.isActive ?? true)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const hasChildren = isEdit && cats.some((c) => c.parentId === category.id)
   const parents = cats.filter((c) => !c.parentId && c.id !== category?.id)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (!name.trim()) { setError('Name is required.'); return }
-    if (!/^[A-Za-z]{2,5}$/.test(codePrefix.trim())) { setError('Code prefix must be 2–5 letters, e.g. PHN.'); return }
+    setFieldErrors({})
+    if (!name.trim()) { setFieldErrors({ name: 'Name is required.' }); return }
+    if (!/^[A-Za-z]{2,5}$/.test(codePrefix.trim())) { setFieldErrors({ codePrefix: 'Code prefix must be 2–5 letters, e.g. PHN.' }); return }
     const p: CategorySavePayload = {
       name: name.trim(), kind: kind as CategorySavePayload['kind'], codePrefix: codePrefix.trim().toUpperCase(), isActive,
       parentId: parentId || null,
     }
-    try { await save.mutateAsync(p); onSaved(); onClose() } catch (err) { setError(errText(err)) }
+    try { await save.mutateAsync(p); onSaved(); onClose() } catch (err) {
+      setError(err)
+      if (err instanceof ApiError) setFieldErrors(err.fieldErrors)
+    }
   }
 
   return (
-    <Modal title={isEdit ? `Edit ${category.name}` : 'New category'} onClose={onClose} onSubmit={submit} error={error}
+    <Modal title={isEdit ? `Edit ${category.name}` : 'New category'} onClose={onClose} onSubmit={submit} error={error} onDismissError={() => setError(null)}
       footer={<Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? 'Save changes' : 'Create category'}</Button>}>
-      <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="e.g. Test" /></Field>
-      <Field label="Parent category" hint={hasChildren ? 'This category has subcategories, so it cannot become a subcategory.' : 'Only one level of subcategories is supported.'}>
+      <Field label="Name" required error={fieldErrors.name}><Input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="e.g. Test" invalid={!!fieldErrors.name} /></Field>
+      <Field label="Parent category" error={fieldErrors.parentId} hint={hasChildren ? 'This category has subcategories, so it cannot become a subcategory.' : 'Only one level of subcategories is supported.'}>
         <Select value={parentId} onChange={(e) => setParentId(e.target.value)} aria-label="Parent category" disabled={hasChildren}>
           <option value="">None (top level)</option>
           {parents.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
       </Field>
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Kind"><Select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">{KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</Select></Field>
-        <Field label="Code prefix" hint="2–5 letters"><Input value={codePrefix} onChange={(e) => setCodePrefix(e.target.value)} maxLength={5} className="font-mono uppercase" /></Field>
+        <Field label="Kind" error={fieldErrors.kind}><Select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">{KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</Select></Field>
+        <Field label="Code prefix" hint="2–5 letters" error={fieldErrors.codePrefix}><Input value={codePrefix} onChange={(e) => setCodePrefix(e.target.value)} maxLength={5} className="font-mono uppercase" invalid={!!fieldErrors.codePrefix} /></Field>
       </div>
       <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
         <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
@@ -103,42 +110,47 @@ function FieldModal({ categoryId, field, nextOrder, onClose }: { categoryId: str
   const [isIdentifier, setIsIdentifier] = useState(field?.isIdentifier ?? false)
   const [optionsText, setOptionsText] = useState(field?.options.map((o) => o.value).join('\n') ?? '')
   const [sortOrder, setSortOrder] = useState(String(field?.sortOrder ?? nextOrder))
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
   const onLabel = (v: string) => { setLabel(v); if (!keyTouched) setKey(slugify(v)) }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
-    if (!label.trim()) { setError('Label is required.'); return }
-    if (!isEdit && !/^[a-z][a-z0-9_]{0,49}$/.test(key)) { setError('Key: lowercase letters, digits, underscore; must start with a letter.'); return }
+    setFieldErrors({})
+    if (!label.trim()) { setFieldErrors({ label: 'Label is required.' }); return }
+    if (!isEdit && !/^[a-z][a-z0-9_]{0,49}$/.test(key)) { setFieldErrors({ key: 'Key: lowercase letters, digits, underscore; must start with a letter.' }); return }
     const order = Number(sortOrder)
-    if (!Number.isInteger(order) || order < 0 || order > 10000) { setError('Sort order must be a whole number between 0 and 10000.'); return }
+    if (!Number.isInteger(order) || order < 0 || order > 10000) { setFieldErrors({ sortOrder: 'Sort order must be a whole number between 0 and 10000.' }); return }
     const options = optionsText.split('\n').map((o) => o.trim()).filter(Boolean)
-    if (type === 'select' && !options.length) { setError('Add at least one option (one per line) for a select column.'); return }
+    if (type === 'select' && !options.length) { setFieldErrors({ options: 'Add at least one option (one per line) for a select column.' }); return }
     const p: CategoryFieldSavePayload = { label: label.trim(), required, isSearchable, isIdentifier, sortOrder: order }
     if (type === 'select') p.options = options
     if (!isEdit) { p.key = key; p.type = type }
-    try { await save.mutateAsync(p); onClose() } catch (err) { setError(errText(err)) }
+    try { await save.mutateAsync(p); onClose() } catch (err) {
+      setError(err)
+      if (err instanceof ApiError) setFieldErrors(err.fieldErrors)
+    }
   }
 
   return (
-    <Modal title={isEdit ? `Edit column “${field.label}”` : 'Add custom column'} onClose={onClose} onSubmit={submit} error={error}
+    <Modal title={isEdit ? `Edit column “${field.label}”` : 'Add custom column'} onClose={onClose} onSubmit={submit} error={error} onDismissError={() => setError(null)}
       footer={<Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? 'Save changes' : 'Add column'}</Button>}>
-      <Field label="Label" required><Input value={label} onChange={(e) => onLabel(e.target.value)} autoFocus placeholder="e.g. Warranty months" /></Field>
-      <Field label="Key" required hint={isEdit ? 'The key and type cannot be changed after creation.' : 'Auto-generated from the label; editable. Lowercase letters, digits, underscore.'}>
-        <Input value={key} onChange={(e) => { setKey(e.target.value); setKeyTouched(true) }} disabled={isEdit} className="font-mono text-xs" />
+      <Field label="Label" required error={fieldErrors.label}><Input value={label} onChange={(e) => onLabel(e.target.value)} autoFocus placeholder="e.g. Warranty months" invalid={!!fieldErrors.label} /></Field>
+      <Field label="Key" required hint={isEdit ? 'The key and type cannot be changed after creation.' : 'Auto-generated from the label; editable. Lowercase letters, digits, underscore.'} error={fieldErrors.key}>
+        <Input value={key} onChange={(e) => { setKey(e.target.value); setKeyTouched(true) }} disabled={isEdit} className="font-mono text-xs" invalid={!!fieldErrors.key} />
       </Field>
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Type">
+        <Field label="Type" error={fieldErrors.type}>
           <Select value={type} onChange={(e) => setType(e.target.value as FieldType)} disabled={isEdit} aria-label="Type">
             {FIELD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </Select>
         </Field>
-        <Field label="Sort order"><Input type="number" min={0} max={10000} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} /></Field>
+        <Field label="Sort order" error={fieldErrors.sortOrder}><Input type="number" min={0} max={10000} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} invalid={!!fieldErrors.sortOrder} /></Field>
       </div>
       {type === 'select' && (
-        <Field label="Options" required hint="One option per line.">
+        <Field label="Options" required hint="One option per line." error={fieldErrors.options}>
           <textarea className="input min-h-[96px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" value={optionsText} onChange={(e) => setOptionsText(e.target.value)} aria-label="Options" />
         </Field>
       )}

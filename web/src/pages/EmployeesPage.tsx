@@ -9,6 +9,8 @@ import { fmtDate } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
 import { useDebounce } from '@/lib/useDebounce'
+import { ApiError } from '@/api/client'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, StatusBadge, TableWrap, Textarea } from '@/components/ui'
 import AssetDrawer from '@/pages/assets/AssetDrawer'
 
@@ -80,14 +82,17 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
   const [internalEmail, setEmail] = useState(employee?.internalEmail ?? '')
   const [notes, setNotes] = useState(employee?.notes ?? '')
   const [status, setStatus] = useState<string>(employee?.status ?? 'ACTIVE')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  // Local validation and server `details` both land in the same `errors` map (no RHF on this form).
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+    setFieldErrors({})
     const name = fullName.trim()
-    if (!name) { setError('Full name is required.'); return }
-    if (!departmentTeamId) { setError('Please choose a team.'); return }
+    if (!name) { setFieldErrors({ fullName: 'Full name is required.' }); return }
+    if (!departmentTeamId) { setFieldErrors({ departmentTeamId: 'Please choose a team.' }); return }
     const payload: EmployeeSavePayload = {
       fullName: name,
       departmentTeamId,
@@ -101,7 +106,8 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
       await save.mutateAsync(payload)
       onClose()
     } catch (err) {
-      setError((err as Error).message)
+      setError(err)
+      if (err instanceof ApiError) setFieldErrors(err.fieldErrors)
     }
   }
 
@@ -113,30 +119,30 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
           <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
         </div>
         <div className="grid gap-4 px-5 py-4">
-          <Field label="Full name" required>
-            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Staff member name" autoFocus />
+          <Field label="Full name" required error={fieldErrors.fullName}>
+            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Staff member name" autoFocus invalid={!!fieldErrors.fullName} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Team" required>
+            <Field label="Team" required error={fieldErrors.departmentTeamId}>
               <SearchableSelect ariaLabel="Team" options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder="Type to filter teams…" selectPlaceholder="Select team…" />
             </Field>
-            <Field label="Room" hint={!selectedDept ? 'Appears once a team is chosen' : selectedDept.type === 'CALLCENTER' ? 'Call-Center room' : 'Hospital room'}>
+            <Field label="Room" hint={!selectedDept ? 'Appears once a team is chosen' : selectedDept.type === 'CALLCENTER' ? 'Call-Center room' : 'Hospital room'} error={fieldErrors.roomId}>
               <SearchableSelect ariaLabel="Room" options={visibleRooms.map((r) => ({ value: r.id, label: `${r.code}${r.teamType ? ` · ${r.teamType}` : ''}` }))} value={effectiveRoomId} onChange={setRoomId} disabled={!selectedDept} placeholder="Type to filter rooms…" selectPlaceholder="No room" />
             </Field>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Phone contact">
-              <Input value={phoneContact} onChange={(e) => setPhone(e.target.value)} placeholder="+90…" />
+            <Field label="Phone contact" error={fieldErrors.phoneContact}>
+              <Input value={phoneContact} onChange={(e) => setPhone(e.target.value)} placeholder="+90…" invalid={!!fieldErrors.phoneContact} />
             </Field>
-            <Field label="Internal email">
-              <Input value={internalEmail} onChange={(e) => setEmail(e.target.value)} placeholder="name@clinic…" />
+            <Field label="Internal email" error={fieldErrors.internalEmail}>
+              <Input value={internalEmail} onChange={(e) => setEmail(e.target.value)} placeholder="name@clinic…" invalid={!!fieldErrors.internalEmail} />
             </Field>
           </div>
-          <Field label="Notes">
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes" />
+          <Field label="Notes" error={fieldErrors.notes}>
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes" invalid={!!fieldErrors.notes} />
           </Field>
           {isEdit && (
-            <Field label="Status" hint="Status can only be changed when editing an existing employee.">
+            <Field label="Status" hint="Status can only be changed when editing an existing employee." error={fieldErrors.status}>
               <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
                 <option value="ACTIVE">Active</option>
                 <option value="ON_LEAVE">On leave</option>
@@ -146,7 +152,13 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
           )}
         </div>
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error && <p className="mr-auto text-xs text-red-600">{error}</p>}
+          {error instanceof Error && (
+            <ApiErrorBanner
+              className="mr-auto px-3 py-2 text-xs"
+              error={error}
+              onDismiss={() => { setError(null); setFieldErrors({}) }}
+            />
+          )}
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? 'Save changes' : 'Create employee'}</Button>
         </div>

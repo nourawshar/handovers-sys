@@ -26,11 +26,21 @@ function errorHandler(err, req, res, next) {
       err.code === 'LIMIT_FILE_SIZE' ? `File exceeds the ${config.MAX_UPLOAD_MB} MB limit` : `Upload error: ${err.message}`;
   } else if (err instanceof Prisma.PrismaClientKnownRequestError) {
     switch (err.code) {
-      case 'P2002':
+      case 'P2002': {
         status = 409;
         code = 'UNIQUE_VIOLATION';
-        message = `Duplicate value for: ${[].concat(err.meta?.target ?? 'unique field').join(', ')}`;
+        // Field names as the operator sees them, so the banner reads like a sentence, not like Prisma.
+        const FIELDS = {
+          imei: 'IMEI', serial_number: 'serial number', serialNumber: 'serial number',
+          identifier: 'identifier', email: 'email', username: 'username', code: 'code', name: 'name',
+        };
+        const fields = [].concat(err.meta?.target ?? 'unique field').map((f) => FIELDS[f] ?? String(f));
+        message =
+          fields[0] === 'IMEI'
+            ? 'This IMEI is already used by another phone — each phone needs its own IMEI'
+            : `This ${fields.join(' and ')} is already taken by another record`;
         break;
+      }
       case 'P2003':
         status = 409;
         code = 'FK_VIOLATION';

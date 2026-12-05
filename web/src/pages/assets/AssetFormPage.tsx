@@ -5,10 +5,11 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { ArrowLeft, Camera, Loader2, X } from 'lucide-react'
 import { useAsset, useCategories, useCategoryFields, useRooms, useSaveAsset } from '@/api/hooks'
-import { api } from '@/api/client'
+import { ApiError, api } from '@/api/client'
 import { CONDITIONS, type CategoryField } from '@/api/types'
 import { titleCase } from '@/lib/utils'
 import { Button, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner, Textarea } from '@/components/ui'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { baseAssetSchema, buildCustomSchema, customToForm, customToPayload, IMEI_RE, isPhoneCategory } from './assetSchema'
 
 type FormValues = z.infer<typeof baseAssetSchema> & { custom: Record<string, unknown> }
@@ -75,8 +76,10 @@ export default function AssetFormPage() {
   const categories = useCategories()
   const rooms = useRooms()
   const save = useSaveAsset(id)
-  // Prefer real backend "IT" room over the hardcoded fallback (avoid a duplicate "IT" option).
-  const hasItRoom = (rooms.data ?? []).some((r) => r.code === 'IT')
+  // The picker lists exactly GET /rooms. An empty or failed list is reported inline (with a way to
+  // fix it) instead of rendering an empty combobox — no invented room, ever. "No data and not
+  // loading" also covers a query stuck between retries, which used to render an empty picker.
+  const roomsUnavailable = !rooms.isLoading && !(rooms.data ?? []).length
 
   // Fields / phone-ness / sim-ness are read through refs so the resolver always validates against the current category.
   const fieldsRef = useRef<CategoryField[]>([])
@@ -101,7 +104,27 @@ export default function AssetFormPage() {
   }
 
   const form = useForm<FormValues>({ resolver, defaultValues: EMPTY })
-  const { register, handleSubmit, watch, control, reset, setValue, formState: { errors, isSubmitting } } = form
+  const { register, handleSubmit, watch, control, reset, setValue, setError, formState: { errors, isSubmitting } } = form
+
+  // A failed save is never silent: the server names the offending fields in `details`, so map each
+  // dotted path onto the matching form control (roomId, phone.imei, custom.<key>, …) and let the
+  // banner show the human message.
+  const FORM_PATHS = new Set([
+    'categoryId', 'name', 'qty', 'condition', 'roomId', 'notes', 'serialNumber',
+    'phone.imei', 'phone.make', 'phone.model', 'phone.color', 'phone.storage',
+  ])
+  const toFormPath = (path: string) =>
+    path.startsWith('customFields.') ? `custom.${path.slice('customFields.'.length)}` : path
+  useEffect(() => {
+    const err = save.error
+    if (!save.isError || !(err instanceof ApiError)) return
+    for (const [path, message] of Object.entries(err.fieldErrors)) {
+      const target = toFormPath(path)
+      if (FORM_PATHS.has(target) || target.startsWith('custom.')) {
+        setError(target as Parameters<typeof setError>[0], { type: 'server', message })
+      }
+    }
+  }, [save.isError, save.error, setError])
 
   const categoryId = watch('categoryId')
   const fieldsQ = useCategoryFields(categoryId || undefined)
@@ -149,7 +172,7 @@ export default function AssetFormPage() {
   // navigated to the detail page once all photos have landed.
   const [files, setFiles] = useState<File[]>([])
   const [uploading, setUploading] = useState(false)
-  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [uploadError, setUploadError] = useState<unknown>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const removeFile = (index: number) => {
@@ -205,19 +228,26 @@ export default function AssetFormPage() {
       : isSim
         ? `SIM ${String(v.custom.phone_number ?? '').trim() || 'card'}`
         : v.name.trim()
-    const asset = await save.mutateAsync({
-      name,
-      // The server allows re-categorising via PATCH, but this UI locks the category once created.
-      ...(editing ? {} : { categoryId: v.categoryId }),
-      serialNumber: v.serialNumber?.trim() || null,
-      // SIMs hide the generic fields, so send safe defaults (qty 1, NEW condition).
-      qty: isSim ? 1 : Number(v.qty),
-      condition: isSim ? 'NEW' : v.condition,
-      roomId: v.roomId || null,
-      notes: v.notes?.trim() || null,
-      customFields: customToPayload(fields, v.custom),
-      ...(phone && { phone }),
-    })
+    let asset: { id: string }
+    try {
+      asset = await save.mutateAsync({
+        name,
+        // The server allows re-categorising via PATCH, but this UI locks the category once created.
+        ...(editing ? {} : { categoryId: v.categoryId }),
+        serialNumber: v.serialNumber?.trim() || null,
+        // SIMs hide the generic fields, so send safe defaults (qty 1, NEW condition).
+        qty: isSim ? 1 : Number(v.qty),
+        condition: isSim ? 'NEW' : v.condition,
+        roomId: v.roomId || null,
+        notes: v.notes?.trim() || null,
+        customFields: customToPayload(fields, v.custom),
+        ...(phone && { phone }),
+      })
+    } catch {
+      // The banner above renders `save.error` (message + field details); stay on the form so the
+      // operator can fix it. Never pretend the save happened.
+      return
+    }
     setUploading(true)
     try {
       await uploadPhotosToAsset(asset.id, files)
@@ -237,6 +267,9 @@ export default function AssetFormPage() {
   if (editing && existing.isError) return <ErrorState error={existing.error} onRetry={() => existing.refetch()} />
 
   const customErrors = (errors.custom ?? {}) as Record<string, { message?: string }>
+  /** Message for a top-level field, whether it came from the schema or from a server `details` path. */
+  const fieldErr = (name: 'categoryId' | 'name' | 'qty' | 'condition' | 'roomId' | 'notes' | 'serialNumber') =>
+    (errors[name] as { message?: string } | undefined)?.message
 
   return (
     <>
@@ -246,7 +279,13 @@ export default function AssetFormPage() {
       <PageHeader title={editing ? 'Edit asset' : 'New asset'} subtitle={editing ? existing.data?.asset.code : 'The form adapts to the selected category’s custom columns'} />
 
       <form onSubmit={onSubmit} noValidate className="space-y-6">
-        {save.isError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{(save.error as Error).message}</div>}
+        {save.isError && (
+          <ApiErrorBanner
+            error={save.error}
+            onDismiss={() => save.reset()}
+            title={editing ? 'The changes could not be saved' : 'The asset could not be created'}
+          />
+        )}
 
         <section className="card p-5">
           <h2 className="mb-4 text-sm font-semibold text-slate-900">General</h2>
@@ -278,10 +317,29 @@ export default function AssetFormPage() {
                 <Field label="Quantity" required hint="Use more than 1 for bulk consumables" error={errors.qty?.message}>
                   <Input type="number" min={0} invalid={!!errors.qty} {...register('qty')} />
                 </Field>
-                <Field label="Location / room">
-                  <Controller control={control} name="roomId" render={({ field }) => (
-                    <SearchableSelect ariaLabel="Location / room" options={[...(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code })), ...(hasItRoom ? [] : [{ value: 'IT', label: 'IT' }])]} value={field.value ?? ''} onChange={field.onChange} placeholder="Type to filter rooms…" selectPlaceholder="— None —" />
-                  )} />
+                <Field label="Location / room" error={fieldErr('roomId')}>
+                  {rooms.isLoading ? (
+                    <p className="text-sm text-slate-500">Loading rooms…</p>
+                  ) : roomsUnavailable ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                      {rooms.isError
+                        ? 'The rooms could not be loaded.'
+                        : 'No rooms are available.'}{' '}
+                      The location is optional — you can save the asset now and set it later.{' '}
+                      <Link to="/rooms" className="font-medium underline hover:no-underline">Manage rooms</Link>
+                    </div>
+                  ) : (
+                    <Controller control={control} name="roomId" render={({ field }) => (
+                      <SearchableSelect
+                        ariaLabel="Location / room"
+                        options={(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code }))}
+                        value={field.value ?? ''}
+                        onChange={field.onChange}
+                        placeholder="Type to filter rooms…"
+                        selectPlaceholder="— None —"
+                      />
+                    )} />
+                  )}
                 </Field>
                 <Field label="Notes" className="sm:col-span-2" error={errors.notes?.message}>
                   <Textarea {...register('notes')} />
@@ -342,7 +400,7 @@ export default function AssetFormPage() {
                 </Button>
               </div>
             )}
-            {uploadError && <div className="mt-2 text-xs text-red-600">{uploadError}</div>}
+            {!!uploadError && <ApiErrorBanner className="mt-2 px-3 py-2 text-xs" error={uploadError} onDismiss={() => setUploadError(null)} />}
           </section>
         )}
 
