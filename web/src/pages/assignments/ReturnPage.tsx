@@ -6,6 +6,7 @@ import type { AssetConditionChange, ComparisonField, Photo, ReturnOutState, Retu
 import { CONDITIONS } from '@/api/types'
 import { fmtDate, titleCase } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, SearchableSelect, Select, Spinner, Textarea } from '@/components/ui'
+import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 
 /* ------------------------------------------------------------------ */
 /* Return-state form model (string-based inputs)                       */
@@ -54,30 +55,48 @@ const fromOut = (o: ReturnOutState): ReturnFormState => ({
 const toNum = (v: string): number | null => (v === '' ? null : Number(v))
 const toStr = (v: string): string | null => (v === '' ? null : v)
 
-/** Builds the §8.2 return body. Omitted keys = unchanged (server copies from out). */
-function buildReturnPayload(f: ReturnFormState, itemConditions?: { assetId: string; condition: string }[]) {
+/** A handover value exists (0 and false are real values, '' / null / undefined are not). */
+const hasValue = (v: unknown): boolean => v !== null && v !== undefined && v !== ''
+
+/**
+ * Builds the §8.2 return body from the pre-filled out-state.
+ *
+ * A key is sent **only when the delivery carried one** (the out snapshot has a value for it): the
+ * server copies the handover value for omitted keys, and the form must never invent keys — or
+ * fabricate a "null at return" — for facts that were never on the handover (e.g. a second SIM).
+ * When the handover had a value, the submitted one (even an emptied field → null) is sent so a
+ * removed value shows up in the comparison.
+ */
+function buildReturnPayload(
+  f: ReturnFormState,
+  out: ReturnOutState,
+  itemConditions?: { assetId: string; condition: string }[],
+) {
+  const ret: Record<string, string | number | null> = { condition: f.returnCondition }
+  const put = (key: keyof ReturnFormState, value: string | number | null, handover: unknown) => {
+    if (hasValue(handover)) ret[key] = value
+  }
+  put('wa1ChatNormalCount', toNum(f.wa1ChatNormalCount), out.wa1ChatNormalCount)
+  put('wa1ChatArchivedCount', toNum(f.wa1ChatArchivedCount), out.wa1ChatArchivedCount)
+  put('wa1BackupDate', toStr(f.wa1BackupDate), out.wa1BackupDate)
+  put('wa1BackupUsedGB', toNum(f.wa1BackupUsedGB), out.wa1BackupUsedGB)
+  put('wa1BackupTotalGB', toNum(f.wa1BackupTotalGB), out.wa1BackupTotalGB)
+  put('wa2ChatNormalCount', toNum(f.wa2ChatNormalCount), out.wa2ChatNormalCount)
+  put('wa2ChatArchivedCount', toNum(f.wa2ChatArchivedCount), out.wa2ChatArchivedCount)
+  put('wa2BackupDate', toStr(f.wa2BackupDate), out.wa2BackupDate)
+  put('wa2BackupUsedGB', toNum(f.wa2BackupUsedGB), out.wa2BackupUsedGB)
+  put('wa2BackupTotalGB', toNum(f.wa2BackupTotalGB), out.wa2BackupTotalGB)
+  put('sim1Number', toStr(f.sim1Number), out.sim1Number)
+  put('sim2Number', toStr(f.sim2Number), out.sim2Number)
+  put('bitrixAccountId', toStr(f.bitrixAccountId), out.bitrixAccountId)
+  put('chargerCableAssetId', toStr(f.chargerCableAssetId), out.chargerCableAssetId)
+  put('chargerAdapterAssetId', toStr(f.chargerAdapterAssetId), out.chargerAdapterAssetId)
+
   return {
     returnCondition: f.returnCondition,
     returnNotes: toStr(f.returnNotes) ?? undefined,
     itemConditions: itemConditions && itemConditions.length ? itemConditions : undefined,
-    return: {
-      wa1ChatNormalCount: toNum(f.wa1ChatNormalCount),
-      wa1ChatArchivedCount: toNum(f.wa1ChatArchivedCount),
-      wa1BackupDate: toStr(f.wa1BackupDate),
-      wa1BackupUsedGB: toNum(f.wa1BackupUsedGB),
-      wa1BackupTotalGB: toNum(f.wa1BackupTotalGB),
-      wa2ChatNormalCount: toNum(f.wa2ChatNormalCount),
-      wa2ChatArchivedCount: toNum(f.wa2ChatArchivedCount),
-      wa2BackupDate: toStr(f.wa2BackupDate),
-      wa2BackupUsedGB: toNum(f.wa2BackupUsedGB),
-      wa2BackupTotalGB: toNum(f.wa2BackupTotalGB),
-      sim1Number: toStr(f.sim1Number),
-      sim2Number: toStr(f.sim2Number),
-      bitrixAccountId: toStr(f.bitrixAccountId),
-      chargerCableAssetId: toStr(f.chargerCableAssetId),
-      chargerAdapterAssetId: toStr(f.chargerAdapterAssetId),
-      condition: f.returnCondition,
-    },
+    return: ret,
   }
 }
 
@@ -259,6 +278,27 @@ function IdSelect({ value, label, options, onChange }: {
   )
 }
 
+/** A field the delivery never carried: visible for the record, but nothing to return and nothing to submit. */
+function NotHandedOver({ label, testId }: { label: string; testId?: string }) {
+  return (
+    <Field label={label}>
+      <p data-testid={testId} className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-500">
+        Not handed over
+      </p>
+    </Field>
+  )
+}
+
+/** How an AssignmentItem role reads in the item-condition list. */
+const ROLE_LABELS: Record<string, string> = {
+  BUNDLED: 'bundled',
+  BUNDLED_ITEM: 'bundled',
+  CHARGER_CABLE: 'charger cable',
+  CHARGER_ADAPTER: 'charger adapter',
+  SIM1: 'SIM 1',
+  SIM2: 'SIM 2',
+}
+
 export default function ReturnPage() {
   const { id } = useParams()
   const { data, isLoading, isError, error, refetch } = useAssignmentReturnForm(id)
@@ -269,10 +309,12 @@ export default function ReturnPage() {
   const [returnPhotos, setReturnPhotos] = useState<ReturnPick[]>([])
   const [persistedPhotos, setPersistedPhotos] = useState<Photo[]>([])
   const [photoErr, setPhotoErr] = useState<string | null>(null)
-  // Bundled accessories (monitor/mouse/…) travel with the primary asset; each can come back in its own condition.
+  // Every asset the delivery carried besides the phone itself (accessories, SIMs, charger cable /
+  // adapter). Each one travels back with the phone and can come back in its own condition — the
+  // server accepts an `itemConditions` entry for any asset involved in the assignment.
   const detail = useAssignmentDetail(id)
-  const bundled = useMemo(
-    () => (detail.data?.items ?? []).filter((i) => i.role === 'BUNDLED' && i.asset),
+  const returnItems = useMemo(
+    () => (detail.data?.items ?? []).filter((i) => i.role !== 'PRIMARY' && i.asset),
     [detail.data],
   )
   const [itemConds, setItemConds] = useState<Record<string, string>>({})
@@ -280,6 +322,16 @@ export default function ReturnPage() {
   const out = data?.out
   const formState = useMemo(() => (out ? fromOut(out) : null), [out])
   const active = form ?? formState
+
+  // The delivery's second line: these blocks exist only when the handover actually had them.
+  const hasSim2 = hasValue(out?.sim2Number)
+  const hasSecondWhatsApp =
+    hasValue(out?.wa2ChatNormalCount) ||
+    hasValue(out?.wa2ChatArchivedCount) ||
+    hasValue(out?.wa2BackupDate) ||
+    hasValue(out?.wa2BackupUsedGB) ||
+    hasValue(out?.wa2BackupTotalGB) ||
+    hasValue(out?.wa2BackupEmail)
 
   const bitrixOpts = useMemo(() => idFieldOptions(out?.options?.bitrixAccounts ?? [], out?.bitrixAccountId ?? null), [out])
   const cableOpts = useMemo(() => idFieldOptions(out?.options?.chargerCables ?? [], out?.chargerCableAssetId ?? null), [out])
@@ -327,11 +379,11 @@ export default function ReturnPage() {
   }
 
   const doSubmit = () => {
-    // Only send accessories whose condition the user actually changed from handover.
-    const changedItems = bundled
+    // Only send accessories/items whose condition the user actually changed from the handover.
+    const changedItems = returnItems
       .filter((i) => itemConds[i.asset!.id] && itemConds[i.asset!.id] !== i.conditionAtHandover)
       .map((i) => ({ assetId: i.asset!.id, condition: itemConds[i.asset!.id] }))
-    submit.mutate(buildReturnPayload(form ?? formState!, changedItems), {
+    submit.mutate(buildReturnPayload(form ?? formState!, out, changedItems), {
       onSuccess: (r) => setResult({
         comparison: r.comparison,
         hasDiscrepancies: r.hasDiscrepancies,
@@ -426,12 +478,16 @@ export default function ReturnPage() {
             <Row label="Chats (archived)">{out.wa1ChatArchivedCount ?? '—'}</Row>
             <Row label="Backup date">{out.wa1BackupDate ? fmtDate(out.wa1BackupDate) : '—'}</Row>
             <Row label="Backup size">{out.wa1BackupUsedGB ?? '—'} GB of {out.wa1BackupTotalGB ?? '—'} GB</Row>
-            <Row label="Chats 2 (normal)">{out.wa2ChatNormalCount ?? '—'}</Row>
-            <Row label="Chats 2 (archived)">{out.wa2ChatArchivedCount ?? '—'}</Row>
-            <Row label="Backup date 2">{out.wa2BackupDate ? fmtDate(out.wa2BackupDate) : '—'}</Row>
-            <Row label="Backup size 2">{out.wa2BackupUsedGB ?? '—'} GB of {out.wa2BackupTotalGB ?? '—'} GB</Row>
+            {hasSecondWhatsApp && (
+              <>
+                <Row label="Chats 2 (normal)">{out.wa2ChatNormalCount ?? '—'}</Row>
+                <Row label="Chats 2 (archived)">{out.wa2ChatArchivedCount ?? '—'}</Row>
+                <Row label="Backup date 2">{out.wa2BackupDate ? fmtDate(out.wa2BackupDate) : '—'}</Row>
+                <Row label="Backup size 2">{out.wa2BackupUsedGB ?? '—'} GB of {out.wa2BackupTotalGB ?? '—'} GB</Row>
+              </>
+            )}
             <Row label="SIM 1">{out.sim1Number}</Row>
-            <Row label="SIM 2">{out.sim2Number}</Row>
+            {hasSim2 && <Row label="SIM 2">{out.sim2Number}</Row>}
             <Row label="Bitrix">{out.bitrixAccountId ? optionLabel(out.bitrixAccountId, bitrixOpts) : '—'}</Row>
             <Row label="Charger cable">{out.chargerCableAssetId ? optionLabel(out.chargerCableAssetId, cableOpts) : '—'}</Row>
             <Row label="Charger adapter">{out.chargerAdapterAssetId ? optionLabel(out.chargerAdapterAssetId, adapterOpts) : '—'}</Row>
@@ -464,46 +520,74 @@ export default function ReturnPage() {
                 <Input type="number" min={0} step="0.1" value={active!.wa1BackupTotalGB} onChange={(e) => set({ wa1BackupTotalGB: e.target.value })} />
               </Field>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Chats 2 (normal)">
-                <Input type="number" min={0} value={active!.wa2ChatNormalCount} onChange={(e) => set({ wa2ChatNormalCount: e.target.value })} />
-              </Field>
-              <Field label="Chats 2 (archived)">
-                <Input type="number" min={0} value={active!.wa2ChatArchivedCount} onChange={(e) => set({ wa2ChatArchivedCount: e.target.value })} />
-              </Field>
-              <Field label="Backup date 2">
-                <Input type="date" value={active!.wa2BackupDate} onChange={(e) => set({ wa2BackupDate: e.target.value })} />
-              </Field>
-              <Field label="Backup used 2 (GB)">
-                <Input type="number" min={0} step="0.1" value={active!.wa2BackupUsedGB} onChange={(e) => set({ wa2BackupUsedGB: e.target.value })} />
-              </Field>
-              <Field label="Backup total 2 (GB)">
-                <Input type="number" min={0} step="0.1" value={active!.wa2BackupTotalGB} onChange={(e) => set({ wa2BackupTotalGB: e.target.value })} />
-              </Field>
-            </div>
+            {hasSecondWhatsApp && (
+              <div className="rounded-xl border border-slate-200 p-4" data-testid="second-whatsapp-block">
+                <h3 className="mb-1 text-sm font-semibold text-slate-900">Second WhatsApp</h3>
+                <p className="mb-3 text-xs text-slate-500">This delivery carried a second WhatsApp account — record its figures at return.</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Chats 2 (normal)">
+                    <Input type="number" min={0} value={active!.wa2ChatNormalCount} onChange={(e) => set({ wa2ChatNormalCount: e.target.value })} />
+                  </Field>
+                  <Field label="Chats 2 (archived)">
+                    <Input type="number" min={0} value={active!.wa2ChatArchivedCount} onChange={(e) => set({ wa2ChatArchivedCount: e.target.value })} />
+                  </Field>
+                  <Field label="Backup date 2">
+                    <Input type="date" value={active!.wa2BackupDate} onChange={(e) => set({ wa2BackupDate: e.target.value })} />
+                  </Field>
+                  <Field label="Backup used 2 (GB)">
+                    <Input type="number" min={0} step="0.1" value={active!.wa2BackupUsedGB} onChange={(e) => set({ wa2BackupUsedGB: e.target.value })} />
+                  </Field>
+                  <Field label="Backup total 2 (GB)">
+                    <Input type="number" min={0} step="0.1" value={active!.wa2BackupTotalGB} onChange={(e) => set({ wa2BackupTotalGB: e.target.value })} />
+                  </Field>
+                </div>
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="SIM 1">
                 <Input value={active!.sim1Number} onChange={(e) => set({ sim1Number: e.target.value })} />
               </Field>
-              <Field label="SIM 2">
-                <Input value={active!.sim2Number} onChange={(e) => set({ sim2Number: e.target.value })} />
-              </Field>
-              <IdSelect label="Bitrix account" value={active!.bitrixAccountId} options={bitrixOpts} onChange={(v) => set({ bitrixAccountId: v })} />
-              <IdSelect label="Charger cable" value={active!.chargerCableAssetId} options={cableOpts} onChange={(v) => set({ chargerCableAssetId: v })} />
-              <IdSelect label="Charger adapter" value={active!.chargerAdapterAssetId} options={adapterOpts} onChange={(v) => set({ chargerAdapterAssetId: v })} />
+              {hasSim2 && (
+                <Field label="SIM 2">
+                  <Input value={active!.sim2Number} onChange={(e) => set({ sim2Number: e.target.value })} />
+                </Field>
+              )}
             </div>
-            {bundled.length > 0 && (
-              <div className="rounded-xl border border-slate-200 p-4">
-                <h3 className="mb-1 text-sm font-semibold text-slate-900">Bundled items — condition at return</h3>
-                <p className="mb-3 text-xs text-slate-500">Each accessory returns with the main asset. Change the condition of any that came back worse.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {/* Accessories the delivery did not carry keep their place as a read-only "not handed over"
+                  row — nothing to return, and buildReturnPayload never sends those keys. */}
+              {hasValue(out.bitrixAccountId) ? (
+                <IdSelect label="Bitrix account" value={active!.bitrixAccountId} options={bitrixOpts} onChange={(v) => set({ bitrixAccountId: v })} />
+              ) : (
+                <NotHandedOver label="Bitrix account" testId="not-handed-over-bitrix" />
+              )}
+              {hasValue(out.chargerCableAssetId) ? (
+                <IdSelect label="Charger cable" value={active!.chargerCableAssetId} options={cableOpts} onChange={(v) => set({ chargerCableAssetId: v })} />
+              ) : (
+                <NotHandedOver label="Charger cable" testId="not-handed-over-cable" />
+              )}
+              {hasValue(out.chargerAdapterAssetId) ? (
+                <IdSelect label="Charger adapter" value={active!.chargerAdapterAssetId} options={adapterOpts} onChange={(v) => set({ chargerAdapterAssetId: v })} />
+              ) : (
+                <NotHandedOver label="Charger adapter" testId="not-handed-over-adapter" />
+              )}
+            </div>
+            {returnItems.length > 0 && (
+              <div className="rounded-xl border border-slate-200 p-4" data-testid="return-item-conditions">
+                <h3 className="mb-1 text-sm font-semibold text-slate-900">Items at return — condition</h3>
+                <p className="mb-3 text-xs text-slate-500">
+                  Every item the delivery carried comes back with the phone. Set the condition of any that came back worse — only changed ones are sent.
+                </p>
                 <div className="space-y-2">
-                  {bundled.map((i) => (
+                  {returnItems.map((i) => (
                     <div key={i.id} className="grid items-center gap-2 sm:grid-cols-[1fr_10rem]">
                       <span className="text-sm text-slate-800">
                         <span className="font-mono text-xs font-semibold">{i.asset!.code}</span> {i.asset!.name}
-                        <span className="ml-2 text-xs text-slate-500">at handover: {i.conditionAtHandover ? titleCase(i.conditionAtHandover) : '—'}</span>
+                        <span className="ml-2 text-xs text-slate-500">
+                          ({ROLE_LABELS[i.role] ?? titleCase(String(i.role))} · at handover: {i.conditionAtHandover ? titleCase(i.conditionAtHandover) : '—'})
+                        </span>
                       </span>
-                      <Select aria-label={`Condition of ${i.asset!.code}`} value={itemCondFor(i.asset!.id, i.conditionAtHandover)}
+                      <Select aria-label={`Condition at return of ${i.asset!.code}`} value={itemCondFor(i.asset!.id, i.conditionAtHandover)}
                         onChange={(e) => setItemConds({ ...itemConds, [i.asset!.id]: e.target.value })}>
                         {CONDITIONS.map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
                       </Select>
@@ -520,7 +604,7 @@ export default function ReturnPage() {
               <Textarea value={active!.returnNotes} onChange={(e) => set({ returnNotes: e.target.value })} placeholder="e.g. Charger cable missing" />
             </Field>
             {submit.isError && (
-              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{(submit.error as Error).message}</div>
+              <ApiErrorBanner error={submit.error} onDismiss={() => submit.reset()} title="The return was not saved" />
             )}
             <Button onClick={doSubmit} loading={submit.isPending} disabled={submit.isPending} className="w-full sm:w-auto">
               Submit return

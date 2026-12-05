@@ -151,6 +151,39 @@ function compare(out, returnState) {
   });
 }
 
+/** Human label of an item role, used to name its condition row on the comparison. */
+const ITEM_ROLE_LABEL = {
+  SIM1: 'SIM 1',
+  SIM2: 'SIM 2',
+  CHARGER_CABLE: 'Charger cable',
+  CHARGER_ADAPTER: 'Charger adapter',
+  BUNDLED: 'Accessory',
+};
+
+/**
+ * An item that comes back in a different condition than it went out in is a discrepancy like any
+ * other (Phase 10): it gets its own comparison row so the receipt, the discrepancy badge and the
+ * return record all see it, instead of only the asset's condition changing. Skipped for the primary
+ * asset (its own `condition` row covers it) and when either side is unknown.
+ */
+function appendItemConditionRows(comparison, assignment, conditionByAsset) {
+  for (const item of assignment.items ?? []) {
+    if (item.assetId === assignment.assetId) continue;
+    const to = conditionByAsset.get(item.assetId);
+    const from = item.conditionAtHandover;
+    if (!to || !from || String(to) === String(from)) continue;
+    const ranked = classifyCondition(from, to) ?? { isDiscrepancy: true, severity: 'WARNING' };
+    comparison.push({
+      fieldKey: `itemCondition:${item.assetId}`,
+      label: `${ITEM_ROLE_LABEL[item.role] ?? 'Item'} condition`,
+      valueAtHandover: from,
+      valueAtReturn: to,
+      isDiscrepancy: ranked.isDiscrepancy,
+      severity: ranked.severity,
+    });
+  }
+}
+
 function scalarEqual(a, b) {
   // Normalise numeric-string drift (e.g. "12" vs 12) for a stable comparison.
   if (typeof a === 'number' && (typeof b === 'number' || b === null || b === '')) {
@@ -319,6 +352,7 @@ async function applyReturn(assignment, { returnCondition, returnNotes, returnSta
   // returnCondition wins over return.condition), so the condition row can never disagree with
   // what is written to the asset. Every other omitted key still means "unchanged" (contract §8.2).
   const comparison = compare(out, primaryCondition ? { ...(returnState ?? {}), condition: primaryCondition } : returnState);
+  appendItemConditionRows(comparison, assignment, conditionByAsset);
   const hasDiscrepancies = comparison.some((c) => c.isDiscrepancy);
   const conditionField = comparison.find((c) => c.fieldKey === 'condition');
 

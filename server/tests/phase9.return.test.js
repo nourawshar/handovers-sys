@@ -290,7 +290,16 @@ test('return-record: a phone returned with a missing adapter + Bitrix account â†
   // comparison: the full field list, decoded â€” exactly what the return itself answered with
   assert.deepEqual(rec.comparison, ret.body.data.comparison);
   assert.ok(rec.comparison.length > rec.comparison.filter((c) => c.isDiscrepancy).length, 'unflagged rows are listed too');
-  assert.deepEqual(rec.comparison.filter((c) => c.isDiscrepancy).map((c) => [c.fieldKey, c.severity]).sort(), [['bitrixAccountId', 'CRITICAL'], ['chargerAdapterAssetId', 'CRITICAL'], ['condition', 'WARNING']]);
+  assert.deepEqual(
+    rec.comparison.filter((c) => c.isDiscrepancy).map((c) => [c.fieldKey, c.severity]).sort(),
+    [
+      ['bitrixAccountId', 'CRITICAL'],
+      ['chargerAdapterAssetId', 'CRITICAL'],
+      ['condition', 'WARNING'],
+      // Phase 10: an item that comes back in a different condition gets its own row (the SIM came back DAMAGED).
+      [`itemCondition:${sim.id}`, 'CRITICAL'],
+    ].sort(),
+  );
   assert.equal(rec.hasDiscrepancies, true);
   assert.equal(rec.hasDiscrepancies, ret.body.data.hasDiscrepancies);
 
