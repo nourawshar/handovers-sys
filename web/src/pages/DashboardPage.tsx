@@ -1,9 +1,10 @@
 import { Link } from 'react-router-dom'
-import { Boxes, ClipboardList, KeyRound, Plus, Users, type LucideIcon } from 'lucide-react'
+import { Boxes, ClipboardList, KeyRound, Plus, QrCode, Users, type LucideIcon } from 'lucide-react'
 import { useAccounts, useAssets, useEmployees } from '@/api/hooks'
 import { useAuthStore } from '@/store/auth'
 import { can, type RouteKey } from '@/lib/permissions'
 import { PageHeader, ConditionBadge, StatusBadge, Spinner } from '@/components/ui'
+import ScanPanel from '@/components/ScanPanel'
 
 function Stat({ label, value, icon: Icon, to, loading, error }: { label: string; value?: number; icon: LucideIcon; to: string; loading: boolean; error: boolean }) {
   return (
@@ -36,6 +37,17 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader title={`Welcome, ${user?.fullName?.split(' ')[0] ?? ''}`} subtitle={role === 'TEAM_LEADER' && user?.room ? `Showing data for room ${user.room.code}` : 'Overview of the clinic group’s IT inventory'} />
+
+      {/* Scan first: on a phone the dashboard IS the scanner (Phase 11). The /scan route still exists. */}
+      <section className="card mb-6 p-4 sm:p-5" aria-label="Scan an asset or assignment">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <QrCode className="h-4 w-4 text-brand-600" aria-hidden /> Scan a sticker
+          </h2>
+          <Link to="/scan" className="text-xs font-medium text-brand-700 hover:underline">Open the full scanner</Link>
+        </div>
+        <ScanPanel heading={false} autoFocus={false} className="max-w-none" />
+      </section>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Total assets" value={assets.data?.total} icon={Boxes} to="/assets" loading={assets.isLoading} error={assets.isError} />
