@@ -52,6 +52,7 @@ function createApp() {
   api.use('/departments', require('./routes/departments.routes')); // BE-9 departments CRUD (SIM/WhatsApp corrections)
   api.use('/audit-logs', require('./routes/audit-logs.routes')); // BE-17 audit trail (ADMIN only)
   api.use('/scan', require('./routes/scan.routes')); // Phase 11 Q1 — the scanner's one resolution endpoint
+  api.use('/settings', require('./routes/settings.routes')); // Phase 12 BE-L — label designer settings (no /settings mount existed before)
   api.use('/', require('./routes/lookups.routes')); // /work-identities (read-only)
   app.use('/api/v1', api);
 

@@ -569,3 +569,13 @@ model ReturnComparisonField {
 
   @@index([returnRecordId])
 }
+
+// ───────────────────────── App settings ─────────────────────────
+
+/// Small key/value store for settings shared by every machine (Phase 12: the label designer).
+/// `key` is a stable id such as 'label'; `value` is the whole validated settings object.
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
