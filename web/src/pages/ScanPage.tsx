@@ -1,4 +1,6 @@
-import { PageHeader } from '@/components/ui'
+import { Link } from 'react-router-dom'
+import { Printer } from 'lucide-react'
+import { Button, PageHeader } from '@/components/ui'
 import ScanPanel from '@/components/ScanPanel'
 import LabelDesigner from '@/components/LabelDesigner'
 
@@ -15,6 +17,16 @@ export default function ScanPage() {
     <>
       <PageHeader title="Scan" subtitle="Read a sticker, or type the code printed on it" />
       <ScanPanel heading={false} />
+
+      <div className="mx-auto mt-6 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <span className="text-sm text-slate-600">Printing many stickers at once? Pick them from the inventory.</span>
+        <Link to="/assets/labels">
+          <Button variant="secondary" size="sm">
+            <Printer className="h-4 w-4" /> Bulk print labels
+          </Button>
+        </Link>
+      </div>
+
       <div className="mx-auto mt-6 max-w-3xl">
         <LabelDesigner />
       </div>

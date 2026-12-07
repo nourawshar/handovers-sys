@@ -155,17 +155,21 @@ export default function QrLabel({
 }
 
 /**
- * The A4 sheet: screen preview + print page. Every rule is scoped under `.qrl-root`, so mounting a
+ * One A4 sheet: screen preview + print page. Every rule is scoped under `.qrl-root`, so mounting a
  * label route never restyles an app screen (and `@page` only matters while printing this route).
  * `settings` shapes the grid; without it the sheet is the 50 × 25 · 3-per-row default.
+ *
+ * A sheet is ONE page. The caller chunks its stickers into pages of `stickersPerSheet()`, because a
+ * single tall grid lets the browser break a row in half at the page boundary — the top of the QR on
+ * page 2 got sliced. `breakAfter` puts the page break between sheets, never inside one.
  */
 export function QrLabelSheet({
-  children, settings, className,
-}: { children: React.ReactNode; settings?: LabelSettings; className?: string }) {
+  children, settings, className, breakAfter = false,
+}: { children: React.ReactNode; settings?: LabelSettings; className?: string; breakAfter?: boolean }) {
   const conf = settings ?? LABEL_SETTINGS_DEFAULTS
   return (
     <div className="qrl-root">
-      <div className={cn('qrl-sheet', className)}>{children}</div>
+      <div className={cn('qrl-sheet', breakAfter && 'qrl-sheet--page', className)}>{children}</div>
       <style>{labelCss(conf)}</style>
     </div>
   )
@@ -347,11 +351,15 @@ export function labelCss(s: LabelSettings): string {
     .qrl-sheet {
       width: ${A4_W}mm;
       min-height: 0;
+      height: ${A4_H}mm;          /* one sheet = one page: never let content flow into the next */
+      overflow: hidden;
       margin: 0;
       padding: ${margin}mm;
       box-shadow: none;
       border-radius: 0;
     }
+    .qrl-sheet--page { break-after: page; page-break-after: always; }
+    .qrl-sheet--page:last-child { break-after: auto; page-break-after: auto; }
     .qrl-sticker { outline: none; }
     .qrl-root, .qrl-sheet, .qrl-code, .qrl-name, .qrl-meta, .qrl-under {
       -webkit-print-color-adjust: exact;

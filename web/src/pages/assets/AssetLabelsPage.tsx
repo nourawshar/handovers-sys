@@ -297,22 +297,32 @@ export default function AssetLabelsPage() {
         </div>
       )}
 
-      {sheetAssets.length > 0 && (
-        <QrLabelSheet className="labels-sheet" settings={settings}>
-          {sheetAssets.map((a, i) => (
-            <QrLabel
-              key={`${a.id}-${i}`}
-              variant="asset"
-              token={assetToken(a.id)}
-              code={a.code}
-              name={a.name}
-              serial={a.imei ?? a.serialNumber ?? null}
-              settings={settings}
-              lines={assetLabelLines(a, settings)}
-            />
-          ))}
-        </QrLabelSheet>
-      )}
+      {sheetAssets.length > 0 && (() => {
+        // Chunk into real pages: a sticker never straddles a page boundary, so nothing is clipped.
+        const pages: Asset[][] = []
+        for (let i = 0; i < sheetAssets.length; i += perSheet) pages.push(sheetAssets.slice(i, i + perSheet))
+        return pages.map((pageAssets, pageIndex) => (
+          <QrLabelSheet
+            key={pageIndex}
+            className="labels-sheet"
+            settings={settings}
+            breakAfter={pageIndex < pages.length - 1}
+          >
+            {pageAssets.map((a, i) => (
+              <QrLabel
+                key={`${a.id}-${pageIndex}-${i}`}
+                variant="asset"
+                token={assetToken(a.id)}
+                code={a.code}
+                name={a.name}
+                serial={a.imei ?? a.serialNumber ?? null}
+                settings={settings}
+                lines={assetLabelLines(a, settings)}
+              />
+            ))}
+          </QrLabelSheet>
+        ))
+      })()}
 
       <style>{`
         @media print {

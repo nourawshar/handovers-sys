@@ -140,9 +140,15 @@ export default function AssetListPage() {
       <PageHeader
         title="Assets"
         subtitle="Every IT asset: search by code, IMEI, name, serial or holder"
-        actions={can(user?.role, 'assets.new') && (
-          <Link to="/assets/new"><Button><Plus className="h-4 w-4" /> New asset</Button></Link>
-        )}
+        actions={
+          <>
+            {/* Always visible: bulk printing is its own task, not something you find after printing one sticker. */}
+            <Link to="/assets/labels"><Button variant="secondary"><Printer className="h-4 w-4" /> Print labels</Button></Link>
+            {can(user?.role, 'assets.new') && (
+              <Link to="/assets/new"><Button><Plus className="h-4 w-4" /> New asset</Button></Link>
+            )}
+          </>
+        }
       />
       {banner && (
         <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${banner.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
