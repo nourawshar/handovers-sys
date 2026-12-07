@@ -12,7 +12,30 @@ const fs = require('fs');
 
 const DRY_RUN = process.env.DRY_RUN === '1';
 const BASE = 'http://localhost:4000/api/v1';
-const WB = process.env.WORKBOOK_PATH || '/opt/data/attachments/full deailed report for all the callcenter romm PCS and PHONES LASTTTTTTT UPDATED(AutoRecovered)(AutoRecovered).xlsx';
+const WB_NAME = 'full deailed report for all the callcenter romm PCS and PHONES LASTTTTTTT UPDATED(AutoRecovered)(AutoRecovered).xlsx';
+
+/**
+ * Where the workbook lives, without hard-coding one machine:
+ *   1. WORKBOOK_PATH (set it when the file is somewhere unusual),
+ *   2. next to the repo on the server (`/opt/data/attachments`),
+ *   3. the current user's Desktop (Windows: %USERPROFILE%, Unix: ~/Desktop).
+ * The first path that exists wins, so the same script runs on the server and on a laptop and a
+ * pull never conflicts over a personal path again.
+ */
+const WB = (() => {
+  if (process.env.WORKBOOK_PATH) return process.env.WORKBOOK_PATH; // an explicit path wins, or fails loudly
+  const home = process.env.USERPROFILE || process.env.HOME || '';
+  const candidates = [
+    `/opt/data/attachments/${WB_NAME}`,
+    home ? `${home}/Desktop/${WB_NAME}` : null,
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+})();
+
+if (!fs.existsSync(WB)) {
+  console.error(`Workbook not found: ${WB}\nSet WORKBOOK_PATH to its full path and run again.`);
+  process.exit(1);
+}
 
 // Placeholder passwords: the source workbook provides NO credentials. The system requires a
 // password field; we store an explicit placeholder and flag it in every account note.
