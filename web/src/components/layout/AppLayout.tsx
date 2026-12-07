@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   BarChart3, Boxes, Building2, DoorOpen, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu,
-  ClipboardList, ScrollText, Users, UserCog, X, type LucideIcon,
+  ClipboardList, ScanBarcode, ScrollText, Users, UserCog, X, type LucideIcon,
 } from 'lucide-react'
 import { useAuthStore, useUiStore } from '@/store/auth'
 import { can, ROLE_LABEL, type RouteKey } from '@/lib/permissions'
@@ -15,7 +15,12 @@ interface NavGroup { title: string; items: NavItem[] }
 const NAV: NavGroup[] = [
   {
     title: 'Overview',
-    items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, access: 'dashboard' }],
+    items: [
+      { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, access: 'dashboard' },
+      // Phase 11 FE-Q2 — first in the list so the drawer opens on it (thumb reach). The server's
+      // `inventory:read` for /scan/resolve covers exactly the roles that may open the dashboard.
+      { to: '/scan', label: 'Scan', icon: ScanBarcode, access: 'dashboard' },
+    ],
   },
   {
     title: 'Inventory',
@@ -118,7 +123,15 @@ export default function AppLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
-          <button onClick={toggleSidebar} aria-label="Open menu" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"><Menu className="h-5 w-5" /></button>
+          <div className="flex items-center gap-1 lg:hidden">
+            <button onClick={toggleSidebar} aria-label="Open menu" className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"><Menu className="h-5 w-5" /></button>
+            {/* Phase 11 FE-Q2 — the scanner one tap from anywhere on a phone, not buried in the drawer. */}
+            <NavLink to="/scan" aria-label="Scan a code"
+              className={({ isActive }) => cn('flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition',
+                isActive ? 'bg-brand-50 text-brand-800' : 'text-slate-700 hover:bg-slate-100')}>
+              <ScanBarcode className="h-5 w-5" /> Scan
+            </NavLink>
+          </div>
           <div className="hidden text-sm text-slate-500 lg:block">
             {user?.role === 'TEAM_LEADER' && user.room ? <>Scoped to room <span className="font-semibold text-slate-800">{user.room.code}</span></> : 'Clinic IT department'}
           </div>

@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { useEffect, useState } from 'react'
-import { Plus, Pencil, Search, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Plus, Pencil, Printer, Search, Trash2 } from 'lucide-react'
 import { useAssets, useCategories, useDeleteAsset, useEmployees } from '@/api/hooks'
 import type { DeleteAssetResult } from '@/api/hooks'
 import { CONDITIONS, type Asset } from '@/api/types'
@@ -97,6 +97,44 @@ export default function AssetListPage() {
   const data = list.data
   const isAdmin = can(user?.role, 'assets.edit')
 
+  /* ---------- Phase 11: label selection ---------- */
+  // Selection is page state on purpose: opening the sheet unmounts this page, and coming back
+  // (even from the browser back/bfcache, which restores state) clears it — "clear after printing".
+  const [selected, setSelected] = useState<string[]>([])
+  const pageIds = data?.items.map((i) => i.id) ?? []
+  const allOnPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.includes(id))
+  const someOnPageSelected = pageIds.some((id) => selected.includes(id))
+  const headBox = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (headBox.current) headBox.current.indeterminate = someOnPageSelected && !allOnPageSelected
+  }, [someOnPageSelected, allOnPageSelected])
+
+  // The label sheet drops a flag once its print dialog closes; consume it when we come back.
+  useEffect(() => {
+    const clearIfPrinted = () => {
+      try {
+        if (sessionStorage.getItem('hvs:labels-printed')) {
+          sessionStorage.removeItem('hvs:labels-printed')
+          setSelected([])
+        }
+      } catch {
+        /* storage disabled — the unmount already cleared the selection */
+      }
+    }
+    clearIfPrinted()
+    window.addEventListener('focus', clearIfPrinted)
+    return () => window.removeEventListener('focus', clearIfPrinted)
+  }, [])
+
+  const toggleRow = (id: string) =>
+    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
+  const togglePage = () =>
+    setSelected((cur) =>
+      allOnPageSelected ? cur.filter((id) => !pageIds.includes(id)) : [...cur, ...pageIds.filter((id) => !cur.includes(id))],
+    )
+  // Print order follows the tick order, which is also the row order the user sees.
+  const labelsHref = `/assets/labels?ids=${selected.join(',')}`
+
   return (
     <>
       <PageHeader
@@ -110,6 +148,19 @@ export default function AssetListPage() {
         <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${banner.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
           {banner.text}
           <button className="ml-auto text-slate-400 hover:text-slate-600" onClick={() => setBanner(null)} aria-label="Dismiss">✕</button>
+        </div>
+      )}
+
+      {selected.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 print:hidden">
+          <span className="text-sm font-semibold text-brand-900">
+            {selected.length} asset{selected.length === 1 ? '' : 's'} selected
+          </span>
+          <Link to={labelsHref}><Button size="sm"><Printer className="h-4 w-4" /> Print labels ({selected.length})</Button></Link>
+          <button type="button" onClick={() => setSelected([])} className="text-xs font-medium text-brand-800 underline-offset-2 hover:underline">
+            Clear
+          </button>
+          <span className="ml-auto text-xs text-slate-500">3 × 10 stickers per A4 sheet</span>
         </div>
       )}
 
@@ -150,6 +201,17 @@ export default function AssetListPage() {
             <TableWrap>
               <thead className="bg-slate-50">
                 <tr>
+                  <th className="th w-10">
+                    <input
+                      ref={headBox}
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                      checked={allOnPageSelected}
+                      onChange={togglePage}
+                      aria-label={allOnPageSelected ? 'Clear selection on this page' : 'Select all assets on this page'}
+                      title="Select all on this page"
+                    />
+                  </th>
                   <SortTh label="Code" sortKey="code" sort={sort} order={order} onSort={toggle} />
                   <SortTh label="Name" sortKey="name" sort={sort} order={order} onSort={toggle} />
                   <SortTh label="Category" sortKey="category" sort={sort} order={order} onSort={toggle} />
@@ -162,7 +224,16 @@ export default function AssetListPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-50">
+                  <tr key={a.id} className={`hover:bg-slate-50 ${selected.includes(a.id) ? 'bg-brand-50/60' : ''}`}>
+                    <td className="td">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                        checked={selected.includes(a.id)}
+                        onChange={() => toggleRow(a.id)}
+                        aria-label={`Select ${a.code} for label printing`}
+                      />
+                    </td>
                     <td className="td font-mono text-xs font-semibold"><Link to={`/assets/${a.id}`} className="text-brand-700 hover:underline">{a.code}</Link></td>
                     <td className="td">{a.name}{a.qty > 1 && <span className="ml-1 text-xs text-slate-400">×{a.qty}</span>}</td>
                     <td className="td">{a.category?.name ?? '—'}</td>

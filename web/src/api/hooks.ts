@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { api } from './client'
 import {
   normAccount, normAsset, normAssignment, normAssignmentDetail, normAuditLog, normCategories, normDepartment, normEmployee, normEmployeeHistory, normField, normList,
@@ -132,6 +132,33 @@ export function useAsset(id?: string) {
         timeline: (Array.isArray(d.timelineEntries) ? d.timelineEntries : Array.isArray(d.timeline) ? d.timeline : []).map(normTimeline) as TimelineEntry[],
       }
     },
+  })
+}
+
+/**
+ * Phase 11 FE-Q1 — assets for an explicit id list (the label sheet at `/assets/labels?ids=…`).
+ *
+ * Bulk printing must survive one bad id: a 404 resolves to `null` for that entry instead of
+ * failing the whole batch, and the page simply prints the stickers it could load.
+ * Uses its own query key (`asset-label`) — the detail page caches a different shape under `asset`.
+ */
+export function useAssetsByIds(ids: string[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['asset-label', id],
+      enabled: !!id,
+      retry: false,
+      staleTime: 30_000,
+      queryFn: async (): Promise<Asset | null> => {
+        try {
+          const raw = (await api.get<R>(`/assets/${id}`)) as R
+          return normAsset(unwrap(raw) as R)
+        } catch (e) {
+          if ((e as { status?: number }).status === 404) return null
+          throw e
+        }
+      },
+    })),
   })
 }
 
@@ -707,6 +734,35 @@ export function useReturnRecord(id?: string) {
     retry: false,
     queryFn: async () => normReturnRecord(await api.get(`/assignments/${id}/return-record`)),
   })
+}
+
+/* ---------- Phase 11 FE-Q2: the scanner's one box (GET /scan/resolve) ---------- */
+
+/**
+ * One entity as the scanner card renders it. The server decides which record a piece of text means
+ * (token, URL, uuid, asset code, assignment code, IMEI, serial) and returns the record the user may
+ * open — `href` is always an in-app route, never something read off a sticker.
+ */
+export interface ScanHit {
+  type: 'ASSET' | 'ASSIGNMENT'
+  id: string
+  code: string
+  title: string
+  subtitle: string
+  status: string
+  /** In-app path to open, e.g. `/assets/<id>` or `/assignments/<id>`. */
+  href: string
+  meta: Record<string, unknown>
+}
+
+/** Resolve anything the box or the camera can produce. A miss throws `ApiError` (404 NOT_FOUND, server text). */
+export function resolveScan(q: string): Promise<ScanHit> {
+  return api.get<R>('/scan/resolve', { q }).then((raw) => unwrap(raw) as ScanHit)
+}
+
+/** The scan page's one box. A mutation, not a query: each scan is one explicit request. */
+export function useScanResolve() {
+  return useMutation({ mutationFn: (q: string) => resolveScan(q) })
 }
 
 export function useResolveUnreturned(assignmentId: string) {

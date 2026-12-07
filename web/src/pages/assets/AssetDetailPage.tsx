@@ -1,9 +1,11 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Camera, Pencil, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Camera, Pencil, Printer, Search, Trash2 } from 'lucide-react'
 import { useAsset, useAssetHandoverHistory, useAssetTimeline, useCategories, useDeleteAsset, useUploadAssetPhotos } from '@/api/hooks'
 import type { DeleteAssetResult } from '@/api/hooks'
 import AssignmentDrawer from './AssignmentDrawer'
+import QrCode from '@/components/QrCode'
+import { assetToken } from '@/lib/qr'
 import type { Asset, HandoverChange, HandoverHistoryRow, LastConditionCheck, PhotoHistoryEntry, TimelineEntry } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
@@ -79,6 +81,35 @@ function PhotosPanel({ asset, canUpload }: { asset: Asset; canUpload: boolean })
           <img src={preview} alt="Preview" className="max-h-full max-w-full rounded-lg" />
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * Phase 11: the small QR preview. The token — not a URL — is what the sticker encodes, so this
+ * block doubles as the "what will be printed" check before pressing Print label.
+ */
+function AssetQrCard({ asset }: { asset: Asset }) {
+  const token = assetToken(asset.id)
+  return (
+    <div className="card p-5">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-slate-900">Asset label</h2>
+        <Link to={`/assets/labels?ids=${asset.id}`} className="text-xs font-medium text-brand-700 hover:underline">
+          Print
+        </Link>
+      </div>
+      <div className="flex items-start gap-4">
+        <QrCode value={token} size={104} className="rounded-lg border border-slate-200 p-1" title={`QR code of ${asset.code}`} />
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-sm font-bold text-slate-900">{asset.code}</p>
+          <p className="mt-1 break-all font-mono text-[11px] leading-snug text-slate-500" data-testid="qr-token">{token}</p>
+          <p className="mt-2 text-xs leading-snug text-slate-500">
+            Scans in the app: the Scan page reads this token and opens the asset. No URL or hostname is printed,
+            so the sticker still works when the app moves domain.
+          </p>
+        </div>
+      </div>
     </div>
   )
 }
@@ -377,14 +408,19 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
             {cat && <Badge>{cat}</Badge>}<ConditionBadge value={a.condition} /><StatusBadge value={a.status} />
           </div>
         </div>
-        {isAdmin && (
-          <div className="flex items-center gap-2">
-            <Button variant="danger" onClick={handleDelete} loading={deleteAsset.isPending}>
-              <Trash2 className="h-4 w-4" /> Delete
-            </Button>
-            <Button variant="secondary" onClick={() => nav(`/assets/${a.id}/edit`)}><Pencil className="h-4 w-4" /> Edit</Button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to={`/assets/labels?ids=${a.id}`}>
+            <Button variant="secondary"><Printer className="h-4 w-4" /> Print label</Button>
+          </Link>
+          {isAdmin && (
+            <>
+              <Button variant="danger" onClick={handleDelete} loading={deleteAsset.isPending}>
+                <Trash2 className="h-4 w-4" /> Delete
+              </Button>
+              <Button variant="secondary" onClick={() => nav(`/assets/${a.id}/edit`)}><Pencil className="h-4 w-4" /> Edit</Button>
+            </>
+          )}
+        </div>
       </div>
 
       <Tabs
@@ -430,6 +466,7 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
             )}
           </div>
           <div className="space-y-6 lg:col-span-2">
+            <AssetQrCard asset={a} />
             <PhotosPanel asset={a} canUpload={isAdmin} />
             <PhotoHistory history={a.photoHistory ?? []} assetCode={a.code} onOpenAssignment={openDrawer} />
           </div>

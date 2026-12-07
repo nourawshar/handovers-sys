@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, ArrowRightLeft, FileText, Printer, TriangleAlert } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, FileText, Printer, QrCode, TriangleAlert } from 'lucide-react'
 import { useAssignmentDetail, useAssignmentTimeline, useReturnRecord } from '@/api/hooks'
 import { AssignmentPhotos, ItemBlocks, PhoneDetailPanel } from '@/components/AssignmentItems'
 import { useAuthStore } from '@/store/auth'
@@ -181,6 +181,7 @@ export default function AssignmentDetailPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Link to={`/assignments/${a.id}/receipt`}><Button variant="secondary"><Printer className="h-4 w-4" /> Print receipt</Button></Link>
+          <Link to={`/assignments/${a.id}/label`}><Button variant="secondary"><QrCode className="h-4 w-4" /> Print QR sticker</Button></Link>
           {a.status === 'RETURNED' && (
             <>
               <Link to={`/assignments/${a.id}/return-record`}><Button variant="secondary"><FileText className="h-4 w-4" /> View return record</Button></Link>

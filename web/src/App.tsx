@@ -15,6 +15,9 @@ import AssignmentReceiptPage from '@/pages/assignments/AssignmentReceiptPage'
 import ReturnPage from '@/pages/assignments/ReturnPage'
 import ReturnRecordPage from '@/pages/assignments/ReturnRecordPage'
 import ReturnReceiptPage from '@/pages/assignments/ReturnReceiptPage'
+import AssetLabelsPage from '@/pages/assets/AssetLabelsPage'
+import AssignmentLabelPage from '@/pages/assignments/AssignmentLabelPage'
+import ScanPage from '@/pages/ScanPage'
 import GenericAssignPage from '@/pages/assignments/GenericAssignPage'
 import { AssignmentsPage, DepartmentsPage, RoomsPage } from '@/pages/PeoplePages'
 import CategoriesSettingsPage from '@/pages/settings/CategoriesSettingsPage'
@@ -33,6 +36,7 @@ export default function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
 
           <Route path="/assets" element={<AssetListPage />} />
+          <Route path="/scan" element={<ScanPage />} />
           <Route path="/assets/new" element={<RequireRole access="assets.new"><AssetFormPage /></RequireRole>} />
           <Route path="/assets/:id" element={<AssetDetailPage />} />
           <Route path="/assets/:id/timeline" element={<AssetDetailPage timelineOnly />} />
@@ -62,6 +66,9 @@ export default function App() {
         {/* Mounted OUTSIDE AppLayout so nav/sidebar never enter the DOM on the receipt (clean A4 print). */}
         <Route path="/assignments/:id/receipt" element={<AssignmentReceiptPage />} />
         <Route path="/assignments/:id/return-receipt" element={<ReturnReceiptPage />} />
+        {/* Phase 11: sticker sheets / single stickers, also outside the layout (no nav on paper). */}
+        <Route path="/assets/labels" element={<AssetLabelsPage />} />
+        <Route path="/assignments/:id/label" element={<AssignmentLabelPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
