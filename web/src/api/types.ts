@@ -723,3 +723,48 @@ export interface HandoverHistory {
   current: LastConditionCheck | null
   rows: HandoverHistoryRow[]
 }
+
+/* ---------- Phase 12: label designer (GET/PUT /settings/label, GET /settings/label/fields) ---------- */
+
+/** Paper presets the designer offers; `custom` means the numbers were typed by hand. */
+export type LabelPaperPreset = '50x25' | '70x40' | '38x21.5' | 'custom'
+
+export interface LabelPaper {
+  preset: LabelPaperPreset
+  widthMm: number
+  heightMm: number
+  columns: number
+  /** Space between stickers, both directions. */
+  gapMm: number
+  /** Page margin (A4: 210 × 297 mm). */
+  marginMm: number
+}
+
+export interface LabelQr {
+  sizeMm: number
+  /** Repeat the code in tiny type right under the QR (scratched-sticker fallback). */
+  codeUnderQr: boolean
+}
+
+export interface LabelFieldToggles {
+  name: boolean
+  serialNumber: boolean
+  imei: boolean
+  /** Custom category columns, e.g. `['brand','model','storage']`. `[]` = none. */
+  customKeys: string[]
+}
+
+/** The whole saved design — exactly the body of GET/PUT `/settings/label`. */
+export interface LabelSettings {
+  paper: LabelPaper
+  qr: LabelQr
+  fields: LabelFieldToggles
+}
+
+/** One row of GET `/settings/label/fields` — a custom column and the categories that define it. */
+export interface LabelFieldOption {
+  key: string
+  label: string
+  type: string
+  categories: string[]
+}

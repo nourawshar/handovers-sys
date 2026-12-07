@@ -1,17 +1,18 @@
 import { useEffect, useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Printer, TriangleAlert } from 'lucide-react'
-import { useAssetsByIds } from '@/api/hooks'
+import { useAssetsByIds, useLabelSettings } from '@/api/hooks'
 import type { Asset } from '@/api/types'
-import QrLabel, { QrLabelSheet } from '@/components/QrLabel'
+import QrLabel, { QrLabelSheet, assetLabelLines, labelColumnsPerSheet, labelRowsPerSheet, stickersPerSheet } from '@/components/QrLabel'
 import { assetToken } from '@/lib/qr'
 import { Button, ErrorState, Spinner } from '@/components/ui'
 
 /**
- * `/assets/labels?ids=<csv>` — the bulk sticker sheet (Phase 11 FE-Q1).
+ * `/assets/labels?ids=<csv>` — the bulk sticker sheet (Phase 11 FE-Q1, settings-driven since Phase 12).
  *
  * Mounted OUTSIDE the app layout (like the receipts) so the sidebar and header never print.
- * One sticker per ticked asset, 30 per A4 sheet, in the order the list sent them.
+ * One sticker per ticked asset, in the order the list sent them, laid out with the saved design
+ * (`GET /settings/label`): paper size, columns, gap, margin, QR size and which fields are printed.
  * A deleted / forbidden id is skipped with a quiet notice instead of breaking the whole sheet.
  */
 
@@ -29,18 +30,20 @@ function parseIds(raw: string | null): string[] {
   return out
 }
 
-const STICKERS_PER_SHEET = 30 // 3 columns × 10 rows
-
 export default function AssetLabelsPage() {
   const [sp] = useSearchParams()
   const ids = useMemo(() => parseIds(sp.get('ids')), [sp])
   const queries = useAssetsByIds(ids)
+  const settings = useLabelSettings()
 
   const loading = queries.some((q) => q.isLoading)
   const preferredError = queries.find((q) => q.isError)?.error
   const assets: Asset[] = queries.map((q) => q.data).filter((a): a is Asset => !!a)
   const missing = assets.length < ids.length
-  const sheets = Math.max(1, Math.ceil(assets.length / STICKERS_PER_SHEET))
+  const perSheet = stickersPerSheet(settings)
+  const sheets = Math.max(1, Math.ceil(assets.length / perSheet))
+  const columns = labelColumnsPerSheet(settings)
+  const rows = labelRowsPerSheet(settings)
 
   // Once the print dialog closes, flag it so the assets list drops its selection ("clear after
   // printing"), including when the browser restores the list from bfcache.
@@ -66,7 +69,7 @@ export default function AssetLabelsPage() {
           <span className="text-sm text-slate-500">
             {ids.length === 0
               ? 'No asset selected'
-              : `${assets.length} sticker${assets.length === 1 ? '' : 's'} · ${sheets} A4 sheet${sheets === 1 ? '' : 's'} (3 × 10 per sheet)`}
+              : `${assets.length} sticker${assets.length === 1 ? '' : 's'} · ${sheets} A4 sheet${sheets === 1 ? '' : 's'} (${columns} × ${rows} per sheet · ${settings.paper.widthMm} × ${settings.paper.heightMm} mm)`}
           </span>
         </div>
         <Button onClick={() => window.print()} disabled={loading || assets.length === 0}>
@@ -104,7 +107,7 @@ export default function AssetLabelsPage() {
       )}
 
       {assets.length > 0 && (
-        <QrLabelSheet className="labels-sheet">
+        <QrLabelSheet className="labels-sheet" settings={settings}>
           {assets.map((a) => (
             <QrLabel
               key={a.id}
@@ -113,6 +116,8 @@ export default function AssetLabelsPage() {
               code={a.code}
               name={a.name}
               serial={a.imei ?? a.serialNumber ?? null}
+              settings={settings}
+              lines={assetLabelLines(a, settings)}
             />
           ))}
         </QrLabelSheet>

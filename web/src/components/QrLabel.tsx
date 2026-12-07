@@ -1,23 +1,32 @@
 import QrCode from '@/components/QrCode'
 import { cn } from '@/lib/utils'
+import { LABEL_SETTINGS_DEFAULTS } from '@/api/hooks'
+import type { Asset, LabelSettings } from '@/api/types'
 
 /**
- * The 50 × 25 mm sticker (Phase 11 FE-Q1).
+ * The sticker (Phase 11 FE-Q1, settings-driven since Phase 12 FE-L).
  *
- * Print geometry is exact and lives in ONE scoped stylesheet (`.qrl-*`), mounted only while a label
- * route is on screen:
- *   @page A4, margin 0 · 10 mm page margin · 3 columns × 10 rows · 50 × 25 mm cells · 1 mm gap
- * Inside a cell: 22 × 22 mm QR on the left with the code repeated in 5 pt underneath (the fallback
- * when a sticker is scratched); on the right the code in bold 8 pt, then the name (6.5 pt, max two
- * lines with ellipsis) and — for assets — the serial / IMEI in 6 pt.
+ * Two variants, and only one of them follows the saved design:
+ *  - `asset`      — geometry, QR size and the printed lines all come from `LabelSettings`;
+ *  - `assignment` — the original fixed 50 × 25 mm sticker, unchanged on purpose (owner decision:
+ *                   only asset labels follow the designer).
+ *
+ * Print geometry lives in ONE stylesheet, built from the settings object and scoped under
+ * `.qrl-root`, so mounting a label route never restyles an app screen and `@page` only matters while
+ * a label route is open.
  *
  * Nothing here depends on a hostname: the QR carries a `HVS1:…` token built from the record id.
  */
 
 export type QrLabelVariant = 'asset' | 'assignment'
 
+/** One printed line of the sticker body. `code` is always first and stays bold. */
+export interface LabelLine {
+  text: string
+  kind: 'code' | 'name' | 'serial' | 'imei' | 'custom'
+}
+
 export interface QrLabelProps {
-  /** `asset` prints name + serial/IMEI; `assignment` prints the employee, the date and the item count. */
   variant?: QrLabelVariant
   /** `HVS1:ASSET:<uuid>` or `HVS1:ASSIGN:<uuid>` — exactly the string encoded by the QR. */
   token: string
@@ -31,27 +40,115 @@ export interface QrLabelProps {
   date?: string | null
   /** Assignment only: how many items the handover covers. */
   itemCount?: number | null
+  /**
+   * Asset only: the body lines in print order (code first). Built by `assetLabelLines` from the
+   * asset + the settings, so the sheet and every preview agree. When omitted the sticker falls back
+   * to `code` / `name` / `serial`.
+   */
+  lines?: LabelLine[]
+  /** Asset only: geometry and QR size. Assignment stickers ignore it (they are always 50 × 25). */
+  settings?: LabelSettings
   className?: string
 }
 
-/** One sticker. Rendered on the A4 sheet by `QrLabelSheet`. */
-export default function QrLabel({ variant = 'asset', token, code, name, serial, date, itemCount, className }: QrLabelProps) {
+/** `null`/`''`/`0`-less values never produce a line — a sticker with an empty row looks broken. */
+export function customValueText(v: unknown): string | null {
+  if (v === null || v === undefined || v === '') return null
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No'
+  if (Array.isArray(v)) {
+    const parts = v.map((x) => customValueText(x)).filter((x): x is string => !!x)
+    return parts.length ? parts.join(', ') : null
+  }
+  if (typeof v === 'object') return null
+  const s = String(v).trim()
+  return s ? s : null
+}
+
+/**
+ * The lines an asset sticker prints, in the order the contract fixes:
+ *   code (bold) → name → serial → IMEI → the selected custom columns in their category order.
+ * A custom column is printed as `Label: value` so a technician can tell CPU from RAM; the three
+ * built-ins stay bare values, exactly as they printed before Phase 12.
+ */
+export function assetLabelLines(asset: Asset, settings: LabelSettings): LabelLine[] {
+  const f = settings.fields
+  const lines: LabelLine[] = [{ text: asset.code, kind: 'code' }]
+  if (f.name && asset.name) lines.push({ text: asset.name, kind: 'name' })
+  if (f.serialNumber && asset.serialNumber) lines.push({ text: asset.serialNumber, kind: 'serial' })
+  if (f.imei && asset.imei) lines.push({ text: asset.imei, kind: 'imei' })
+
+  const selected = new Set(f.customKeys)
+  if (selected.size === 0) return lines
+
+  // The asset's own field definitions are already sorted by sortOrder then label (server side), so
+  // walking them — not `customKeys` — gives "custom columns in their category order".
+  const defs = asset.fieldDefinitions ?? []
+  const values = asset.customFields ?? {}
+  const emitted = new Set<string>()
+  for (const def of defs) {
+    if (!selected.has(def.key) || emitted.has(def.key)) continue
+    const text = customValueText(values[def.key])
+    if (!text) continue
+    emitted.add(def.key)
+    lines.push({ text: `${def.label || def.key}: ${text}`, kind: 'custom' })
+  }
+  // A key saved on the settings whose definition moved away still prints its value, labelled by key.
+  for (const key of f.customKeys) {
+    if (emitted.has(key)) continue
+    const text = customValueText(values[key])
+    if (!text) continue
+    emitted.add(key)
+    lines.push({ text: `${key}: ${text}`, kind: 'custom' })
+  }
+  return lines
+}
+
+/** One sticker. Rendered on the A4 sheet by `QrLabelSheet`, and alone in the designer's preview. */
+export default function QrLabel({
+  variant = 'asset', token, code, name, serial, date, itemCount, lines, settings, className,
+}: QrLabelProps) {
   const isAssign = variant === 'assignment'
-  const meta = isAssign
-    ? [date, itemCount != null ? `${itemCount} item${itemCount === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
-    : serial
+  const conf = settings ?? LABEL_SETTINGS_DEFAULTS
+
+  // The assignment sticker keeps its exact Phase 11 content: code, employee, date · items.
+  const body: LabelLine[] = isAssign
+    ? [
+        { text: code, kind: 'code' },
+        ...(name ? [{ text: name, kind: 'name' as const }] : []),
+        ...(() => {
+          const meta = [date, itemCount != null ? `${itemCount} item${itemCount === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ')
+          return meta ? [{ text: meta, kind: 'custom' as const }] : []
+        })(),
+      ]
+    : lines && lines.length > 0
+      ? lines
+      : [
+          { text: code, kind: 'code' as const },
+          ...(name ? [{ text: name, kind: 'name' as const }] : []),
+          ...(serial ? [{ text: serial, kind: 'custom' as const }] : []),
+        ]
+
+  // Always on for an assignment sticker (its look is frozen); on the asset sticker it follows settings.
+  const codeUnderQr = isAssign ? true : conf.qr.codeUnderQr
+  const qrMm = isAssign ? 22 : conf.qr.sizeMm
 
   return (
     <div className={cn('qrl-sticker', isAssign && 'qrl-sticker--assign', className)} data-qr-kind={variant}>
       <div className="qrl-left">
-        <QrCode value={token} size="22mm" className="qrl-qr" title={`${isAssign ? 'Assignment' : 'Asset'} QR ${code}`} />
+        <QrCode value={token} size={`${qrMm}mm`} className="qrl-qr" title={`${isAssign ? 'Assignment' : 'Asset'} QR ${code}`} />
         {/* Scratched-sticker fallback: the code again, tiny, right under the QR. */}
-        <div className="qrl-under">{code}</div>
+        {codeUnderQr && <div className="qrl-under">{code}</div>}
       </div>
       <div className="qrl-body">
-        <div className="qrl-code">{code}</div>
-        {name && <div className="qrl-name" title={name}>{name}</div>}
-        {meta && <div className="qrl-meta" title={meta}>{meta}</div>}
+        {body.map((l, i) => (
+          <div
+            key={`${l.kind}-${i}`}
+            className={l.kind === 'code' ? 'qrl-code' : l.kind === 'name' ? 'qrl-name' : 'qrl-meta'}
+            title={l.text}
+          >
+            {l.text}
+          </div>
+        ))}
       </div>
     </div>
   )
@@ -60,36 +157,87 @@ export default function QrLabel({ variant = 'asset', token, code, name, serial, 
 /**
  * The A4 sheet: screen preview + print page. Every rule is scoped under `.qrl-root`, so mounting a
  * label route never restyles an app screen (and `@page` only matters while printing this route).
+ * `settings` shapes the grid; without it the sheet is the 50 × 25 · 3-per-row default.
  */
-export function QrLabelSheet({ children, className }: { children: React.ReactNode; className?: string }) {
+export function QrLabelSheet({
+  children, settings, className,
+}: { children: React.ReactNode; settings?: LabelSettings; className?: string }) {
+  const conf = settings ?? LABEL_SETTINGS_DEFAULTS
   return (
     <div className="qrl-root">
       <div className={cn('qrl-sheet', className)}>{children}</div>
-      <style>{LABEL_CSS}</style>
+      <style>{labelCss(conf)}</style>
     </div>
   )
 }
 
-const LABEL_CSS = `
-  /* Scoped to the label routes: .qrl-root wraps the sheet, nothing else in the app matches. */
+/** A single sticker at 1:1 mm (the designer's preview): same stylesheet, no sheet chrome. */
+export function QrLabelPreviewFrame({ children, settings, className }: { children: React.ReactNode; settings: LabelSettings; className?: string }) {
+  return (
+    <div className={cn('qrl-root qrl-root--inline', className)}>
+      {children}
+      <style>{labelCss(settings)}</style>
+    </div>
+  )
+}
+
+/* ---------- geometry ---------- */
+
+const A4_W = 210
+const A4_H = 297
+
+/** Rows of stickers an A4 page holds with this paper + margin + gap. */
+export function labelRowsPerSheet(s: LabelSettings): number {
+  const { heightMm: h, gapMm: gap, marginMm: margin } = s.paper
+  if (h <= 0) return 0
+  return Math.max(0, Math.floor((A4_H - 2 * margin + gap) / (h + gap)))
+}
+
+/** Columns that actually fit the page width (never more than `columns`). */
+export function labelColumnsPerSheet(s: LabelSettings): number {
+  const { widthMm: w, gapMm: gap, marginMm: margin, columns } = s.paper
+  if (w <= 0) return 0
+  return Math.min(Math.max(1, Math.floor(columns)), Math.max(0, Math.floor((A4_W - 2 * margin + gap) / (w + gap))))
+}
+
+/** Stickers on one A4 page (rows × columns) — 30 for the default 50 × 25 · 3 per row. */
+export function stickersPerSheet(s: LabelSettings): number {
+  return Math.max(1, labelRowsPerSheet(s) * labelColumnsPerSheet(s))
+}
+
+/**
+ * The stylesheet, built from the settings object. Numbers are interpolated (mm), never rounded, so
+ * what the screen shows is what the printer gets.
+ */
+export function labelCss(s: LabelSettings): string {
+  const { widthMm: w, heightMm: h, columns, gapMm: gap, marginMm: margin } = s.paper
+  const qr = s.qr.sizeMm
+  return `
+  /* Scoped to the label surfaces: .qrl-root wraps the sheet (or the designer's preview). */
   .qrl-root {
     background: #eef2f6;
     min-height: 100vh;
     padding: 8mm 0 16mm;
     color: #000;
   }
+  /* Inline preview: the designer shows a sticker, not a page. */
+  .qrl-root--inline {
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+  }
   .qrl-sheet {
-    width: 210mm;
-    min-height: 297mm;
+    width: ${A4_W}mm;
+    min-height: ${A4_H}mm;
     margin: 0 auto;
-    padding: 10mm;
+    padding: ${margin}mm;
     box-sizing: border-box;
     background: #fff;
     box-shadow: 0 2px 12px rgb(15 23 42 / 0.14);
     display: grid;
-    grid-template-columns: repeat(3, 50mm);
-    grid-auto-rows: 25mm;
-    gap: 1mm;
+    grid-template-columns: repeat(${columns}, ${w}mm);
+    grid-auto-rows: ${h}mm;
+    gap: ${gap}mm;
     align-content: start;
     justify-content: start;
     font-family: 'Helvetica Neue', Arial, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -97,8 +245,8 @@ const LABEL_CSS = `
   }
 
   .qrl-sticker {
-    width: 50mm;
-    height: 25mm;
+    width: ${w}mm;
+    height: ${h}mm;
     box-sizing: border-box;
     padding: 0.4mm 1mm;
     display: flex;
@@ -115,15 +263,15 @@ const LABEL_CSS = `
   }
 
   .qrl-left {
-    flex: 0 0 22mm;
-    width: 22mm;
+    flex: 0 0 ${qr}mm;
+    width: ${qr}mm;
     display: flex;
     flex-direction: column;
     align-items: center;
   }
   .qrl-qr {
-    width: 22mm;
-    height: 22mm;
+    width: ${qr}mm;
+    height: ${qr}mm;
     display: block;
   }
   .qrl-under {
@@ -170,15 +318,24 @@ const LABEL_CSS = `
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .qrl-sticker--assign .qrl-meta--assign {
-    font-size: 5pt;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #334155;
+
+  /* Phase 12 owner decision: the assignment sticker keeps its exact Phase 11 look, whatever the
+     saved asset settings are — it is never re-shaped by the designer. */
+  .qrl-sticker--assign {
+    width: 50mm;
+    height: 25mm;
+  }
+  .qrl-sticker--assign .qrl-left {
+    flex: 0 0 22mm;
+    width: 22mm;
+  }
+  .qrl-sticker--assign .qrl-qr {
+    width: 22mm;
+    height: 22mm;
   }
 
   @media print {
-    /* The only unscoped rule: @page cannot be nested, and it exists only while this route is open. */
+    /* The only unscoped rule: @page cannot be nested, and it exists only while a label route is open. */
     @page { size: A4; margin: 0; }
 
     .qrl-root {
@@ -186,11 +343,12 @@ const LABEL_CSS = `
       min-height: 0;
       padding: 0;
     }
+    .qrl-root--inline { display: none; }
     .qrl-sheet {
-      width: 210mm;
+      width: ${A4_W}mm;
       min-height: 0;
       margin: 0;
-      padding: 10mm;
+      padding: ${margin}mm;
       box-shadow: none;
       border-radius: 0;
     }
@@ -201,3 +359,4 @@ const LABEL_CSS = `
     }
   }
 `
+}

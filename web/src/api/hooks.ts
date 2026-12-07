@@ -1,12 +1,12 @@
 import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
-import { api } from './client'
+import { api, request } from './client'
 import {
   normAccount, normAsset, normAssignment, normAssignmentDetail, normAuditLog, normCategories, normDepartment, normEmployee, normEmployeeHistory, normField, normList,
   normPhoto, normReportRows, normReturnForm, normReturnResult, normRoom, normTimeline, normUser,
   normWorkIdentity, unwrap, normHandoverHistory,
 } from './normalize'
 import type {
-  Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload, ListResult, PhoneAssignmentPayload, Photo, ReportFilters,
+  Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, ReportFilters,
   ReportRow, ReportSlug, ReturnResult, Room, TimelineEntry, User, UserSavePayload,
 } from './types'
 
@@ -777,6 +777,137 @@ export function useResolveUnreturned(assignmentId: string) {
       qc.invalidateQueries({ queryKey: ['assets'] })
       qc.invalidateQueries({ queryKey: ['asset'] })
       qc.invalidateQueries({ queryKey: ['asset-handover-history'] })
+    },
+  })
+}
+
+/* ---------- Phase 12: label designer (GET/PUT /settings/label) ---------- */
+
+/**
+ * The server's defaults, duplicated on purpose: the first paint of a sticker must already be the
+ * right size, so a label never flashes 50 × 25 and then jumps. Keep in sync with the exported
+ * defaults in `server/src/routes/settings.routes.js`.
+ */
+export const LABEL_SETTINGS_DEFAULTS: LabelSettings = {
+  paper: { preset: '50x25', widthMm: 50, heightMm: 25, columns: 3, gapMm: 1, marginMm: 10 },
+  qr: { sizeMm: 22, codeUnderQr: true },
+  fields: { name: true, serialNumber: true, imei: true, customKeys: [] },
+}
+
+export interface LabelPaperPresetDef {
+  id: Exclude<LabelPaperPreset, 'custom'>
+  label: string
+  paper: Omit<LabelPaper, 'preset'>
+}
+
+/** The three sheets the clinic actually buys. Picking one fills every number input. */
+export const LABEL_PAPER_PRESETS: LabelPaperPresetDef[] = [
+  { id: '50x25', label: '50 × 25 mm · 3 per row', paper: { widthMm: 50, heightMm: 25, columns: 3, gapMm: 1, marginMm: 10 } },
+  { id: '70x40', label: '70 × 40 mm · 2 per row', paper: { widthMm: 70, heightMm: 40, columns: 2, gapMm: 2, marginMm: 10 } },
+  { id: '38x21.5', label: '38 × 21.5 mm Avery · 5 per row', paper: { widthMm: 38, heightMm: 21.5, columns: 5, gapMm: 0, marginMm: 10 } },
+]
+
+const LABEL_PRESET_IDS: LabelPaperPreset[] = ['50x25', '70x40', '38x21.5', 'custom']
+
+const finite = (v: unknown, fallback: number): number => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : fallback
+}
+const boolean = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
+
+/**
+ * `GET /settings/label` → a complete object. The server owns validation, but a missing row, an older
+ * server or a partially-shaped answer must never leave the sheet without geometry, so every key falls
+ * back to the documented default.
+ */
+export function normLabelSettings(raw: unknown): LabelSettings {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as R
+  const p = (o.paper && typeof o.paper === 'object' ? o.paper : {}) as R
+  const q = (o.qr && typeof o.qr === 'object' ? o.qr : {}) as R
+  const f = (o.fields && typeof o.fields === 'object' ? o.fields : {}) as R
+  const d = LABEL_SETTINGS_DEFAULTS
+  const preset = LABEL_PRESET_IDS.includes(p.preset as LabelPaperPreset) ? (p.preset as LabelPaperPreset) : d.paper.preset
+  const customKeys = Array.isArray(f.customKeys) ? f.customKeys.filter((k): k is string => typeof k === 'string') : d.fields.customKeys
+  return {
+    paper: {
+      preset,
+      widthMm: finite(p.widthMm, d.paper.widthMm),
+      heightMm: finite(p.heightMm, d.paper.heightMm),
+      columns: finite(p.columns, d.paper.columns),
+      gapMm: finite(p.gapMm, d.paper.gapMm),
+      marginMm: finite(p.marginMm, d.paper.marginMm),
+    },
+    qr: {
+      sizeMm: finite(q.sizeMm, d.qr.sizeMm),
+      codeUnderQr: boolean(q.codeUnderQr, d.qr.codeUnderQr),
+    },
+    fields: {
+      name: boolean(f.name, d.fields.name),
+      serialNumber: boolean(f.serialNumber, d.fields.serialNumber),
+      imei: boolean(f.imei, d.fields.imei),
+      customKeys,
+    },
+  }
+}
+
+/**
+ * The saved design, shared by every machine. `data` is already the server's object; before it answers
+ * (or if the request fails) it holds the defaults, so a sticker is never the wrong size.
+ */
+export function useLabelSettingsQuery() {
+  return useQuery({
+    queryKey: ['label-settings'],
+    placeholderData: LABEL_SETTINGS_DEFAULTS,
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async (): Promise<LabelSettings> => normLabelSettings(unwrap(await api.get('/settings/label'))),
+  })
+}
+
+/** The resolved settings only — the shape every label renderer wants. */
+export function useLabelSettings(): LabelSettings {
+  return useLabelSettingsQuery().data ?? LABEL_SETTINGS_DEFAULTS
+}
+
+/** ADMIN only (the server answers 403 for anyone else). Writes the whole object, as the contract says. */
+export function useSaveLabelSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (settings: LabelSettings): Promise<LabelSettings> =>
+      normLabelSettings(unwrap(await request('/settings/label', { method: 'PUT', body: settings }))),
+    onSuccess: (saved) => {
+      qc.setQueryData(['label-settings'], saved)
+      // The labels sheet / asset preview read the same key, so they repaint with the saved geometry.
+      qc.invalidateQueries({ queryKey: ['label-settings'] })
+    },
+  })
+}
+
+/**
+ * Every custom column defined on any category, for the designer's checkboxes:
+ * `[{ key, label, type, categories: ['Phones', 'Computers'] }]`, sorted by label by the server.
+ */
+export function useLabelFields() {
+  return useQuery({
+    queryKey: ['label-fields'],
+    placeholderData: [] as LabelFieldOption[],
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: async (): Promise<LabelFieldOption[]> => {
+      const raw = await api.get('/settings/label/fields')
+      const rows = normList(raw, (x) => x).items
+      return rows
+        .map((x) => {
+          const row = x as R
+          return {
+            key: String(row.key ?? ''),
+            label: String(row.label ?? row.key ?? ''),
+            type: String(row.type ?? 'string'),
+            categories: Array.isArray(row.categories) ? row.categories.map(String) : [],
+          }
+        })
+        .filter((f) => !!f.key)
+        .sort((a, b) => a.label.localeCompare(b.label))
     },
   })
 }

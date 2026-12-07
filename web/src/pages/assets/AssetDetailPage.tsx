@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Camera, Pencil, Printer, Search, Trash2 } from 'lucide-react'
-import { useAsset, useAssetHandoverHistory, useAssetTimeline, useCategories, useDeleteAsset, useUploadAssetPhotos } from '@/api/hooks'
+import { useAsset, useAssetHandoverHistory, useAssetTimeline, useCategories, useDeleteAsset, useLabelSettings, useUploadAssetPhotos } from '@/api/hooks'
 import type { DeleteAssetResult } from '@/api/hooks'
 import AssignmentDrawer from './AssignmentDrawer'
-import QrCode from '@/components/QrCode'
+import QrLabel, { QrLabelPreviewFrame, assetLabelLines } from '@/components/QrLabel'
 import { assetToken } from '@/lib/qr'
 import type { Asset, HandoverChange, HandoverHistoryRow, LastConditionCheck, PhotoHistoryEntry, TimelineEntry } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
@@ -88,9 +88,13 @@ function PhotosPanel({ asset, canUpload }: { asset: Asset; canUpload: boolean })
 /**
  * Phase 11: the small QR preview. The token — not a URL — is what the sticker encodes, so this
  * block doubles as the "what will be printed" check before pressing Print label.
+ *
+ * Phase 12: it renders the real sticker at 1:1 mm from the shared design (`GET /settings/label`), so
+ * this preview can never disagree with the sheet `/assets/labels` prints.
  */
 function AssetQrCard({ asset }: { asset: Asset }) {
   const token = assetToken(asset.id)
+  const settings = useLabelSettings()
   return (
     <div className="card p-5">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -99,16 +103,25 @@ function AssetQrCard({ asset }: { asset: Asset }) {
           Print
         </Link>
       </div>
-      <div className="flex items-start gap-4">
-        <QrCode value={token} size={104} className="rounded-lg border border-slate-200 p-1" title={`QR code of ${asset.code}`} />
-        <div className="min-w-0 flex-1">
-          <p className="font-mono text-sm font-bold text-slate-900">{asset.code}</p>
-          <p className="mt-1 break-all font-mono text-[11px] leading-snug text-slate-500" data-testid="qr-token">{token}</p>
-          <p className="mt-2 text-xs leading-snug text-slate-500">
-            Scans in the app: the Scan page reads this token and opens the asset. No URL or hostname is printed,
-            so the sticker still works when the app moves domain.
-          </p>
-        </div>
+      <div className="flex items-center justify-center overflow-auto rounded-lg border border-slate-200 bg-slate-100 p-3">
+        <QrLabelPreviewFrame settings={settings}>
+          <QrLabel
+            variant="asset"
+            token={token}
+            code={asset.code}
+            settings={settings}
+            lines={assetLabelLines(asset, settings)}
+          />
+        </QrLabelPreviewFrame>
+      </div>
+      <div className="mt-3 min-w-0">
+        <p className="font-mono text-sm font-bold text-slate-900">{asset.code}</p>
+        <p className="mt-1 break-all font-mono text-[11px] leading-snug text-slate-500" data-testid="qr-token">{token}</p>
+        <p className="mt-2 text-xs leading-snug text-slate-500">
+          {settings.paper.widthMm} × {settings.paper.heightMm} mm, as designed on the Scan page.
+          Scans in the app: the Scan page reads this token and opens the asset. No URL or hostname is printed,
+          so the sticker still works when the app moves domain.
+        </p>
       </div>
     </div>
   )
