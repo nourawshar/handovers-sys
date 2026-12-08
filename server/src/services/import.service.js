@@ -1,0 +1,826 @@
+'use strict';
+/**
+ * Phase 14 — card BE-X: Excel templates + import for assets and employees (docs/PHASE_14_BACKUP_IMPORT.md §C).
+ *
+ * The template builder and the parser share ONE column table, so a sheet produced by `GET /import/template`
+ * always previews and imports without renaming anything. Columns are matched by their header text — in English,
+ * Turkish, Arabic or the internal key — never by position: the order in the sheet does not matter and an unknown
+ * header is reported instead of silently dropped.
+ *
+ * Nothing here updates a record. A valid row is always a NEW Asset / Employee; existing rows are only read:
+ * an IMEI, an asset code or an employee (full name + department) that already exists is a row error.
+ */
+const ExcelJS = require('exceljs');
+const prisma = require('../db');
+const { badRequest } = require('../utils/errors');
+const assetSvc = require('./asset.service');
+
+const LANGS = ['en', 'tr', 'ar'];
+const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'POOR', 'DAMAGED', 'DISPOSED'];
+/** The DB enum is ACTIVE / ON_LEAVE / LEFT; `INACTIVE` is accepted as an alias of LEFT (the old template wording). */
+const EMPLOYEE_STATUSES = ['ACTIVE', 'ON_LEAVE', 'LEFT'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** An optional user-supplied asset code: letters, digits, dot, dash, underscore. */
+const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/;
+const XLSX_MAGIC = 0x504b0304; // "PK\x03\x04" — an .xlsx is a ZIP
+
+/* ───────────────────────────── column tables ───────────────────────────── */
+
+/**
+ * Base columns. `inTemplate: false` marks a column that is accepted but not printed in the template (Code is
+ * optional — without it the server generates PHN-000123 style codes; with it the duplicate-code check applies).
+ */
+const ASSET_COLUMNS = [
+  { key: 'name', required: true, max: 200, labels: { en: 'Name', tr: 'Ad', ar: 'الاسم' } },
+  { key: 'serialNumber', max: 100, labels: { en: 'Serial number', tr: 'Seri numarası', ar: 'الرقم التسلسلي' } },
+  { key: 'imei', labels: { en: 'IMEI', tr: 'IMEI', ar: 'IMEI' } },
+  { key: 'condition', labels: { en: 'Condition', tr: 'Kondisyon', ar: 'الحالة الفنية' } },
+  { key: 'quantity', labels: { en: 'Quantity', tr: 'Adet', ar: 'الكمية' } },
+  { key: 'room', labels: { en: 'Room', tr: 'Oda', ar: 'الغرفة' } },
+  { key: 'notes', max: 5000, labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' } },
+  { key: 'code', max: 50, inTemplate: false, labels: { en: 'Code', tr: 'Kod', ar: 'الرمز' } },
+];
+
+const EMPLOYEE_COLUMNS = [
+  { key: 'fullName', required: true, max: 150, labels: { en: 'Full name', tr: 'Ad soyad', ar: 'الاسم الكامل' } },
+  { key: 'department', required: true, max: 100, labels: { en: 'Department', tr: 'Departman', ar: 'القسم' } },
+  { key: 'room', labels: { en: 'Room', tr: 'Oda', ar: 'الغرفة' } },
+  { key: 'phoneContact', max: 50, labels: { en: 'Phone', tr: 'Telefon', ar: 'الهاتف' } },
+  { key: 'internalEmail', max: 200, labels: { en: 'Internal email', tr: 'Kurum içi e-posta', ar: 'البريد الإلكتروني الداخلي' } },
+  { key: 'status', labels: { en: 'Status', tr: 'Durum', ar: 'الحالة' } },
+  { key: 'notes', max: 5000, labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' } },
+];
+
+/** Human-readable text used by the readme sheet and the Data sheet example row. */
+const TEXT = {
+  en: {
+    title: { assets: 'Excel import — assets', employees: 'Excel import — employees' },
+    categoryLine: (c) => `Category: ${c.name} (code prefix ${c.codePrefix}).`,
+    genericNote:
+      'This template was generated WITHOUT a category, so it holds the base columns only. The custom columns depend on the category — choose the category and download the template again to get them.',
+    bullets: [
+      'Fill the "Data" sheet. Row 1 is the header — keep the header texts as they are. Row 2 is a grey example: delete it or type over it.',
+      'Every row is CREATED as a new record. Rows are created, never updated — an import never changes an existing record; edit those in the app.',
+      'Columns are matched by their header text, so the order does not matter. Unknown headers are reported in the preview.',
+      'Required columns are marked with *. The "lists" sheet holds the allowed values.',
+      'Preview the file first: the server shows every row as create or error before anything is written.',
+    ],
+    columnsTitle: 'Columns',
+    thColumn: 'Column',
+    thRequired: 'Required',
+    thWhat: 'What to enter',
+    required: 'Required',
+    optional: 'Optional',
+    customField: (f) =>
+      `Custom column of this category (${f.type}${f.required ? ', required' : ''}).` +
+      (Array.isArray(f.options) && f.options.length ? ` Allowed: ${f.options.join(', ')}.` : ''),
+    exampleNote: 'Grey example row — delete it or type over it',
+    conditionList: 'Condition',
+    statusList: 'Status',
+    assetColumns: {
+      name: 'The asset name, e.g. Samsung Galaxy A12. Up to 200 characters.',
+      serialNumber: 'The manufacturer serial number, when the item has one. Up to 100 characters.',
+      imei: 'Phones only. 14–17 digits, and it must not be used by another phone yet.',
+      condition: `Allowed: ${CONDITIONS.join(', ')}. Leave empty for GOOD.`,
+      quantity: 'A whole number 0–100000. Leave empty for 1. Use more than 1 for bulk consumables.',
+      room: 'The room code, e.g. TR1. Leave empty when the asset has no fixed location; an unknown code is an error.',
+      notes: 'Free text, up to 5000 characters.',
+      code: 'Optional column, not printed in this template — add it to use your own asset codes. Without it the server generates the code (e.g. PHN-000123). It must be unique inside the file and new to the system.',
+    },
+    employeeColumns: {
+      fullName: "The employee's full name. Up to 150 characters.",
+      department: 'The department (team) name exactly as it exists in the app, e.g. Call Center.',
+      room: 'The room code, e.g. TR1. Optional; an unknown code is an error.',
+      phoneContact: 'The phone contact. Up to 50 characters.',
+      internalEmail: 'The internal e-mail address (must be a valid address).',
+      status: `Allowed: ${EMPLOYEE_STATUSES.join(', ')}. Leave empty for ACTIVE. INACTIVE is accepted and saved as LEFT.`,
+      notes: 'Free text, up to 5000 characters.',
+    },
+  },
+  tr: {
+    title: { assets: 'Excel içe aktarma — demirbaşlar', employees: 'Excel içe aktarma — personel' },
+    categoryLine: (c) => `Kategori: ${c.name} (kod öneki ${c.codePrefix}).`,
+    genericNote:
+      'Bu şablon bir kategori SEÇİLMEDEN oluşturuldu, bu yüzden yalnızca temel sütunları içerir. Özel sütunlar kategoriye bağlıdır — kategoriyi seçip şablonu yeniden indirin.',
+    bullets: [
+      'Data sayfasını doldurun. 1. satır başlıktır — başlık metinlerini olduğu gibi bırakın. 2. satır gri bir örnektir: silin veya üzerine yazın.',
+      'Her satır YENİ bir kayıt olarak oluşturulur. Satırlar oluşturulur, asla güncellenmez — içe aktarma mevcut bir kaydı değiştirmez; onları uygulamadan düzenleyin.',
+      'Sütunlar başlık metnine göre eşleştirilir; sıraları önemli değildir. Tanınmayan başlıklar önizlemede raporlanır.',
+      'Zorunlu sütunlar * ile işaretlidir. "lists" sayfası izin verilen değerleri içerir.',
+      'Önce önizleyin: sunucu her satırı oluşturulacak veya hatalı olarak gösterir; hiçbir şey yazılmadan önce.',
+    ],
+    columnsTitle: 'Sütunlar',
+    thColumn: 'Sütun',
+    thRequired: 'Zorunlu',
+    thWhat: 'Ne girilecek',
+    required: 'Zorunlu',
+    optional: 'İsteğe bağlı',
+    customField: (f) =>
+      `Bu kategorinin özel sütunu (${f.type}${f.required ? ', zorunlu' : ''}).` +
+      (Array.isArray(f.options) && f.options.length ? ` İzin verilenler: ${f.options.join(', ')}.` : ''),
+    exampleNote: 'Gri örnek satır — silin veya üzerine yazın',
+    conditionList: 'Kondisyon',
+    statusList: 'Durum',
+    assetColumns: {
+      name: 'Demirbaşın adı, örn. Samsung Galaxy A12. En fazla 200 karakter.',
+      serialNumber: 'Varsa üretici seri numarası. En fazla 100 karakter.',
+      imei: 'Yalnızca telefonlar. 14–17 hane ve başka bir telefonda kullanılmamış olmalı.',
+      condition: `İzin verilenler: ${CONDITIONS.join(', ')}. Boş bırakılırsa GOOD.`,
+      quantity: '0–100000 arası tam sayı. Boş bırakılırsa 1. Sarf malzemelerinde 1’den büyük değer kullanın.',
+      room: 'Oda kodu, örn. TR1. Sabit konumu yoksa boş bırakın; bilinmeyen kod hatadır.',
+      notes: 'Serbest metin, en fazla 5000 karakter.',
+      code: 'İsteğe bağlı sütun (bu şablonda yok) — kendi demirbaş kodlarınızı kullanmak için ekleyin. Yoksa kodu sunucu üretir (örn. PHN-000123). Dosya içinde benzersiz ve sistemde yeni olmalı.',
+    },
+    employeeColumns: {
+      fullName: 'Personelin tam adı. En fazla 150 karakter.',
+      department: 'Uygulamadaki adıyla departman (takım), örn. Call Center.',
+      room: 'Oda kodu, örn. TR1. İsteğe bağlı; bilinmeyen kod hatadır.',
+      phoneContact: 'Telefon. En fazla 50 karakter.',
+      internalEmail: 'Kurum içi e-posta adresi (geçerli bir adres olmalı).',
+      status: `İzin verilenler: ${EMPLOYEE_STATUSES.join(', ')}. Boş bırakılırsa ACTIVE. INACTIVE kabul edilir ve LEFT olarak kaydedilir.`,
+      notes: 'Serbest metin, en fazla 5000 karakter.',
+    },
+  },
+  ar: {
+    title: { assets: 'استيراد Excel — الأصول', employees: 'استيراد Excel — الموظفون' },
+    categoryLine: (c) => `الفئة: ${c.name} (بادئة الرمز ${c.codePrefix}).`,
+    genericNote:
+      'أُنشئ هذا القالب دون اختيار فئة، لذا يحوي الأعمدة الأساسية فقط. الأعمدة المخصصة تعتمد على الفئة — اختر الفئة ونزّل القالب مرة أخرى.',
+    bullets: [
+      'املأ ورقة "Data". الصف الأول هو العناوين — اترك نصوصها كما هي. الصف الثاني مثال رمادي: احذفه أو اكتب فوقه.',
+      'كل صف يُنشأ كسجل جديد. الصفوف تُنشأ ولا تُحدَّث أبدًا — الاستيراد لا يغيّر أي سجل موجود؛ عدّلها من التطبيق.',
+      'تُطابَق الأعمدة بنص العنوان، لذا ترتيبها غير مهم. العناوين غير المعروفة تُبلَّغ في المعاينة.',
+      'الأعمدة الإلزامية معلَّمة بـ *. ورقة "lists" تحوي القيم المسموحة.',
+      'اعرض الملف أولًا: يعرض الخادم كل صف كإنشاء أو خطأ قبل كتابة أي شيء.',
+    ],
+    columnsTitle: 'الأعمدة',
+    thColumn: 'العمود',
+    thRequired: 'إلزامي',
+    thWhat: 'ما يُكتب',
+    required: 'إلزامي',
+    optional: 'اختياري',
+    customField: (f) =>
+      `عمود مخصص لهذه الفئة (${f.type}${f.required ? ', إلزامي' : ''}).` +
+      (Array.isArray(f.options) && f.options.length ? ` القيم المسموحة: ${f.options.join(', ')}.` : ''),
+    exampleNote: 'صف مثال رمادي — احذفه أو اكتب فوقه',
+    conditionList: 'الحالة الفنية',
+    statusList: 'الحالة',
+    assetColumns: {
+      name: 'اسم الأصل، مثال: Samsung Galaxy A12. بحد أقصى 200 حرف.',
+      serialNumber: 'الرقم التسلسلي للشركة المصنّعة إن وُجد. بحد أقصى 100 حرف.',
+      imei: 'للهواتف فقط. من 14 إلى 17 رقمًا، ويجب ألا يكون مستخدمًا في هاتف آخر.',
+      condition: `القيم المسموحة: ${CONDITIONS.join(', ')}. اتركه فارغًا لـ GOOD.`,
+      quantity: 'عدد صحيح من 0 إلى 100000. اتركه فارغًا لـ 1. استخدم قيمة أكبر من 1 للمواد الاستهلاكية.',
+      room: 'رمز الغرفة، مثال TR1. اتركه فارغًا إذا لم يكن للأصل موقع ثابت؛ الرمز غير المعروف خطأ.',
+      notes: 'نص حر، بحد أقصى 5000 حرف.',
+      code: 'عمود اختياري (غير موجود في هذا القالب) — أضفه لاستخدام رموز الأصول الخاصة بك. بدونه يولّد الخادم الرمز (مثال PHN-000123). يجب أن يكون فريدًا داخل الملف وجديدًا في النظام.',
+    },
+    employeeColumns: {
+      fullName: 'الاسم الكامل للموظف. بحد أقصى 150 حرفًا.',
+      department: 'اسم القسم (الفريق) كما هو في التطبيق، مثال: Call Center.',
+      room: 'رمز الغرفة، مثال TR1. اختياري؛ الرمز غير المعروف خطأ.',
+      phoneContact: 'رقم الهاتف. بحد أقصى 50 حرفًا.',
+      internalEmail: 'البريد الإلكتروني الداخلي (يجب أن يكون عنوانًا صالحًا).',
+      status: `القيم المسموحة: ${EMPLOYEE_STATUSES.join(', ')}. اتركه فارغًا لـ ACTIVE. تُقبل INACTIVE وتُحفظ LEFT.`,
+      notes: 'نص حر، بحد أقصى 5000 حرف.',
+    },
+  },
+};
+
+/* ───────────────────────────── small helpers ───────────────────────────── */
+
+/** Header comparison key: case-insensitive, collapsed spaces, trailing asterisks removed ("Name *" = "name"). */
+const norm = (v) =>
+  String(v ?? '')
+    .replace(/\*+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+const isoDate = (d) =>
+  `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+
+/** Raw cell value: rich text flattened, formula → its result, hyperlink → its text, Date kept as a Date. */
+function cellRaw(cell) {
+  const v = cell?.value;
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v;
+  if (typeof v === 'object') {
+    if (Array.isArray(v.richText)) return v.richText.map((t) => t.text ?? '').join('');
+    if (v.result !== undefined && v.result !== null) return v.result;
+    if (typeof v.text === 'string') return v.text;
+    return null; // error cells / shapes
+  }
+  return v;
+}
+
+/** Cell as trimmed text. A Date cell reads as YYYY-MM-DD (the date custom-field format). */
+function cellText(cell) {
+  const v = cellRaw(cell);
+  if (v === null) return '';
+  if (v instanceof Date) return isoDate(v);
+  return String(v).trim();
+}
+
+const headerText = (col) => `${col.label}${col.required ? '*' : ''}`;
+
+/**
+ * The columns of one sheet: the base columns (all of them when parsing, the template ones when printing) plus
+ * one column per custom field of the category, labelled with the field's own label.
+ */
+function columnsFor({ type, fields = [], lang = 'en', forTemplate }) {
+  const base = (type === 'assets' ? ASSET_COLUMNS : EMPLOYEE_COLUMNS).filter((c) => !forTemplate || c.inTemplate !== false);
+  const cols = base.map((c) => ({
+    key: c.key,
+    kind: 'base',
+    def: c,
+    label: c.labels[lang] ?? c.labels.en,
+    required: !!c.required,
+  }));
+  if (type === 'assets')
+    for (const f of fields) cols.push({ key: `cf:${f.id}`, kind: 'field', def: f, label: f.label, required: !!f.required });
+  return cols;
+}
+
+/** normalized header → column key. Every language label, the internal key and the English label match. */
+function headerIndexFor(cols) {
+  const index = new Map();
+  for (const c of cols) {
+    const names =
+      c.kind === 'base'
+        ? [c.def.labels.en, c.def.labels.tr, c.def.labels.ar, c.def.key, c.label]
+        : [c.def.label, c.def.key];
+    for (const n of names) {
+      const k = norm(n);
+      if (k && !index.has(k)) index.set(k, c.key);
+    }
+  }
+  return index;
+}
+
+/* ───────────────────────────── templates ───────────────────────────── */
+
+/** Example value for the grey row of the Data sheet (never written: the readme says to delete or overwrite it). */
+function exampleValue(col, t) {
+  if (col.kind === 'field') {
+    const f = col.def;
+    if (f.type === 'number') return 1;
+    if (f.type === 'date') return '2026-01-31';
+    if (f.type === 'boolean') return 'true';
+    if (f.type === 'select') return Array.isArray(f.options) && f.options.length ? String(f.options[0]) : '';
+    return `Example ${f.label}`;
+  }
+  switch (col.key) {
+    case 'name':
+      return 'Samsung Galaxy A12';
+    case 'serialNumber':
+      return 'R58N30ABCDE';
+    case 'imei':
+      return '351234567890123';
+    case 'condition':
+      return 'GOOD';
+    case 'quantity':
+      return 1;
+    case 'room':
+      return 'TR1';
+    case 'notes':
+      return t.exampleNote;
+    case 'fullName':
+      return 'Sofia Petrova';
+    case 'department':
+      return 'Call Center';
+    case 'phoneContact':
+      return '+90 555 000 00 00';
+    case 'internalEmail':
+      return 'name@clinic.local';
+    case 'status':
+      return 'ACTIVE';
+    default:
+      return '';
+  }
+}
+
+function buildDataSheet(wb, cols, { type, t }) {
+  const ws = wb.addWorksheet('Data');
+  const header = ws.getRow(1);
+  cols.forEach((col, i) => {
+    const cell = header.getCell(i + 1);
+    cell.value = headerText(col);
+    cell.font = { bold: true, color: { argb: 'FF1F3864' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
+    cell.alignment = { vertical: 'middle', wrapText: true };
+    cell.border = { bottom: { style: 'thin', color: { argb: 'FF8EA9C1' } } };
+    ws.getColumn(i + 1).width = Math.min(42, Math.max(14, cell.value.length + 4));
+  });
+  header.height = 22;
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  const example = ws.getRow(2);
+  cols.forEach((col, i) => {
+    const cell = example.getCell(i + 1);
+    cell.value = exampleValue(col, t);
+    cell.font = { italic: true, color: { argb: 'FF9E9E9E' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+  });
+  return ws;
+}
+
+/**
+ * The `lists` sheet: one row per allowed value, the list's name in column A. Returns the row band of every list
+ * (used for the dropdowns on the Data sheet).
+ */
+function buildListsSheet(wb, { type, t, fields }) {
+  const ws = wb.addWorksheet('lists');
+  ws.getColumn(1).width = 32;
+  ws.getColumn(2).width = 28;
+  ws.getRow(1).values = ['List', 'Value'];
+  ws.getRow(1).font = { bold: true };
+
+  let cursor = 2;
+  const ranges = new Map();
+  const addList = (name, values) => {
+    const start = cursor;
+    for (const v of values) {
+      ws.getRow(cursor).getCell(1).value = name;
+      ws.getRow(cursor).getCell(2).value = v;
+      cursor += 1;
+    }
+    return { start, end: cursor - 1 };
+  };
+
+  if (type === 'assets') ranges.set('condition', addList(t.conditionList, CONDITIONS));
+  else ranges.set('status', addList(t.statusList, EMPLOYEE_STATUSES));
+
+  if (type === 'assets')
+    for (const f of fields) {
+      const options = Array.isArray(f.options) ? f.options.map(String) : [];
+      if (f.type === 'select' && options.length) ranges.set(`cf:${f.id}`, addList(f.label, options));
+    }
+  return { ws, ranges };
+}
+
+function buildReadmeSheet(wb, { type, t, cols, extra = [], generic, category }) {
+  const ws = wb.addWorksheet('readme');
+  ws.columns = [{ width: 32 }, { width: 14 }, { width: 100 }];
+
+  const title = ws.getCell('A1');
+  title.value = t.title[type];
+  title.font = { bold: true, size: 14, color: { argb: 'FF1F3864' } };
+  ws.getRow(1).height = 20;
+
+  let r = 2;
+  const line = (text, opts = {}) => {
+    ws.mergeCells(`A${r}:C${r}`);
+    const cell = ws.getCell(`A${r}`);
+    cell.value = text;
+    cell.alignment = { vertical: 'top', wrapText: true };
+    if (opts.bold) cell.font = { bold: true };
+    ws.getRow(r).height = Math.max(15, 15 * Math.ceil(String(text).length / 110));
+    r += 1;
+  };
+
+  if (category) line(t.categoryLine(category), { bold: true });
+  if (generic) line(t.genericNote, { bold: true });
+  r += 1;
+  for (const b of t.bullets) line(`• ${b}`);
+
+  r += 1;
+  line(t.columnsTitle, { bold: true });
+  const th = ws.getRow(r);
+  th.getCell(1).value = t.thColumn;
+  th.getCell(2).value = t.thRequired;
+  th.getCell(3).value = t.thWhat;
+  th.eachCell((c) => {
+    c.font = { bold: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDDEBF7' } };
+  });
+  r += 1;
+
+  const notes = type === 'assets' ? t.assetColumns : t.employeeColumns;
+  // `extra` documents columns that are accepted but not printed (the optional asset Code): the readme still
+  // explains them, so a user who adds the column knows the rule.
+  for (const col of [...cols, ...extra]) {
+    ws.getCell(`A${r}`).value = headerText(col);
+    ws.getCell(`B${r}`).value = col.required ? t.required : t.optional;
+    ws.getCell(`C${r}`).value = col.kind === 'base' ? notes[col.key] ?? '' : t.customField(col.def);
+    ws.getCell(`A${r}`).alignment = { vertical: 'top', wrapText: true };
+    ws.getCell(`B${r}`).alignment = { vertical: 'top' };
+    ws.getCell(`C${r}`).alignment = { vertical: 'top', wrapText: true };
+    r += 1;
+  }
+  return ws;
+}
+
+/**
+ * GET /import/template — the .xlsx the owner fills in.
+ * @returns {{ buffer: Buffer, filename: string, headers: string[] }}
+ */
+async function buildTemplate({ type, categoryId, lang = 'en' }) {
+  const t = TEXT[lang] ?? TEXT.en;
+  let defs = null;
+  if (type === 'assets' && categoryId) {
+    defs = await assetSvc.fieldDefsFor(categoryId);
+    if (!defs) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
+  }
+  const fields = defs?.fields ?? [];
+  const cols = columnsFor({ type, fields, lang, forTemplate: true });
+  // Columns the parser accepts although the template does not print them (assets: the optional Code).
+  const docOnly =
+    type === 'assets'
+      ? columnsFor({ type, fields: [], lang, forTemplate: false }).filter((c) => c.def.inTemplate === false)
+      : [];
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'handovers-sys';
+  wb.created = new Date();
+  const data = buildDataSheet(wb, cols, { type, t });
+  buildReadmeSheet(wb, {
+    type,
+    t,
+    cols,
+    extra: docOnly,
+    generic: type === 'assets' && !defs,
+    category: defs?.category ?? null,
+  });
+  const { ranges } = buildListsSheet(wb, { type, t, fields });
+
+  // Dropdowns on the enum columns (and on select custom columns), fed by the lists sheet.
+  const dv = (key, listName) => {
+    const band = ranges.get(key);
+    const col = cols.findIndex((c) => c.key === key);
+    if (!band || col < 0) return;
+    const letter = data.getColumn(col + 1).letter;
+    data.dataValidations.add(`${letter}2:${letter}500`, {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`lists!$B$${band.start}:$B$${band.end}`],
+      showErrorMessage: true,
+      errorStyle: 'stop',
+      errorTitle: listName,
+      error: listName,
+    });
+  };
+  if (type === 'assets') dv('condition', t.conditionList);
+  else dv('status', t.statusList);
+  if (type === 'assets') for (const f of fields) if (ranges.has(`cf:${f.id}`)) dv(`cf:${f.id}`, f.label);
+
+  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+  const categoryPart = defs ? `-${defs.category.codePrefix.replace(/[^A-Za-z0-9._-]/g, '')}` : '';
+  const filename =
+    type === 'employees' ? 'handovers-employees-template.xlsx' : `handovers-assets${categoryPart}-template.xlsx`;
+  return { buffer, filename, headers: cols.map(headerText) };
+}
+
+/* ───────────────────────────── reading a filled sheet ───────────────────────────── */
+
+async function loadSheet(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer.readUInt32BE(0) !== XLSX_MAGIC)
+    throw badRequest('The uploaded file is not an .xlsx workbook (Excel 2007+ format)');
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    throw badRequest('The uploaded file could not be read as an .xlsx workbook');
+  }
+  const sheet = wb.getWorksheet('Data') ?? wb.worksheets[0];
+  if (!sheet) throw badRequest('The workbook has no worksheet');
+  return sheet;
+}
+
+/** Map header cells → column keys; report unknown headers; refuse a workbook that lacks a required column. */
+function mapHeaders(sheet, cols) {
+  const index = headerIndexFor(cols);
+  const byCol = new Map();
+  const headerByKey = new Map();
+  const matched = [];
+  const unknown = [];
+  const seen = new Set();
+
+  const headerRow = sheet.getRow(1);
+  for (let i = 1; i <= headerRow.cellCount; i += 1) {
+    const raw = cellText(headerRow.getCell(i));
+    if (!raw) continue;
+    const key = index.get(norm(raw));
+    if (!key) {
+      unknown.push(raw);
+      continue;
+    }
+    if (seen.has(key))
+      throw badRequest(`Column "${raw}" appears more than once in the header row`, [
+        { path: 'headers', message: `Duplicate column: ${raw}` },
+      ]);
+    seen.add(key);
+    byCol.set(i, key);
+    headerByKey.set(key, raw);
+    matched.push(raw);
+  }
+
+  const missing = cols.filter((c) => c.required && !seen.has(c.key));
+  if (missing.length)
+    throw badRequest(`Missing required column(s): ${missing.map(headerText).join(', ')}`, [
+      { path: 'headers', message: `Missing required column(s): ${missing.map(headerText).join(', ')}` },
+    ]);
+  return { byCol, headerByKey, matched, unknown };
+}
+
+async function loadContext({ type, categoryId }) {
+  const rooms = await prisma.room.findMany({ select: { id: true, code: true } });
+  const ctx = { roomByCode: new Map(rooms.map((r) => [norm(r.code), r])) };
+  if (type === 'employees') {
+    const [departments, employees] = await Promise.all([
+      prisma.departmentTeam.findMany({ select: { id: true, name: true } }),
+      prisma.employee.findMany({ select: { fullName: true, departmentTeamId: true } }),
+    ]);
+    ctx.deptByName = new Map(departments.map((d) => [norm(d.name), d]));
+    ctx.existingEmployees = new Set(employees.map((e) => `${norm(e.fullName)}|${e.departmentTeamId}`));
+    ctx.fileEmployeeKeys = new Map(); // "name|room" → row number, to catch duplicates inside the file
+    return ctx;
+  }
+
+  if (!categoryId)
+    throw badRequest('categoryId is required for an assets import — download the template with a category selected', [
+      { path: 'categoryId', message: 'categoryId is required for an assets import' },
+    ]);
+  const defs = await assetSvc.fieldDefsFor(categoryId);
+  if (!defs) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
+  const [assets, phones] = await Promise.all([
+    prisma.asset.findMany({ select: { code: true } }),
+    prisma.phoneDetail.findMany({ select: { imei: true, asset: { select: { code: true } } } }),
+  ]);
+  ctx.category = defs.category;
+  ctx.fields = defs.fields;
+  ctx.existingCodes = new Set(assets.map((a) => a.code));
+  ctx.existingImeis = new Map(phones.map((p) => [p.imei, p.asset.code]));
+  ctx.codesSeen = new Map(); // code → row number
+  ctx.imeisSeen = new Map(); // imei → row number
+  return ctx;
+}
+
+/** yes/no/evet/hayır/نعم… → the literal 'true'/'false' the custom-field coercion expects. */
+function normalizeBoolean(text) {
+  const t = norm(text);
+  if (['true', 'yes', 'y', '1', 'evet', 'doğru', 'dogru', 'نعم', 'صحيح'].includes(t)) return 'true';
+  if (['false', 'no', 'n', '0', 'hayır', 'hayir', 'yanlış', 'yanlis', 'لا', 'خطأ'].includes(t)) return 'false';
+  return text;
+}
+
+function prepareFieldValue(field, text) {
+  if (field.type === 'boolean') return normalizeBoolean(text);
+  if (field.type === 'number') return text.replace(',', '.');
+  return text;
+}
+
+function validateAssetRow(cells, ctx, rowNumber) {
+  const errors = [];
+  const values = {};
+  const custom = {};
+  const text = (key) => cells.get(key)?.text ?? '';
+  const err = (key, message) => errors.push({ column: ctx.header(key), message });
+
+  const name = text('name');
+  if (!name) err('name', 'Name is required');
+  else if (name.length > 200) err('name', 'Name must be at most 200 characters');
+  else values.name = name;
+
+  const serialNumber = text('serialNumber');
+  if (serialNumber.length > 100) err('serialNumber', 'Serial number must be at most 100 characters');
+  else values.serialNumber = serialNumber || null;
+
+  // Optional user-supplied code column — the template does not print it, but a sheet that adds it is accepted.
+  const code = text('code');
+  if (code) {
+    if (code.length > 50) err('code', 'Code must be at most 50 characters');
+    else if (!CODE_RE.test(code)) err('code', 'Code may only contain letters, digits, dot, dash and underscore');
+    else if (ctx.codesSeen.has(code)) err('code', `Code "${code}" appears twice in this file (row ${ctx.codesSeen.get(code)})`);
+    else if (ctx.existingCodes.has(code)) err('code', `Code "${code}" already exists in the system`);
+    else {
+      ctx.codesSeen.set(code, rowNumber);
+      values.code = code;
+    }
+  }
+
+  // IMEI belongs to the phone record; it must be digits, unused in the file and unused in the database.
+  const imeiText = text('imei');
+  if (imeiText) {
+    const imei = imeiText.replace(/[\s-]/g, '');
+    if (!/^\d{14,17}$/.test(imei)) err('imei', 'IMEI must be 14-17 digits');
+    else if (ctx.imeisSeen.has(imei)) err('imei', `IMEI ${imei} appears twice in this file (row ${ctx.imeisSeen.get(imei)})`);
+    else if (ctx.existingImeis.has(imei)) err('imei', `This IMEI already belongs to asset ${ctx.existingImeis.get(imei)}`);
+    else {
+      ctx.imeisSeen.set(imei, rowNumber);
+      values.imei = imei;
+    }
+  } else values.imei = null;
+
+  const condition = text('condition').toUpperCase();
+  if (!condition) values.condition = 'GOOD';
+  else if (!CONDITIONS.includes(condition)) err('condition', `Condition must be one of: ${CONDITIONS.join(', ')}`);
+  else values.condition = condition;
+
+  const qtyCell = cells.get('quantity');
+  if (!qtyCell || qtyCell.text === '') values.quantity = 1;
+  else {
+    const qty = typeof qtyCell.raw === 'number' ? qtyCell.raw : Number(qtyCell.text.replace(',', '.'));
+    if (!Number.isInteger(qty) || qty < 0 || qty > 100000) err('quantity', 'Quantity must be a whole number between 0 and 100000');
+    else values.quantity = qty;
+  }
+
+  const roomCode = text('room');
+  if (roomCode) {
+    const room = ctx.roomByCode.get(norm(roomCode));
+    if (!room) err('room', `Unknown room code "${roomCode}"`);
+    else {
+      values.room = room.code;
+      values.roomId = room.id;
+    }
+  } else {
+    values.room = null;
+    values.roomId = null;
+  }
+
+  const notes = text('notes');
+  if (notes.length > 5000) err('notes', 'Notes must be at most 5000 characters');
+  else values.notes = notes || null;
+
+  for (const field of ctx.fields) {
+    const raw = cells.get(`cf:${field.id}`)?.text ?? '';
+    if (!raw) {
+      if (field.required) err(`cf:${field.id}`, `${field.label} is required`);
+      continue;
+    }
+    try {
+      custom[field.key] = assetSvc.coerceFieldValue(field, prepareFieldValue(field, raw));
+    } catch (e) {
+      err(`cf:${field.id}`, e.message || String(e));
+    }
+  }
+  values.customFields = custom;
+  return { values, errors };
+}
+
+function validateEmployeeRow(cells, ctx, rowNumber) {
+  const errors = [];
+  const values = {};
+  const text = (key) => cells.get(key)?.text ?? '';
+  const err = (key, message) => errors.push({ column: ctx.header(key), message });
+
+  const fullName = text('fullName');
+  if (!fullName) err('fullName', 'Full name is required');
+  else if (fullName.length > 150) err('fullName', 'Full name must be at most 150 characters');
+  else values.fullName = fullName;
+
+  const deptName = text('department');
+  const dept = deptName ? ctx.deptByName.get(norm(deptName)) : null;
+  if (!deptName) err('department', 'Department is required');
+  else if (!dept) err('department', `Unknown department "${deptName}"`);
+  else {
+    values.department = dept.name;
+    values.departmentTeamId = dept.id;
+  }
+
+  const roomCode = text('room');
+  if (roomCode) {
+    const room = ctx.roomByCode.get(norm(roomCode));
+    if (!room) err('room', `Unknown room code "${roomCode}"`);
+    else {
+      values.room = room.code;
+      values.roomId = room.id;
+    }
+  } else values.roomId = null;
+
+  const phoneContact = text('phoneContact');
+  if (phoneContact.length > 50) err('phoneContact', 'Phone must be at most 50 characters');
+  else values.phoneContact = phoneContact || null;
+
+  const email = text('internalEmail');
+  if (email && (email.length > 200 || !EMAIL_RE.test(email))) err('internalEmail', 'Internal email is not a valid e-mail address');
+  else values.internalEmail = email || null;
+
+  const status = text('status').toUpperCase();
+  if (!status) values.status = 'ACTIVE';
+  else if (status === 'INACTIVE') values.status = 'LEFT';
+  else if (EMPLOYEE_STATUSES.includes(status)) values.status = status;
+  else err('status', `Status must be one of: ${EMPLOYEE_STATUSES.join(', ')} (INACTIVE is accepted as LEFT)`);
+
+  const notes = text('notes');
+  if (notes.length > 5000) err('notes', 'Notes must be at most 5000 characters');
+  else values.notes = notes || null;
+
+  if (values.fullName) {
+    // Duplicates inside the file: the same person in the same room twice is a copy/paste slip.
+    const key = `${norm(values.fullName)}|${norm(values.room ?? '')}`;
+    if (ctx.fileEmployeeKeys.has(key)) err('fullName', `This employee (${values.fullName}) already appears on row ${ctx.fileEmployeeKeys.get(key)}`);
+    else ctx.fileEmployeeKeys.set(key, rowNumber);
+    // The database's own unique key is (fullName, departmentTeamId) — surface it as a row error, not a 409 later.
+    if (values.departmentTeamId && ctx.existingEmployees.has(`${norm(values.fullName)}|${values.departmentTeamId}`))
+      err('fullName', `An employee with this name already exists in ${values.department}`);
+  }
+  return { values, errors };
+}
+
+/** Parse + validate the whole sheet. Shared by the preview and the apply so both always agree. */
+async function analyze({ type, categoryId, buffer }) {
+  const ctx = await loadContext({ type, categoryId });
+  const sheet = await loadSheet(buffer);
+  const cols = columnsFor({ type, fields: ctx.fields ?? [], lang: 'en', forTemplate: false });
+  const { byCol, headerByKey, matched, unknown } = mapHeaders(sheet, cols);
+  ctx.header = (key) => headerByKey.get(key) ?? key;
+
+  const rows = [];
+  for (let r = 2; r <= sheet.rowCount; r += 1) {
+    const row = sheet.getRow(r);
+    const cells = new Map();
+    let hasValue = false;
+    for (const [col, key] of byCol) {
+      const cell = row.getCell(col);
+      const text = cellText(cell);
+      if (text !== '') hasValue = true;
+      cells.set(key, { raw: cellRaw(cell), text });
+    }
+    if (!hasValue) continue; // fully empty row (styled but unused) — not a record
+    const { values, errors } = type === 'assets' ? validateAssetRow(cells, ctx, r) : validateEmployeeRow(cells, ctx, r);
+    rows.push({ row: r, action: errors.length ? 'error' : 'create', values, errors });
+  }
+  return { ctx, rows, matched, unknown, sheet: sheet.name };
+}
+
+/* ───────────────────────────── public API ───────────────────────────── */
+
+/** POST /import/preview — what would happen, per row, without writing anything. */
+async function preview({ type, categoryId, buffer }) {
+  const { ctx, rows, matched, unknown } = await analyze({ type, categoryId, buffer });
+  const summary = {
+    rows: rows.length,
+    willCreate: rows.filter((r) => r.action === 'create').length,
+    errors: rows.filter((r) => r.action === 'error').length,
+  };
+  return {
+    type,
+    category: ctx.category ? { id: ctx.category.id, name: ctx.category.name, codePrefix: ctx.category.codePrefix } : null,
+    columns: { matched, unknown },
+    rows,
+    summary,
+  };
+}
+
+async function createAssetRow(tx, ctx, values) {
+  const code = values.code ?? (await assetSvc.nextCode(ctx.category.codePrefix, tx));
+  const asset = await tx.asset.create({
+    data: {
+      code,
+      categoryId: ctx.category.id,
+      name: values.name,
+      serialNumber: values.serialNumber ?? null,
+      qty: values.quantity ?? 1,
+      condition: values.condition ?? 'GOOD',
+      status: values.condition === 'DISPOSED' ? 'DISPOSED' : 'AVAILABLE',
+      roomId: values.roomId ?? null,
+      notes: values.notes ?? null,
+      ...(values.imei ? { phoneDetail: { create: { imei: values.imei } } } : {}),
+    },
+  });
+  const entries = [];
+  for (const field of ctx.fields) {
+    const value = values.customFields?.[field.key];
+    if (value !== null && value !== undefined) entries.push({ fieldId: field.id, value });
+  }
+  await assetSvc.writeCustomFields(tx, asset.id, entries);
+  return asset;
+}
+
+/**
+ * POST /import/apply — create the valid rows only, in one transaction (the whole file, never per row half-way:
+ * an unexpected database error rolls the import back and leaves the table as it was).
+ * @returns {{ created: number, skipped: number, errors: Array<{row:number, errors:Array}> }}
+ */
+async function apply({ type, categoryId, buffer }) {
+  const { ctx, rows } = await analyze({ type, categoryId, buffer });
+  const valid = rows.filter((r) => r.action === 'create');
+  const errors = rows.filter((r) => r.action === 'error').map(({ row, errors: rowErrors }) => ({ row, errors: rowErrors }));
+
+  if (valid.length) {
+    await prisma.$transaction(
+      async (tx) => {
+        for (const r of valid) {
+          if (type === 'assets') await createAssetRow(tx, ctx, r.values);
+          else
+            await tx.employee.create({
+              data: {
+                fullName: r.values.fullName,
+                departmentTeamId: r.values.departmentTeamId,
+                roomId: r.values.roomId ?? null,
+                phoneContact: r.values.phoneContact ?? null,
+                internalEmail: r.values.internalEmail ?? null,
+                status: r.values.status ?? 'ACTIVE',
+                notes: r.values.notes ?? null,
+              },
+            });
+        }
+      },
+      { timeout: 60000, maxWait: 15000 },
+    );
+  }
+  return { created: valid.length, skipped: errors.length, errors };
+}
+
+module.exports = { buildTemplate, preview, apply, LANGS };

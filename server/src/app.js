@@ -53,6 +53,8 @@ function createApp() {
   api.use('/audit-logs', require('./routes/audit-logs.routes')); // BE-17 audit trail (ADMIN only)
   api.use('/scan', require('./routes/scan.routes')); // Phase 11 Q1 — the scanner's one resolution endpoint
   api.use('/settings', require('./routes/settings.routes')); // Phase 12 BE-L — label designer settings (no /settings mount existed before)
+  api.use('/backup', require('./routes/backup.routes')); // Phase 14 BE-B1 — encrypted .hvsbackup export (/preview + /apply land here too)
+  api.use('/import', require('./routes/import.routes')); // Phase 14 BE-X — Excel templates + import (assets, employees)
   api.use('/', require('./routes/lookups.routes')); // /work-identities (read-only)
   app.use('/api/v1', api);
 

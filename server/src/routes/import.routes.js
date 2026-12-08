@@ -1,0 +1,109 @@
+'use strict';
+/**
+ * Phase 14 — card BE-X: Excel templates + import (docs/PHASE_14_BACKUP_IMPORT.md §C).
+ *
+ *   GET  /import/template?type=assets|employees&categoryId=&lang=en|tr|ar   → .xlsx download
+ *   POST /import/preview   multipart: file, type, categoryId?               → per-row create/error + summary
+ *   POST /import/apply     multipart: file, type, categoryId?               → { created, skipped, errors }
+ *
+ * All four are ADMIN only: an import writes whole records (the spec header of Phase 14).
+ */
+const express = require('express');
+const multer = require('multer');
+const { z } = require('zod');
+const config = require('../config');
+const { asyncHandler, badRequest, forbidden } = require('../utils/errors');
+const { validate } = require('../middleware/validate');
+const { audit } = require('../services/audit.service');
+const svc = require('../services/import.service');
+
+const router = express.Router();
+
+/** Nothing here is role-scoped: importing is an administrative action (Phase 14 header: ADMIN only). */
+const adminOnly = (req, res, next) => (req.user?.role === 'ADMIN' ? next() : next(forbidden()));
+
+const XLSX_MIME = [
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/octet-stream',
+  'application/zip',
+  'application/x-zip-compressed',
+];
+
+/** The workbook buffer stays in memory; the service sniffs the ZIP magic before parsing it. */
+const uploadXlsx = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: config.maxUploadBytes, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (XLSX_MIME.includes(file.mimetype) || /\.xlsx$/i.test(file.originalname || '')) return cb(null, true);
+    cb(badRequest('Upload an .xlsx workbook (Excel 2007+) in the "file" field'));
+  },
+});
+
+/** Multipart sends strings: an empty categoryId field means "none", not an invalid uuid. */
+const optionalUuid = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.uuid().optional());
+
+const templateQuery = z.object({
+  type: z.enum(['assets', 'employees']),
+  categoryId: optionalUuid,
+  lang: z.enum(svc.LANGS).default('en'),
+});
+
+const uploadBody = z.object({
+  type: z.enum(['assets', 'employees']),
+  categoryId: optionalUuid,
+});
+
+router.get(
+  '/template',
+  adminOnly,
+  validate({ query: templateQuery }),
+  asyncHandler(async (req, res) => {
+    const { type, categoryId, lang } = req.validQuery;
+    const { buffer, filename } = await svc.buildTemplate({ type, categoryId, lang });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+  }),
+);
+
+router.post(
+  '/preview',
+  adminOnly,
+  uploadXlsx.single('file'),
+  validate({ body: uploadBody }),
+  asyncHandler(async (req, res) => {
+    if (!req.file) throw badRequest('No workbook uploaded (multipart field name: "file")');
+    const data = await svc.preview({
+      type: req.body.type,
+      categoryId: req.body.categoryId,
+      buffer: req.file.buffer,
+    });
+    res.json({ data: { ...data, fileName: req.file.originalname, sizeBytes: req.file.size } });
+  }),
+);
+
+router.post(
+  '/apply',
+  adminOnly,
+  uploadXlsx.single('file'),
+  validate({ body: uploadBody }),
+  asyncHandler(async (req, res) => {
+    if (!req.file) throw badRequest('No workbook uploaded (multipart field name: "file")');
+    const result = await svc.apply({
+      type: req.body.type,
+      categoryId: req.body.categoryId,
+      buffer: req.file.buffer,
+    });
+    await audit(req, 'import.apply', 'Import', null, {
+      type: req.body.type,
+      categoryId: req.body.categoryId ?? null,
+      fileName: req.file.originalname,
+      created: result.created,
+      skipped: result.skipped,
+    });
+    res.json({ data: result });
+  }),
+);
+
+module.exports = router;
