@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import {
-  BarChart3, Boxes, Building2, DoorOpen, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu,
+  BarChart3, Boxes, Building2, DatabaseBackup, DoorOpen, FileSpreadsheet, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu,
   ClipboardList, ScanBarcode, ScrollText, Users, UserCog, X, type LucideIcon,
 } from 'lucide-react'
 import { useAuthStore, useUiStore } from '@/store/auth'
@@ -11,7 +11,7 @@ import { signOut, useResetCacheOnLogout } from '@/features/auth/auth'
 import { cn } from '@/lib/utils'
 import { LanguageSwitcher } from '@/i18n/LanguageSwitcher'
 
-interface NavItem { to: string; labelKey: string; icon: LucideIcon; access: RouteKey }
+interface NavItem { to: string; labelKey: string; icon: LucideIcon; access?: RouteKey; adminOnly?: boolean }
 interface NavGroup { titleKey: string; items: NavItem[] }
 
 /** Keys, not sentences: the sidebar reads its labels out of `nav` at render time (Phase 13). */
@@ -53,6 +53,12 @@ const NAV: NavGroup[] = [
     items: [
       { to: '/settings/categories', labelKey: 'items.categories', icon: FolderTree, access: 'settings.categories' },
       { to: '/settings/users', labelKey: 'items.users', icon: UserCog, access: 'settings.users' },
+      // Phase 14 FE-B — the backup file carries every record and the stored passwords: ADMIN only.
+      // No RouteKey exists for it on purpose (permissions.ts is not this card's file), so the item
+      // declares the same gate the page itself enforces.
+      { to: '/settings/backup', labelKey: 'backup:navLabel', icon: DatabaseBackup, adminOnly: true },
+      // Phase 14 FE-X — an import writes whole records too, so it sits next to Backup behind the same gate.
+      { to: '/settings/import', labelKey: 'import:navLabel', icon: FileSpreadsheet, adminOnly: true },
       { to: '/settings/logs', labelKey: 'items.logs', icon: ScrollText, access: 'settings.logs' },
     ],
   },
@@ -61,7 +67,10 @@ const NAV: NavGroup[] = [
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const { t } = useTranslation('nav')
   const user = useAuthStore((s) => s.user)
-  const groups = NAV.map((g) => ({ ...g, items: g.items.filter((i) => can(user?.role, i.access)) })).filter((g) => g.items.length)
+  const groups = NAV.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => (i.access ? can(user?.role, i.access) : i.adminOnly ? user?.role === 'ADMIN' : true)),
+  })).filter((g) => g.items.length)
   return (
     <div className="flex h-full flex-col bg-brand-900 text-brand-50">
       <div className="flex h-16 items-center gap-2 px-5">

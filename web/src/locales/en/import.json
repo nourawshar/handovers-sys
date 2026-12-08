@@ -1,0 +1,123 @@
+{
+  "navLabel": "Import from Excel",
+  "title": "Import from Excel",
+  "subtitle": "Download the template, fill it in, check every row, then create the records.",
+  "adminOnlyTitle": "Admin only",
+  "adminOnlyBody": "Only an administrator can import: one sheet creates whole records at once.",
+  "tabs": {
+    "assets": "Assets",
+    "employees": "Employees"
+  },
+  "columns": {
+    "assets": {
+      "name": "Name",
+      "serialNumber": "Serial number",
+      "imei": "IMEI",
+      "condition": "Condition",
+      "quantity": "Quantity",
+      "room": "Room",
+      "notes": "Notes"
+    },
+    "employees": {
+      "fullName": "Full name",
+      "department": "Department",
+      "room": "Room",
+      "phoneContact": "Phone",
+      "internalEmail": "Internal email",
+      "status": "Status",
+      "notes": "Notes"
+    }
+  },
+  "template": {
+    "title": "Download the template",
+    "subtitle": "The file holds the right columns, one example row and a readme sheet.",
+    "category": "Category",
+    "categoryHint": "The custom columns of the chosen category are added to the template.",
+    "categoryPlaceholder": "— choose a category —",
+    "categoryRequired": "Choose a category first — its custom fields decide the columns.",
+    "noCategories": "No categories yet.",
+    "download": "Download the template",
+    "downloading": "Building the template…",
+    "downloaded": "{{name}} downloaded · {{size}}",
+    "failed": "The template could not be downloaded.",
+    "columnsTitle": "What the columns mean",
+    "assetColumns": {
+      "name": "Name — the asset's name (required).",
+      "serialNumber": "Serial number — the manufacturer's serial number.",
+      "imei": "IMEI — phones only, 14–17 digits, and it must not exist yet.",
+      "condition": "Condition — NEW, GOOD, FAIR, POOR, DAMAGED or DISPOSED (default GOOD).",
+      "quantity": "Quantity — a whole number, default 1.",
+      "room": "Room — the room code (for example TR1); the room must already exist.",
+      "notes": "Notes — free text.",
+      "custom": "Custom fields — one column per field of the chosen category, labelled with the field's name."
+    },
+    "employeeColumns": {
+      "fullName": "Full name — the employee's name (required).",
+      "department": "Department — the name of an existing department (required).",
+      "room": "Room — the room code; the room must already exist.",
+      "phoneContact": "Phone — the contact number.",
+      "internalEmail": "Internal email — it must look like an e-mail address.",
+      "status": "Status — ACTIVE, ON_LEAVE or LEFT (INACTIVE is read as LEFT).",
+      "notes": "Notes — free text."
+    },
+    "readmeHint": "The readme sheet in the file repeats this and states that an import only creates records — it never updates an existing one.",
+    "customFieldsTitle": "Custom columns of {{category}}",
+    "noCustomFields": "This category has no custom fields."
+  },
+  "upload": {
+    "title": "Upload the filled template",
+    "subtitle": "Nothing is written yet: the next step checks every row.",
+    "file": "Excel file",
+    "fileHint": "An .xlsx file (Excel 2007+), the template as it was downloaded.",
+    "chooseFile": "Choose an .xlsx file",
+    "changeFile": "Choose another file",
+    "noFile": "No file chosen",
+    "errorNoFile": "Choose the filled .xlsx file first.",
+    "check": "Check the file",
+    "checking": "Reading the rows…",
+    "unknownHeaders": "Columns that were not recognised: {{columns}}",
+    "checkAgain": "The category changed — check the file again."
+  },
+  "preview": {
+    "row": "Row",
+    "action": "Action",
+    "create": "Will be created",
+    "error": "Error",
+    "empty": "—",
+    "otherErrors": "Other errors",
+    "rowsRead_one": "{{count}} row read",
+    "rowsRead_other": "{{count}} rows read",
+    "willCreate_one": "{{count}} will be created",
+    "willCreate_other": "{{count}} will be created",
+    "withErrors_one": "{{count}} row with errors",
+    "withErrors_other": "{{count}} rows with errors",
+    "noRows": "The file has no row to read.",
+    "import_one": "Import {{count}} row",
+    "import_other": "Import {{count}} rows",
+    "confirmTitle_one": "Import {{count}} row?",
+    "confirmTitle_other": "Import {{count}} rows?",
+    "confirmBody_one": "Only the valid row is created. Rows with errors are skipped, and nothing that already exists is updated.",
+    "confirmBody_other": "Only the {{count}} valid rows are created, in one go. Rows with errors are skipped, and nothing that already exists is updated.",
+    "confirmYes": "Yes, import",
+    "confirmNo": "Cancel",
+    "importing": "Importing…",
+    "nothingToImport": "No row can be imported — fix the file and check it again.",
+    "failed": "The file could not be read.",
+    "applyFailed": "The import did not run."
+  },
+  "result": {
+    "title": "Import finished",
+    "subtitle": "{{name}} · {{date}}",
+    "created": "created",
+    "skipped": "skipped",
+    "errors": "errors",
+    "allGood": "Every row was imported.",
+    "errorsTitle": "Rows that were skipped",
+    "column": "Column",
+    "message": "Problem",
+    "again": "Import another file",
+    "viewList": "Open the {{type}} list",
+    "assets": "assets",
+    "employees": "employees"
+  }
+}

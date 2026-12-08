@@ -1,12 +1,13 @@
 import { useMutation, useQueries, useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query'
-import { api, request } from './client'
+import { API_BASE, ApiError, api, request, toApiError } from './client'
 import {
   normAccount, normAsset, normAssignment, normAssignmentDetail, normAuditLog, normCategories, normDepartment, normEmployee, normEmployeeHistory, normField, normList,
   normPhoto, normReportRows, normReturnForm, normReturnResult, normRoom, normTimeline, normUser,
   normWorkIdentity, unwrap, normHandoverHistory,
 } from './normalize'
 import type {
-  Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, ReportFilters,
+  Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
+  BackupExportPayload, BackupPreview, Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload, ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, ReportFilters,
   ReportRow, ReportSlug, ReturnResult, Room, TimelineEntry, User, UserSavePayload,
 } from './types'
 
@@ -908,6 +909,210 @@ export function useLabelFields() {
         })
         .filter((f) => !!f.key)
         .sort((a, b) => a.label.localeCompare(b.label))
+    },
+  })
+}
+
+/* ---------- Phase 14: encrypted backup + restore (POST /backup/export|preview|apply, ADMIN only) ---------- */
+
+/** The filename the server put in `Content-Disposition`, e.g. `handovers-2026-12-08.hvsbackup`. */
+function contentDispositionName(header: string | null): string | null {
+  if (!header) return null
+  const match = /filename="?([^";]+)"?/i.exec(header)
+  return match ? match[1].trim() : null
+}
+
+export interface BackupFile {
+  filename: string
+  /** Byte size of the encrypted file, exactly what the browser saved. */
+  size: number
+  blob: Blob
+}
+
+/**
+ * `POST /backup/export` → a real browser download, plus the filename and size for the panel.
+ *
+ * The answer is a streamed encrypted file, not JSON, so the shared `request()` parser cannot be used:
+ * the bytes are fetched as a blob (with the same one-shot session refresh on 401) and handed to a
+ * temporary `<a download>`. The object URL is revoked right after the click.
+ */
+export async function exportBackupFile(payload: BackupExportPayload): Promise<BackupFile> {
+  const doFetch = () =>
+    fetch(`${API_BASE}/backup/export`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/octet-stream' },
+      body: JSON.stringify(payload),
+    })
+
+  let res: Response
+  try {
+    res = await doFetch()
+  } catch {
+    throw new ApiError(0, 'The server did not answer. Is the API running?', undefined, 'NETWORK_ERROR')
+  }
+  if (res.status === 401) {
+    const ok = await fetch(`${API_BASE}/auth/refresh`, { method: 'POST', credentials: 'include' })
+      .then((r) => r.ok)
+      .catch(() => false)
+    if (ok) res = await doFetch()
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    let body: unknown = text
+    try { body = JSON.parse(text) } catch { /* keep the raw text, `toApiError` handles it */ }
+    throw toApiError(res.status, body)
+  }
+
+  const blob = await res.blob()
+  const filename =
+    contentDispositionName(res.headers.get('Content-Disposition')) ??
+    `handovers-${new Date().toISOString().slice(0, 10)}.hvsbackup`
+  const url = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+  return { filename, size: blob.size, blob }
+}
+
+export function useExportBackup() {
+  return useMutation({ mutationFn: exportBackupFile })
+}
+
+/** multipart body for the two restore endpoints — text fields first so multer has them before the file. */
+function backupForm(file: File, passphrase: string, decisions?: BackupDecisions): FormData {
+  const form = new FormData()
+  form.append('passphrase', passphrase)
+  if (decisions) form.append('decisions', JSON.stringify(decisions))
+  form.append('file', file)
+  return form
+}
+
+/** `POST /backup/preview` — decrypt + compare, writes nothing. */
+export function useBackupPreview() {
+  return useMutation({
+    mutationFn: async ({ file, passphrase }: { file: File; passphrase: string }): Promise<BackupPreview> =>
+      unwrap(await api.upload<R>('/backup/preview', backupForm(file, passphrase))) as BackupPreview,
+  })
+}
+
+/** `POST /backup/apply` — write the non-skipped rows in dependency order; never deletes anything. */
+export function useBackupApply() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ file, passphrase, decisions }: { file: File; passphrase: string; decisions: BackupDecisions }): Promise<BackupApplyResult> =>
+      unwrap(await api.upload<R>('/backup/apply', backupForm(file, passphrase, decisions))) as BackupApplyResult,
+    onSuccess: () => {
+      // A restore can touch every table: drop the cached lists so the next screen shows the new data.
+      qc.invalidateQueries()
+    },
+  })
+}
+
+/* ---------- Phase 14 FE-X: Excel import (GET /import/template, POST /import/preview|apply, ADMIN only) ---------- */
+
+/** What a real download hands back: the server's filename, the byte size, and the blob itself. */
+export interface ImportTemplateFile {
+  filename: string
+  size: number
+  blob: Blob
+}
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+/**
+ * `GET /import/template` → a real browser download, plus the server's filename and size.
+ *
+ * The answer is an .xlsx stream, not JSON, so (exactly like `exportBackupFile`) the bytes are fetched as
+ * a blob with the same one-shot session refresh on 401 and handed to a temporary `<a download>`. The name
+ * comes from `Content-Disposition` — the server decides it (it carries the language and the category).
+ */
+export async function downloadImportTemplate(params: {
+  type: ImportType
+  categoryId?: string
+  /** The template's language: the header row and the readme sheet follow it. */
+  lang?: string
+}): Promise<ImportTemplateFile> {
+  const query = new URLSearchParams({ type: params.type })
+  if (params.categoryId) query.set('categoryId', params.categoryId)
+  if (params.lang) query.set('lang', params.lang)
+  const url = `${API_BASE}/import/template?${query.toString()}`
+
+  const doFetch = () => fetch(url, { credentials: 'include', headers: { Accept: XLSX_MIME } })
+  let res: Response
+  try {
+    res = await doFetch()
+  } catch {
+    throw new ApiError(0, 'The server did not answer. Is the API running?', undefined, 'NETWORK_ERROR')
+  }
+  if (res.status === 401) {
+    const ok = await fetch(`${API_BASE}/auth/refresh`, { method: 'POST', credentials: 'include' })
+      .then((r) => r.ok)
+      .catch(() => false)
+    if (ok) res = await doFetch()
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    let body: unknown = text
+    try { body = JSON.parse(text) } catch { /* keep the raw text, `toApiError` handles it */ }
+    throw toApiError(res.status, body)
+  }
+
+  const blob = await res.blob()
+  const filename =
+    contentDispositionName(res.headers.get('Content-Disposition')) ?? `${params.type}-template.xlsx`
+  const objectUrl = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = objectUrl
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+  return { filename, size: blob.size, blob }
+}
+
+export function useImportTemplateDownload() {
+  return useMutation({ mutationFn: downloadImportTemplate })
+}
+
+/** multipart body for the two import endpoints — text fields first so multer has them before the file. */
+function importForm(file: File, type: ImportType, categoryId?: string): FormData {
+  const form = new FormData()
+  form.append('type', type)
+  if (categoryId) form.append('categoryId', categoryId)
+  form.append('file', file)
+  return form
+}
+
+/** `POST /import/preview` — parse + validate every row, writes nothing. */
+export function useImportPreview() {
+  return useMutation({
+    mutationFn: async ({ file, type, categoryId }: { file: File; type: ImportType; categoryId?: string }): Promise<ImportPreview> =>
+      unwrap(await api.upload<R>('/import/preview', importForm(file, type, categoryId))) as ImportPreview,
+  })
+}
+
+/** `POST /import/apply` — create the valid rows only (one transaction, never an update). */
+export function useImportApply() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ file, type, categoryId }: { file: File; type: ImportType; categoryId?: string }): Promise<ImportApplyResult> =>
+      unwrap(await api.upload<R>('/import/apply', importForm(file, type, categoryId))) as ImportApplyResult,
+    onSuccess: (_result, { type }) => {
+      // The new records belong to one list (and to the reports/dashboard counts).
+      qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : 'employees'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
     },
   })
 }

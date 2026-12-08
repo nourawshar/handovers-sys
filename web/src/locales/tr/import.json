@@ -1,0 +1,123 @@
+{
+  "navLabel": "Excel'den içe aktar",
+  "title": "Excel'den içe aktar",
+  "subtitle": "Şablonu indirin, doldurun, her satırı kontrol edin, sonra kayıtları oluşturun.",
+  "adminOnlyTitle": "Yalnızca yönetici",
+  "adminOnlyBody": "İçe aktarma yalnızca yöneticiye açıktır: tek bir dosya kayıtları topluca oluşturur.",
+  "tabs": {
+    "assets": "Demirbaşlar",
+    "employees": "Çalışanlar"
+  },
+  "columns": {
+    "assets": {
+      "name": "Ad",
+      "serialNumber": "Seri numarası",
+      "imei": "IMEI",
+      "condition": "Kondisyon",
+      "quantity": "Adet",
+      "room": "Oda",
+      "notes": "Notlar"
+    },
+    "employees": {
+      "fullName": "Ad soyad",
+      "department": "Departman",
+      "room": "Oda",
+      "phoneContact": "Telefon",
+      "internalEmail": "Kurum içi e-posta",
+      "status": "Durum",
+      "notes": "Notlar"
+    }
+  },
+  "template": {
+    "title": "Şablonu indirin",
+    "subtitle": "Dosya doğru sütunları, bir örnek satırı ve bir readme sayfasını içerir.",
+    "category": "Kategori",
+    "categoryHint": "Seçilen kategorinin özel sütunları şablona eklenir.",
+    "categoryPlaceholder": "— kategori seçin —",
+    "categoryRequired": "Önce bir kategori seçin — sütunları özel alanları belirler.",
+    "noCategories": "Henüz kategori yok.",
+    "download": "Şablonu indir",
+    "downloading": "Şablon hazırlanıyor…",
+    "downloaded": "{{name}} indirildi · {{size}}",
+    "failed": "Şablon indirilemedi.",
+    "columnsTitle": "Sütunların anlamı",
+    "assetColumns": {
+      "name": "Ad — demirbaşın adı (zorunlu).",
+      "serialNumber": "Seri numarası — üreticinin seri numarası.",
+      "imei": "IMEI — yalnızca telefonlar, 14–17 hane ve sistemde bulunmamalı.",
+      "condition": "Kondisyon — NEW, GOOD, FAIR, POOR, DAMAGED veya DISPOSED (varsayılan GOOD).",
+      "quantity": "Adet — tam sayı, varsayılan 1.",
+      "room": "Oda — oda kodu (örneğin TR1); oda sistemde var olmalı.",
+      "notes": "Notlar — serbest metin.",
+      "custom": "Özel alanlar — seçilen kategorinin her alanı için bir sütun, alanın adıyla başlıklanır."
+    },
+    "employeeColumns": {
+      "fullName": "Ad soyad — çalışanın adı (zorunlu).",
+      "department": "Departman — var olan bir departmanın adı (zorunlu).",
+      "room": "Oda — oda kodu; oda sistemde var olmalı.",
+      "phoneContact": "Telefon — iletişim numarası.",
+      "internalEmail": "Kurum içi e-posta — geçerli bir e-posta adresi olmalı.",
+      "status": "Durum — ACTIVE, ON_LEAVE veya LEFT (INACTIVE, LEFT olarak okunur).",
+      "notes": "Notlar — serbest metin."
+    },
+    "readmeHint": "Dosyadaki readme sayfası bunları tekrarlar ve içe aktarmanın yalnızca yeni kayıt oluşturduğunu, var olanı hiçbir zaman güncellemediğini söyler.",
+    "customFieldsTitle": "{{category}} kategorisinin özel sütunları",
+    "noCustomFields": "Bu kategorinin özel alanı yok."
+  },
+  "upload": {
+    "title": "Doldurulmuş şablonu yükleyin",
+    "subtitle": "Henüz hiçbir şey yazılmadı: sonraki adım her satırı kontrol eder.",
+    "file": "Excel dosyası",
+    "fileHint": "İndirildiği hâliyle .xlsx dosyası (Excel 2007+).",
+    "chooseFile": "Bir .xlsx dosyası seçin",
+    "changeFile": "Başka bir dosya seçin",
+    "noFile": "Dosya seçilmedi",
+    "errorNoFile": "Önce doldurulmuş .xlsx dosyasını seçin.",
+    "check": "Dosyayı kontrol et",
+    "checking": "Satırlar okunuyor…",
+    "unknownHeaders": "Tanınmayan sütunlar: {{columns}}",
+    "checkAgain": "Kategori değişti — dosyayı yeniden kontrol edin."
+  },
+  "preview": {
+    "row": "Satır",
+    "action": "İşlem",
+    "create": "Oluşturulacak",
+    "error": "Hata",
+    "empty": "—",
+    "otherErrors": "Diğer hatalar",
+    "rowsRead_one": "{{count}} satır okundu",
+    "rowsRead_other": "{{count}} satır okundu",
+    "willCreate_one": "{{count}} tanesi oluşturulacak",
+    "willCreate_other": "{{count}} tanesi oluşturulacak",
+    "withErrors_one": "{{count}} satırda hata var",
+    "withErrors_other": "{{count}} satırda hata var",
+    "noRows": "Dosyada okunacak satır yok.",
+    "import_one": "{{count}} satırı içe aktar",
+    "import_other": "{{count}} satırı içe aktar",
+    "confirmTitle_one": "{{count}} satır içe aktarılsın mı?",
+    "confirmTitle_other": "{{count}} satır içe aktarılsın mı?",
+    "confirmBody_one": "Yalnızca geçerli satır oluşturulur. Hatalı satırlar atlanır ve var olan hiçbir kayıt güncellenmez.",
+    "confirmBody_other": "Yalnızca geçerli {{count}} satır tek seferde oluşturulur. Hatalı satırlar atlanır ve var olan hiçbir kayıt güncellenmez.",
+    "confirmYes": "Evet, içe aktar",
+    "confirmNo": "Vazgeç",
+    "importing": "İçe aktarılıyor…",
+    "nothingToImport": "İçe aktarılabilecek satır yok — dosyayı düzeltip yeniden kontrol edin.",
+    "failed": "Dosya okunamadı.",
+    "applyFailed": "İçe aktarma çalıştırılamadı."
+  },
+  "result": {
+    "title": "İçe aktarma tamamlandı",
+    "subtitle": "{{name}} · {{date}}",
+    "created": "oluşturuldu",
+    "skipped": "atlandı",
+    "errors": "hata",
+    "allGood": "Tüm satırlar içe aktarıldı.",
+    "errorsTitle": "Atlanan satırlar",
+    "column": "Sütun",
+    "message": "Sorun",
+    "again": "Başka bir dosya aktar",
+    "viewList": "{{type}} listesini aç",
+    "assets": "demirbaşlar",
+    "employees": "çalışanlar"
+  }
+}

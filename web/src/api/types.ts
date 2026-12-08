@@ -768,3 +768,154 @@ export interface LabelFieldOption {
   type: string
   categories: string[]
 }
+
+/* ---------- Phase 14: encrypted backup + restore (POST /backup/export|preview|apply) ---------- */
+
+/**
+ * What an export includes. `all` never travels with id lists (the server rejects the mix), so the
+ * page sends exactly one of the three shapes.
+ */
+export interface BackupScope {
+  all?: true
+  roomIds?: string[]
+  departmentIds?: string[]
+}
+
+/** Body of `POST /backup/export` — the answer is the `.hvsbackup` file itself, not JSON. */
+export interface BackupExportPayload {
+  passphrase: string
+  includePhotos: boolean
+  includePasswords: boolean
+  scope: BackupScope
+}
+
+/** The proposed action per record, as the server computes it against the current database. */
+export type BackupAction = 'create' | 'update' | 'conflict'
+
+/** The verb the owner picks per record. `new` = keep the existing one and add a second copy. */
+export type BackupDecisionVerb = 'skip' | 'update' | 'new'
+
+/** `{ "<entity>": { "<file record id>": "<verb>" } }` — the `decisions` form field of `/backup/apply`. */
+export type BackupDecisions = Record<string, Record<string, BackupDecisionVerb>>
+
+/** One preview row. `label` is already human (`PHN-000005 · Samsung Galaxy A12`). */
+export interface BackupPreviewRow {
+  id: string
+  label: string
+  naturalKey: string
+  action: BackupAction
+  reason: string
+}
+
+export interface BackupTypeCounts {
+  create: number
+  update: number
+  conflict: number
+  total: number
+}
+
+/** The manifest of the file being previewed (what was exported, when, with which options). */
+export interface BackupManifest {
+  format: number
+  app: string
+  exportedAt: string | null
+  scope: unknown
+  includesPhotos: boolean
+  includesPasswords: boolean
+  counts: Record<string, number>
+}
+
+export interface BackupPreview {
+  manifest: BackupManifest
+  /** One list per entity type, in restore (dependency) order. */
+  entities: Record<string, BackupPreviewRow[]>
+  /** One entry per entity type plus the `totals` row. */
+  summary: Record<string, BackupTypeCounts> & { totals: BackupTypeCounts }
+}
+
+export interface BackupApplyError {
+  entity: string
+  id: string
+  label?: string
+  message: string
+}
+
+/** Answer of `POST /backup/apply`. `counts` is per entity type. */
+export interface BackupApplyResult {
+  created: number
+  updated: number
+  skipped: number
+  errors: BackupApplyError[]
+  warnings: string[]
+  counts: Record<string, { created: number; updated: number; skipped: number }>
+  manifest?: { exportedAt: string | null; scope: unknown; includesPhotos: boolean }
+}
+
+/* ---------- Phase 14 FE-X: Excel import (assets / employees) ---------- */
+
+/** The two sheets this phase imports. Assets need a category; employees do not. */
+export type ImportType = 'assets' | 'employees'
+
+/** The headers the server recognised in row 1, and the ones it did not (reported, never ignored). */
+export interface ImportColumnReport {
+  matched: string[]
+  unknown: string[]
+}
+
+/** One problem in one row: `column` is the header text exactly as it appears in the sheet. */
+export interface ImportRowError {
+  column: string
+  message: string
+}
+
+export type ImportRowAction = 'create' | 'error'
+
+/**
+ * One preview row. `values` holds the parsed record (assets: name/serialNumber/imei/condition/quantity/
+ * room/notes + `customFields` keyed by field key; employees: fullName/department/room/phoneContact/
+ * internalEmail/status/notes) — only the fields that passed validation are present.
+ */
+export interface ImportPreviewRow {
+  row: number
+  action: ImportRowAction
+  values: Record<string, unknown>
+  errors: ImportRowError[]
+}
+
+export interface ImportPreviewSummary {
+  rows: number
+  willCreate: number
+  errors: number
+}
+
+/** The category a sheet was checked against (null for the generic asset template / employees). */
+export interface ImportCategoryRef {
+  id: string
+  name: string
+  codePrefix?: string | null
+}
+
+/** Answer of `POST /import/preview` — nothing is written. */
+export interface ImportPreview {
+  type: ImportType
+  category: ImportCategoryRef | null
+  columns: ImportColumnReport
+  rows: ImportPreviewRow[]
+  summary: ImportPreviewSummary
+  /** The uploaded workbook, echoed back by the server. */
+  fileName: string
+  sizeBytes: number
+}
+
+/** One row that was refused by `POST /import/apply` (the same shape the preview showed). */
+export interface ImportApplyRowError {
+  row: number
+  errors: ImportRowError[]
+}
+
+/** Answer of `POST /import/apply` — valid rows only, in one transaction, never an update. */
+export interface ImportApplyResult {
+  created: number
+  skipped: number
+  errors: ImportApplyRowError[]
+}
