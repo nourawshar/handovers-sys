@@ -1,5 +1,6 @@
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Plus, Pencil, Printer, Search, Trash2 } from 'lucide-react'
 import { useAssets, useCategories, useDeleteAsset, useEmployees } from '@/api/hooks'
 import type { DeleteAssetResult } from '@/api/hooks'
@@ -7,41 +8,44 @@ import { CONDITIONS, type Asset } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
 import { useDebounce } from '@/lib/useDebounce'
-import { titleCase } from '@/lib/utils'
+import { fmtDate } from '@/lib/utils'
 import {
-  Button, ConditionBadge, EmptyState, ErrorState, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, StatusBadge, TableWrap,
+  Button, EmptyState, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap,
 } from '@/components/ui'
 import { ASSET_STATUSES } from '@/api/types'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
-import { fmtDate } from '@/lib/utils'
+import { AssetError, ConditionLabel, Pager, StatusLabel, enumLabel } from './assetUi'
 
 const PAGE_SIZE = 25
 
 /** Per-row delete button. The 409 (active assignment) case is reported distinctly from a normal delete. */
 function DeleteAssetButton({ asset, onMessage }: { asset: Asset; onMessage: (m: { kind: 'info' | 'warn'; text: string }) => void }) {
+  const { t } = useTranslation('assets')
   const del = useDeleteAsset(asset.id)
   const handle = async () => {
-    if (!window.confirm(`Delete "${asset.name}" (${asset.code})?\n\nIf it has assignment history it will be soft-disposed (status → Disposed) so history is preserved. This cannot be undone.`)) return
+    const disposed = enumLabel(t, 'status', 'DISPOSED')
+    if (!window.confirm(t('delete.confirm', { name: asset.name, code: asset.code, status: disposed }))) return
     try {
       const res: DeleteAssetResult = await del.mutateAsync()
       onMessage(res.softDeleted
-        ? { kind: 'info', text: `${asset.code} had history and was soft-deleted (status → Disposed).` }
-        : { kind: 'info', text: `${asset.code} was permanently deleted.` })
+        ? { kind: 'info', text: t('delete.softDeleted', { code: asset.code, status: disposed }) }
+        : { kind: 'info', text: t('delete.permanentlyDeleted', { code: asset.code }) })
     } catch (err) {
       const status = (err as { status?: number }).status
       onMessage(status === 409
-        ? { kind: 'warn', text: `Cannot delete ${asset.code} — it is part of an active assignment; return it first.` }
-        : { kind: 'warn', text: `Delete failed: ${(err as Error).message}` })
+        ? { kind: 'warn', text: t('delete.blocked', { code: asset.code }) }
+        : { kind: 'warn', text: t('delete.failed', { message: (err as Error).message }) })
     }
   }
   return (
-    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={handle} loading={del.isPending} aria-label={`Delete ${asset.code}`}>
+    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={handle} loading={del.isPending} aria-label={t('list.deleteAria', { code: asset.code })}>
       <Trash2 className="h-4 w-4" />
     </Button>
   )
 }
 
 export default function AssetListPage() {
+  const { t } = useTranslation(['assets', 'common'])
   const user = useAuthStore((s) => s.user)
   const location = useLocation()
   const nav = useNavigate()
@@ -138,14 +142,14 @@ export default function AssetListPage() {
   return (
     <>
       <PageHeader
-        title="Assets"
-        subtitle="Every IT asset: search by code, IMEI, name, serial or holder"
+        title={t('list.title')}
+        subtitle={t('list.subtitle')}
         actions={
           <>
             {/* Always visible: bulk printing is its own task, not something you find after printing one sticker. */}
-            <Link to="/assets/labels"><Button variant="secondary"><Printer className="h-4 w-4" /> Print labels</Button></Link>
+            <Link to="/assets/labels"><Button variant="secondary"><Printer className="h-4 w-4" /> {t('common:printLabels')}</Button></Link>
             {can(user?.role, 'assets.new') && (
-              <Link to="/assets/new"><Button><Plus className="h-4 w-4" /> New asset</Button></Link>
+              <Link to="/assets/new"><Button><Plus className="h-4 w-4" /> {t('list.newAsset')}</Button></Link>
             )}
           </>
         }
@@ -153,55 +157,57 @@ export default function AssetListPage() {
       {banner && (
         <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${banner.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
           {banner.text}
-          <button className="ml-auto text-slate-400 hover:text-slate-600" onClick={() => setBanner(null)} aria-label="Dismiss">✕</button>
+          <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setBanner(null)} aria-label={t('common:dismiss')}>✕</button>
         </div>
       )}
 
       {selected.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 print:hidden">
           <span className="text-sm font-semibold text-brand-900">
-            {selected.length} asset{selected.length === 1 ? '' : 's'} selected
+            {t('list.selected', { count: selected.length })}
           </span>
-          <Link to={labelsHref}><Button size="sm"><Printer className="h-4 w-4" /> Print labels ({selected.length})</Button></Link>
+          <Link to={labelsHref}><Button size="sm"><Printer className="h-4 w-4" /> {t('list.printSelected', { count: selected.length })}</Button></Link>
           <button type="button" onClick={() => setSelected([])} className="text-xs font-medium text-brand-800 underline-offset-2 hover:underline">
-            Clear
+            {t('common:clear')}
           </button>
-          <span className="ml-auto text-xs text-slate-500">3 × 10 stickers per A4 sheet</span>
+          <span className="ms-auto text-xs text-slate-500">{t('list.sheetNote')}</span>
         </div>
       )}
 
       <div className="card mb-4 grid items-start gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative sm:col-span-2 lg:col-span-1">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code, IMEI, name, serial…" className="pl-9" aria-label="Search assets" />
+          <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('list.searchPlaceholder')} className="ps-9" aria-label={t('list.searchAria')} />
         </div>
         <SearchableSelect
           options={(categories.data ?? []).map((c) => ({ value: c.id, label: `${c.parentId ? '— ' : ''}${c.name}` }))}
           value={categoryId}
           onChange={(v) => set({ categoryId: v })}
-          placeholder="Type to filter categories…"
-          selectPlaceholder="All categories"
+          placeholder={t('list.categoriesPlaceholder')}
+          selectPlaceholder={t('list.anyCategory')}
+          notFound={t('common:notFound')}
         />
-        <Select value={condition} onChange={(e) => set({ condition: e.target.value })} aria-label="Condition">
-          <option value="">Any condition</option>
-          {CONDITIONS.map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
+        <Select value={condition} onChange={(e) => set({ condition: e.target.value })} aria-label={t('common:condition')}>
+          <option value="">{t('list.anyCondition')}</option>
+          {CONDITIONS.map((c) => <option key={c} value={c}>{enumLabel(t, 'condition', c)}</option>)}
         </Select>
-        <Select value={status} onChange={(e) => set({ status: e.target.value })} aria-label="Status">
-          <option value="">Any status</option>
-          {ASSET_STATUSES.map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
+        <Select value={status} onChange={(e) => set({ status: e.target.value })} aria-label={t('common:status')}>
+          <option value="">{t('list.anyStatus')}</option>
+          {ASSET_STATUSES.map((c) => <option key={c} value={c}>{enumLabel(t, 'status', c)}</option>)}
         </Select>
         <SearchableSelect
           options={(employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))}
           value={holderId}
           onChange={(v) => set({ holderId: v })}
-          placeholder="Type to filter holders…"
-          selectPlaceholder="Any holder"
+          placeholder={t('list.holdersPlaceholder')}
+          selectPlaceholder={t('list.anyHolder')}
+          notFound={t('common:notFound')}
         />
       </div>
 
       <div className="card overflow-hidden">
-        {list.isLoading ? <Spinner /> : list.isError ? <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div> : !data?.items.length ? (
-          <EmptyState title="No assets match your filters" hint="Try clearing the search or filters." />
+        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><AssetError error={list.error} onRetry={() => list.refetch()} /></div> : !data?.items.length ? (
+          <EmptyState title={t('list.emptyTitle')} hint={t('list.emptyHint')} />
         ) : (
           <>
             <TableWrap>
@@ -214,18 +220,18 @@ export default function AssetListPage() {
                       className="h-4 w-4 rounded border-slate-300 accent-brand-600"
                       checked={allOnPageSelected}
                       onChange={togglePage}
-                      aria-label={allOnPageSelected ? 'Clear selection on this page' : 'Select all assets on this page'}
-                      title="Select all on this page"
+                      aria-label={allOnPageSelected ? t('list.clearPageSelectionAria') : t('list.selectAllAria')}
+                      title={t('list.selectAllTitle')}
                     />
                   </th>
-                  <SortTh label="Code" sortKey="code" sort={sort} order={order} onSort={toggle} />
-                  <SortTh label="Name" sortKey="name" sort={sort} order={order} onSort={toggle} />
-                  <SortTh label="Category" sortKey="category" sort={sort} order={order} onSort={toggle} />
-                  <th className="th">IMEI / Serial</th>
-                  <SortTh label="Condition" sortKey="condition" sort={sort} order={order} onSort={toggle} />
-                  <SortTh label="Status" sortKey="status" sort={sort} order={order} onSort={toggle} />
-                  <th className="th">Holder</th>
-                  <SortTh label="Created" sortKey="createdAt" sort={sort} order={order} onSort={toggle} /><th className="th">View</th>{isAdmin && <th className="th">Actions</th>}
+                  <SortTh label={t('common:code')} sortKey="code" sort={sort} order={order} onSort={toggle} />
+                  <SortTh label={t('common:name')} sortKey="name" sort={sort} order={order} onSort={toggle} />
+                  <SortTh label={t('common:category')} sortKey="category" sort={sort} order={order} onSort={toggle} />
+                  <th className="th">{t('list.colImeiSerial')}</th>
+                  <SortTh label={t('common:condition')} sortKey="condition" sort={sort} order={order} onSort={toggle} />
+                  <SortTh label={t('common:status')} sortKey="status" sort={sort} order={order} onSort={toggle} />
+                  <th className="th">{t('list.colHolder')}</th>
+                  <SortTh label={t('list.colCreated')} sortKey="createdAt" sort={sort} order={order} onSort={toggle} /><th className="th">{t('list.colView')}</th>{isAdmin && <th className="th">{t('common:actions')}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -237,22 +243,22 @@ export default function AssetListPage() {
                         className="h-4 w-4 rounded border-slate-300 accent-brand-600"
                         checked={selected.includes(a.id)}
                         onChange={() => toggleRow(a.id)}
-                        aria-label={`Select ${a.code} for label printing`}
+                        aria-label={t('list.selectRowAria', { code: a.code })}
                       />
                     </td>
-                    <td className="td font-mono text-xs font-semibold"><Link to={`/assets/${a.id}`} className="text-brand-700 hover:underline">{a.code}</Link></td>
-                    <td className="td">{a.name}{a.qty > 1 && <span className="ml-1 text-xs text-slate-400">×{a.qty}</span>}</td>
+                    <td className="td font-mono text-xs font-semibold"><Link to={`/assets/${a.id}`} className="text-brand-700 hover:underline" dir="ltr">{a.code}</Link></td>
+                    <td className="td">{a.name}{a.qty > 1 && <span className="ms-1 text-xs text-slate-400" dir="ltr">{t('list.quantity', { count: a.qty })}</span>}</td>
                     <td className="td">{a.category?.name ?? '—'}</td>
-                    <td className="td font-mono text-xs">{a.imei ?? a.serialNumber ?? '—'}</td>
-                    <td className="td"><ConditionBadge value={a.condition} /></td>
-                    <td className="td"><StatusBadge value={a.status} /></td>
+                    <td className="td font-mono text-xs" dir="ltr">{a.imei ?? a.serialNumber ?? '—'}</td>
+                    <td className="td"><ConditionLabel value={a.condition} /></td>
+                    <td className="td"><StatusLabel value={a.status} /></td>
                     <td className="td">{a.currentHolder?.fullName ?? '—'}</td>
                     <td className="td whitespace-nowrap text-xs">{a.createdAt ? fmtDate(a.createdAt) : '—'}</td>
-                    <td className="td"><Link to={`/assets/${a.id}`}><Button size="sm" variant="secondary">View</Button></Link></td>
+                    <td className="td"><Link to={`/assets/${a.id}`}><Button size="sm" variant="secondary">{t('list.colView')}</Button></Link></td>
                     {isAdmin && (
                       <td className="td">
                         <div className="flex gap-1">
-                          <Link to={`/assets/${a.id}/edit`}><Button size="sm" variant="ghost" aria-label={`Edit ${a.code}`}><Pencil className="h-4 w-4" /></Button></Link>
+                          <Link to={`/assets/${a.id}/edit`}><Button size="sm" variant="ghost" aria-label={t('list.editAria', { code: a.code })}><Pencil className="h-4 w-4" /></Button></Link>
                           <DeleteAssetButton asset={a} onMessage={setBanner} />
                         </div>
                       </td>
@@ -261,7 +267,7 @@ export default function AssetListPage() {
                 ))}
               </tbody>
             </TableWrap>
-            <Pagination page={data.page} pageSize={data.pageSize} total={data.total} onChange={(p) => set({ page: String(p) })} />
+            <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={(p) => set({ page: String(p) })} />
           </>
         )}
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { Controller, useForm, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -7,10 +8,12 @@ import { ArrowLeft, Camera, Loader2, X } from 'lucide-react'
 import { useAsset, useCategories, useCategoryFields, useRooms, useSaveAsset } from '@/api/hooks'
 import { ApiError, api } from '@/api/client'
 import { CONDITIONS, type CategoryField } from '@/api/types'
-import { titleCase } from '@/lib/utils'
-import { Button, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner, Textarea } from '@/components/ui'
+import { Button, Field, Input, PageHeader, SearchableSelect, Select, Spinner, Textarea } from '@/components/ui'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
-import { baseAssetSchema, buildCustomSchema, customToForm, customToPayload, IMEI_RE, isPhoneCategory } from './assetSchema'
+import {
+  assetSchemaMessages, baseAssetSchema, buildBaseAssetSchema, buildCustomSchema, customToForm, customToPayload, IMEI_RE, isPhoneCategory,
+} from './assetSchema'
+import { AssetError, enumLabel } from './assetUi'
 
 type FormValues = z.infer<typeof baseAssetSchema> & { custom: Record<string, unknown> }
 
@@ -27,6 +30,7 @@ function DynamicField({ f, control, error }: {
   control: ReturnType<typeof useForm<FormValues>>['control']
   error?: string
 }) {
+  const { t } = useTranslation('assets')
   const name = `custom.${f.key}` as const
   return (
     <Controller
@@ -46,7 +50,7 @@ function DynamicField({ f, control, error }: {
           <Field label={f.label} required={f.required} error={error}>
             {f.type === 'select' ? (
               <Select invalid={!!error} value={String(value ?? '')} onChange={field.onChange} onBlur={field.onBlur}>
-                <option value="">Select…</option>
+                <option value="">{t('form.selectOption')}</option>
                 {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Select>
             ) : f.type === 'textarea' ? (
@@ -69,6 +73,7 @@ function DynamicField({ f, control, error }: {
 }
 
 export default function AssetFormPage() {
+  const { t } = useTranslation(['assets', 'common'])
   const { id } = useParams()
   const editing = !!id
   const nav = useNavigate()
@@ -85,19 +90,23 @@ export default function AssetFormPage() {
   const fieldsRef = useRef<CategoryField[]>([])
   const phoneRef = useRef(false)
   const simRef = useRef(false)
+  // Phase 13: the zod messages are the translated ones, read through a ref for the same reason.
+  const msgRef = useRef(assetSchemaMessages(t))
+  msgRef.current = assetSchemaMessages(t)
   const resolver: Resolver<FormValues> = (values, ctx, opts) => {
-    let schema = baseAssetSchema.extend({ custom: buildCustomSchema(fieldsRef.current) })
+    const m = msgRef.current
+    let schema = buildBaseAssetSchema(m).extend({ custom: buildCustomSchema(fieldsRef.current, m) })
     if (phoneRef.current) {
       schema = schema.extend({
-        phone: baseAssetSchema.shape.phone.extend({
-          imei: z.string().trim().regex(IMEI_RE, 'IMEI must be 14–17 digits'),
+        phone: buildBaseAssetSchema(m).shape.phone.extend({
+          imei: z.string().trim().regex(IMEI_RE, m.imei),
         }),
       })
     } else if (!simRef.current) {
       // Non-phone, non-SIM categories keep a manually required Name; phones auto-derive it from
       // Make+Model, SIMs from their phone_number.
       schema = schema.extend({
-        name: z.string().trim().min(1, 'Name is required').max(200),
+        name: z.string().trim().min(1, m.nameRequired).max(200),
       })
     }
     return zodResolver(schema)(values, ctx, opts) as ReturnType<Resolver<FormValues>>
@@ -185,12 +194,12 @@ export default function AssetFormPage() {
     if (!picked.length) return
     const bad = picked.find((f) => !ACCEPT.split(',').includes(f.type))
     if (bad) {
-      setUploadError(`"${bad.name}" is not a JPEG, PNG or WebP image.`)
+      setUploadError(t('form.uploadNotImage', { name: bad.name }))
       return
     }
     const big = picked.find((f) => f.size > MAX_MB * 1024 * 1024)
     if (big) {
-      setUploadError(`"${big.name}" is larger than ${MAX_MB} MB.`)
+      setUploadError(t('form.uploadTooLarge', { name: big.name, max: MAX_MB }))
       return
     }
     setUploadError(null)
@@ -256,15 +265,15 @@ export default function AssetFormPage() {
     } catch (err) {
       // Leave the saved asset in place (it still exists and can be completed from its detail
       // page) and surface the error clearly instead of deleting it.
-      setUploadError((err as Error).message ?? 'Unable to attach the selected photos.')
+      setUploadError((err as Error).message ?? t('form.uploadFailed'))
     } finally {
       setUploading(false)
     }
   })
   // --------------------------------------------------------------------------
 
-  if (editing && existing.isLoading) return <Spinner />
-  if (editing && existing.isError) return <ErrorState error={existing.error} onRetry={() => existing.refetch()} />
+  if (editing && existing.isLoading) return <Spinner label={t('common:loading')} />
+  if (editing && existing.isError) return <AssetError error={existing.error} onRetry={() => existing.refetch()} />
 
   const customErrors = (errors.custom ?? {}) as Record<string, { message?: string }>
   /** Message for a top-level field, whether it came from the schema or from a server `details` path. */
@@ -274,74 +283,87 @@ export default function AssetFormPage() {
   return (
     <>
       <Link to={editing ? `/assets/${id}` : '/assets'} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-        <ArrowLeft className="h-4 w-4" /> Back
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}
       </Link>
-      <PageHeader title={editing ? 'Edit asset' : 'New asset'} subtitle={editing ? existing.data?.asset.code : 'The form adapts to the selected category’s custom columns'} />
+      <PageHeader
+        title={editing ? t('form.titleEdit') : t('form.titleNew')}
+        subtitle={editing ? existing.data?.asset.code : t('form.subtitleNew')}
+      />
 
       <form onSubmit={onSubmit} noValidate className="space-y-6">
         {save.isError && (
           <ApiErrorBanner
             error={save.error}
             onDismiss={() => save.reset()}
-            title={editing ? 'The changes could not be saved' : 'The asset could not be created'}
+            title={editing ? t('form.errorSaveEdit') : t('form.errorSaveNew')}
           />
         )}
 
         <section className="card p-5">
-          <h2 className="mb-4 text-sm font-semibold text-slate-900">General</h2>
+          <h2 className="mb-4 text-sm font-semibold text-slate-900">{t('form.sectionGeneral')}</h2>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Category" required error={errors.categoryId?.message}>
+            <Field label={t('form.fieldCategory')} required error={errors.categoryId?.message}>
               <Controller control={control} name="categoryId" render={({ field }) => (
-                <SearchableSelect ariaLabel="Category" options={(categories.data ?? []).filter((c) => c.isActive && (c.kind === 'physical' || c.id === (existing.data?.asset.categoryId ?? categoryId))).map((c) => ({ value: c.id, label: `${c.parentId ? '— ' : ''}${c.name}` }))} value={field.value ?? ''} onChange={field.onChange} disabled={editing} placeholder="Type to filter categories…" selectPlaceholder="Select category…" />
+                <SearchableSelect
+                  ariaLabel={t('form.fieldCategory')}
+                  options={(categories.data ?? []).filter((c) => c.isActive && (c.kind === 'physical' || c.id === (existing.data?.asset.categoryId ?? categoryId))).map((c) => ({ value: c.id, label: `${c.parentId ? '— ' : ''}${c.name}` }))}
+                  value={field.value ?? ''}
+                  onChange={field.onChange}
+                  disabled={editing}
+                  placeholder={t('list.categoriesPlaceholder')}
+                  selectPlaceholder={t('form.selectCategoryPlaceholder')}
+                  notFound={t('common:notFound')}
+                />
               )} />
             </Field>
             {isSim ? (
-              <p className="text-sm text-slate-500">SIM cards only need their category-specific details below — the name is auto-generated from the phone number.</p>
+              <p className="text-sm text-slate-500">{t('form.simNote')}</p>
             ) : isPhone ? (
-              <p className="text-sm text-slate-500">Name is auto-generated from Make + Model.</p>
+              <p className="text-sm text-slate-500">{t('form.phoneNameNote')}</p>
             ) : (
-              <Field label="Name" required error={errors.name?.message}>
-                <Input invalid={!!errors.name} placeholder="e.g. Samsung Galaxy A12" {...register('name')} />
+              <Field label={t('form.fieldName')} required error={errors.name?.message}>
+                <Input invalid={!!errors.name} placeholder={t('form.namePlaceholder')} {...register('name')} />
               </Field>
             )}
             {!isSim && (
               <>
-                <Field label="Serial number" error={errors.serialNumber?.message}>
-                  <Input {...register('serialNumber')} />
+                <Field label={t('form.fieldSerial')} error={errors.serialNumber?.message}>
+                  <Input dir="ltr" {...register('serialNumber')} />
                 </Field>
-                <Field label="Condition" required error={errors.condition?.message}>
+                <Field label={t('common:condition')} required error={errors.condition?.message}>
                   <Select {...register('condition')}>
-                    {CONDITIONS.map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
+                    {CONDITIONS.map((c) => <option key={c} value={c}>{enumLabel(t, 'condition', c)}</option>)}
                   </Select>
                 </Field>
-                <Field label="Quantity" required hint="Use more than 1 for bulk consumables" error={errors.qty?.message}>
+                <Field label={t('form.fieldQuantity')} required hint={t('form.quantityHint')} error={errors.qty?.message}>
                   <Input type="number" min={0} invalid={!!errors.qty} {...register('qty')} />
                 </Field>
-                <Field label="Location / room" error={fieldErr('roomId')}>
+                <Field label={t('form.fieldRoom')} error={fieldErr('roomId')}>
                   {rooms.isLoading ? (
-                    <p className="text-sm text-slate-500">Loading rooms…</p>
+                    <p className="text-sm text-slate-500">{t('form.roomsLoading')}</p>
                   ) : roomsUnavailable ? (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                       {rooms.isError
-                        ? 'The rooms could not be loaded.'
-                        : 'No rooms are available.'}{' '}
-                      The location is optional — you can save the asset now and set it later.{' '}
-                      <Link to="/rooms" className="font-medium underline hover:no-underline">Manage rooms</Link>
+                        ? t('form.roomsError')
+                        : t('form.roomsEmpty')}{' '}
+                      {t('form.roomOptional')}{' '}
+                      <Link to="/rooms" className="font-medium underline hover:no-underline">{t('form.manageRooms')}</Link>
                     </div>
                   ) : (
                     <Controller control={control} name="roomId" render={({ field }) => (
                       <SearchableSelect
-                        ariaLabel="Location / room"
+                        ariaLabel={t('form.fieldRoom')}
                         options={(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code }))}
                         value={field.value ?? ''}
                         onChange={field.onChange}
-                        placeholder="Type to filter rooms…"
-                        selectPlaceholder="— None —"
+                        placeholder={t('form.roomsPlaceholder')}
+                        selectPlaceholder={t('form.roomNone')}
+                        notFound={t('common:notFound')}
                       />
                     )} />
                   )}
                 </Field>
-                <Field label="Notes" className="sm:col-span-2" error={errors.notes?.message}>
+                <Field label={t('form.fieldNotes')} className="sm:col-span-2" error={errors.notes?.message}>
                   <Textarea {...register('notes')} />
                 </Field>
               </>
@@ -351,10 +373,10 @@ export default function AssetFormPage() {
 
         {!editing && (
           <section className="card p-5">
-            <h2 className="mb-1 text-sm font-semibold text-slate-900">Photos</h2>
+            <h2 className="mb-1 text-sm font-semibold text-slate-900">{t('form.sectionPhotos')}</h2>
             {uploading ? (
               <div className="flex items-center gap-2 text-sm text-slate-600">
-                <Loader2 className="h-4 w-4 animate-spin" /> Uploading images&hellip;
+                <Loader2 className="h-4 w-4 animate-spin" /> {t('form.uploading')}
               </div>
             ) : files.length > 0 ? (
               <div className="space-y-3">
@@ -372,8 +394,8 @@ export default function AssetFormPage() {
                       <button
                         type="button"
                         onClick={() => removeFile(i)}
-                        className="absolute right-0.5 bottom-0.5 rounded-sm p-0.5 text-slate-400 hover:text-red-600 hover:bg-red-50"
-                        aria-label={`Remove ${f.name}`}
+                        className="absolute end-0.5 bottom-0.5 rounded-sm p-0.5 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        aria-label={t('form.removePhotoAria', { name: f.name })}
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
@@ -381,8 +403,7 @@ export default function AssetFormPage() {
                   ))}
                 </div>
                 <p className="text-xs text-slate-500">
-                  {files.length} photo{files.length > 1 ? 's' : ''} selected. They&rsquo;ll be
-                  attached to this asset when you save.
+                  {t('form.photosSelected', { count: files.length })}
                 </p>
               </div>
             ) : (
@@ -396,7 +417,7 @@ export default function AssetFormPage() {
                   onChange={(e) => handleFiles(e.target.files)}
                 />
                 <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
-                  <Camera className="h-4 w-4" /> Add photos
+                  <Camera className="h-4 w-4" /> {t('form.addPhotos')}
                 </Button>
               </div>
             )}
@@ -406,26 +427,26 @@ export default function AssetFormPage() {
 
         {isPhone && (
           <section className="card p-5">
-            <h2 className="mb-1 text-sm font-semibold text-slate-900">Phone details</h2>
-            <p className="mb-4 text-xs text-slate-500">Stored in the structured phone record (searchable by IMEI).</p>
+            <h2 className="mb-1 text-sm font-semibold text-slate-900">{t('form.sectionPhone')}</h2>
+            <p className="mb-4 text-xs text-slate-500">{t('form.phoneHint')}</p>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="IMEI" required hint="14–17 digits" error={errors.phone?.imei?.message}>
-                <Input inputMode="numeric" maxLength={17} invalid={!!errors.phone?.imei} {...register('phone.imei')} />
+              <Field label={t('form.imei')} required hint={t('form.imeiHint')} error={errors.phone?.imei?.message}>
+                <Input inputMode="numeric" maxLength={17} invalid={!!errors.phone?.imei} dir="ltr" {...register('phone.imei')} />
               </Field>
-              <Field label="Make"><Input placeholder="Samsung" {...register('phone.make')} /></Field>
-              <Field label="Model"><Input placeholder="Galaxy A12" {...register('phone.model')} /></Field>
-              <Field label="Color"><Input {...register('phone.color')} /></Field>
-              <Field label="Storage"><Input placeholder="64 GB" {...register('phone.storage')} /></Field>
+              <Field label={t('form.make')}><Input placeholder={t('form.makePlaceholder')} {...register('phone.make')} /></Field>
+              <Field label={t('form.model')}><Input placeholder={t('form.modelPlaceholder')} {...register('phone.model')} /></Field>
+              <Field label={t('form.color')}><Input {...register('phone.color')} /></Field>
+              <Field label={t('form.storage')}><Input placeholder={t('form.storagePlaceholder')} {...register('phone.storage')} /></Field>
             </div>
           </section>
         )}
 
         {categoryId && (
           <section className="card p-5">
-            <h2 className="mb-1 text-sm font-semibold text-slate-900">Category details</h2>
-            <p className="mb-4 text-xs text-slate-500">Custom columns defined for this category.</p>
-            {fieldsQ.isLoading ? <Spinner label="Loading fields…" /> : fieldsQ.isError ? <ErrorState error={fieldsQ.error} onRetry={() => fieldsQ.refetch()} /> : fields.length === 0 ? (
-              <p className="text-sm text-slate-500">This category has no custom columns.</p>
+            <h2 className="mb-1 text-sm font-semibold text-slate-900">{t('form.sectionCategoryDetails')}</h2>
+            <p className="mb-4 text-xs text-slate-500">{t('form.categoryDetailsHint')}</p>
+            {fieldsQ.isLoading ? <Spinner label={t('form.loadingFields')} /> : fieldsQ.isError ? <AssetError error={fieldsQ.error} onRetry={() => fieldsQ.refetch()} /> : fields.length === 0 ? (
+              <p className="text-sm text-slate-500">{t('form.noCustomColumns')}</p>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
                 {fields.map((f) => (
@@ -439,8 +460,8 @@ export default function AssetFormPage() {
         )}
 
         <div className="flex justify-end gap-2">
-          <Link to={editing ? `/assets/${id}` : '/assets'}><Button type="button" variant="secondary">Cancel</Button></Link>
-          <Button type="submit" loading={isSubmitting || save.isPending}>{editing ? 'Save changes' : 'Create asset'}</Button>
+          <Link to={editing ? `/assets/${id}` : '/assets'}><Button type="button" variant="secondary">{t('common:cancel')}</Button></Link>
+          <Button type="submit" loading={isSubmitting || save.isPending}>{editing ? t('form.saveChanges') : t('form.createAsset')}</Button>
         </div>
       </form>
     </>

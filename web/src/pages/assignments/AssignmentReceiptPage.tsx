@@ -1,27 +1,30 @@
 import { Link, useParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Printer } from 'lucide-react'
 import { useAssignmentDetail } from '@/api/hooks'
 import { ErrorState, Spinner } from '@/components/ui'
-import { fmtDate, titleCase } from '@/lib/utils'
+import { printDate } from '@/components/AssignmentLabels'
+import { titleCase } from '@/lib/utils'
 import { fmtCustomValue, hasWhatsApp, orderedItems } from '@/components/AssignmentItems'
 import type { AssignmentDetail, AssignmentItem, PhoneAssignmentDetail, Photo } from '@/api/types'
 
-// Screen-only toolbar; hidden by the print CSS below.
+// Screen-only toolbar; hidden by the print CSS below. Buttons are UI and do translate.
 function Toolbar({ assignmentId }: { assignmentId: string }) {
+  const { t } = useTranslation(['assignments', 'common'])
   return (
     <div className="receipt-toolbar mx-auto mb-6 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm print:hidden">
       <Link
         to={`/assignments/${assignmentId}`}
         className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
       >
-        <ArrowLeft className="h-4 w-4" /> Back to assignment
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignment')}
       </Link>
       <button
         type="button"
         onClick={() => window.print()}
         className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
       >
-        <Printer className="h-4 w-4" /> Print / Save as PDF
+        <Printer className="h-4 w-4" /> {t('receipt.printPdf')}
       </button>
     </div>
   )
@@ -129,6 +132,7 @@ function ItemReceiptBlock({ it, photos }: { it: AssignmentItem; photos: Photo[] 
   )
 }
 
+/** The printed sheet. It is a physical bilingual (TR/EN) document: never translated, never mirrored. */
 function ReceiptBody({ a }: { a: AssignmentDetail }) {
   const pd = a.phoneDetail
   const sim2 = pd?.sim2Number
@@ -147,13 +151,13 @@ function ReceiptBody({ a }: { a: AssignmentDetail }) {
   const adapterLabel = pd ? humanLabel(pd.chargerAdapterAsset, pd.chargerAdapterAssetId, 'Charger adapter') : null
 
   return (
-    <div className="receipt-sheet">
+    <div className="receipt-sheet" dir="ltr">
       <header className="receipt-header">
         <div className="receipt-clinic">TESLİM BELGESİ / HANDOVER RECEIPT</div>
         <h1 className="receipt-title">Device Handover</h1>
         <dl className="receipt-meta">
           <div><dt>Belge / Code</dt><dd className="font-mono">{a.assignmentCode}</dd></div>
-          <div><dt>Veriliş / Assigned</dt><dd>{fmtDate(a.assignedAt, true)}</dd></div>
+          <div><dt>Veriliş / Assigned</dt><dd>{printDate(a.assignedAt, true)}</dd></div>
           <div><dt>Durum / Status</dt><dd>{titleCase(a.status)}</dd></div>
         </dl>
       </header>
@@ -231,10 +235,11 @@ function ReceiptBody({ a }: { a: AssignmentDetail }) {
 }
 
 export default function AssignmentReceiptPage() {
+  const { t } = useTranslation(['assignments', 'common'])
   const { id } = useParams()
   const { data, isLoading, isError, error, refetch } = useAssignmentDetail(id)
 
-  if (isLoading) return <div className="grid place-items-center pt-24"><Spinner /></div>
+  if (isLoading) return <div className="grid place-items-center pt-24"><Spinner label={t('common:loading')} /></div>
   if (isError || !data) return <div className="mx-auto max-w-3xl pt-12"><ErrorState error={error} onRetry={() => refetch()} /></div>
 
   return (

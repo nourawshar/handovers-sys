@@ -1,4 +1,5 @@
 import { AlertCircle, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { ApiError } from '@/api/client'
 
@@ -7,9 +8,9 @@ function readError(error: unknown): { message: string; fields: [string, string][
   if (error instanceof ApiError) {
     return { message: error.message, fields: Object.entries(error.fieldErrors) }
   }
-  if (error instanceof Error) return { message: error.message || 'Something went wrong.', fields: [] }
+  if (error instanceof Error) return { message: error.message || '', fields: [] }
   if (typeof error === 'string' && error.trim()) return { message: error, fields: [] }
-  return { message: 'Something went wrong.', fields: [] }
+  return { message: '', fields: [] }
 }
 
 /**
@@ -27,9 +28,9 @@ export function ApiErrorBanner({ error, onDismiss, className, title }: {
   /** Optional short heading, e.g. "Could not save the asset". */
   title?: string
 }) {
+  const { t } = useTranslation('common')
   if (!error) return null
   const { message, fields } = readError(error)
-
   return (
     <div
       role="alert"
@@ -38,9 +39,9 @@ export function ApiErrorBanner({ error, onDismiss, className, title }: {
       <AlertCircle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
       <div className="min-w-0 flex-1">
         {title && <p className="font-medium">{title}</p>}
-        <p className={cn(title && 'mt-0.5')}>{message}</p>
+        <p className={cn(title && 'mt-0.5')}>{message || t('somethingWentWrong')}</p>
         {fields.length > 0 && (
-          <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs text-red-700">
+          <ul className="mt-1.5 list-disc space-y-0.5 ps-4 text-xs text-red-700">
             {fields.map(([path, msg]) => (
               <li key={path}>
                 <span className="font-mono">{path}</span> — {msg}
@@ -53,7 +54,7 @@ export function ApiErrorBanner({ error, onDismiss, className, title }: {
         <button
           type="button"
           onClick={onDismiss}
-          aria-label="Dismiss error"
+          aria-label={t('dismiss')}
           className="shrink-0 rounded p-0.5 text-red-500 transition hover:bg-red-100 hover:text-red-700"
         >
           <X className="h-4 w-4" />

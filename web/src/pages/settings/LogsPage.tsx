@@ -1,25 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { Search } from 'lucide-react'
 import { useAuditLogs, useUsers } from '@/api/hooks'
 import type { AuditLogEntry } from '@/api/types'
 import { useDebounce } from '@/lib/useDebounce'
-import { fmtDate, titleCase } from '@/lib/utils'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Spinner, TableWrap } from '@/components/ui'
+import { fmtDate } from '@/lib/utils'
+import { Badge, Button, EmptyState, Field, Input, PageHeader, SearchableSelect, Spinner, TableWrap } from '@/components/ui'
+import { FailState, Pager, actionLabel, sortTitle, targetLabel } from './settingsUi'
 
 const PAGE_SIZE = 25
 
 /** Collapsible JSON "meta" cell — stays unstyled/pre so deep payloads are readable. */
 function MetaCell({ entry }: { entry: AuditLogEntry }) {
+  const { t } = useTranslation(['settings', 'common'])
   const [open, setOpen] = useState(false)
   if (entry.meta) {
     return (
       <>
         <Button size="sm" variant="ghost" className="text-xs text-brand-700" onClick={() => setOpen((o) => !o)}>
-          {open ? 'Hide' : 'Show'} meta
+          {open ? t('logs.hideMeta') : t('logs.showMeta')}
         </Button>
-        {open && <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] text-slate-100">{JSON.stringify(entry.meta, null, 2)}</pre>}
+        {open && <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-slate-900 p-3 text-[11px] text-slate-100" dir="ltr">{JSON.stringify(entry.meta, null, 2)}</pre>}
       </>
     )
   }
@@ -27,6 +30,7 @@ function MetaCell({ entry }: { entry: AuditLogEntry }) {
 }
 
 export default function LogsPage() {
+  const { t } = useTranslation(['settings', 'common'])
   const [actorId, setActorId] = useState('')
   const [action, setAction] = useState('')
   const [q, setQ] = useState('')
@@ -59,41 +63,53 @@ export default function LogsPage() {
     pageSize: PAGE_SIZE,
   })
 
+  const colTime = t('logs.time')
+  const colActor = t('logs.actor')
+  const colAction = t('logs.action')
+
   return (
     <>
       <PageHeader
-        title="Logs"
-        subtitle="Audit trail of who did what, when and from where (Admin only)"
+        title={t('logs.title')}
+        subtitle={t('logs.subtitle')}
       />
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative sm:col-span-2 lg:col-span-1">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search action/target…" className="pl-9" aria-label="Search logs" />
+          <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('logs.searchPlaceholder')} className="ps-9" aria-label={t('logs.searchAria')} />
         </div>
-        <SearchableSelect ariaLabel="Actor" options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: `${u.fullName} (@${u.username})` }))} value={actorId} onChange={setActorId} placeholder="Type to filter actors…" selectPlaceholder="All actors" />
-        <Input value={action} onChange={(e) => setAction(e.target.value)} placeholder="Action, e.g. asset.create" aria-label="Filter by action" />
-        <Field label="From">
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+        <SearchableSelect
+          ariaLabel={t('logs.actor')}
+          options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: `${u.fullName} (@${u.username})` }))}
+          value={actorId}
+          onChange={setActorId}
+          placeholder={t('logs.actorPlaceholder')}
+          selectPlaceholder={t('logs.allActors')}
+          notFound={t('common:notFound')}
+        />
+        <Input value={action} onChange={(e) => setAction(e.target.value)} placeholder={t('logs.actionPlaceholder')} aria-label={t('logs.actionAria')} />
+        <Field label={t('logs.from')}>
+          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t('logs.fromAria')} />
         </Field>
-        <Field label="To">
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+        <Field label={t('logs.to')}>
+          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t('logs.toAria')} />
         </Field>
       </div>
 
       <div className="card overflow-hidden">
-        {list.isLoading ? <Spinner /> : list.isError ? (
-          <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div>
+        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? (
+          <div className="p-4"><FailState error={list.error} onRetry={() => list.refetch()} /></div>
         ) : !list.data?.items.length ? (
-          <EmptyState title="No log entries match your filters" hint="Try clearing the search or widening the date range." />
+          <EmptyState title={t('logs.empty')} hint={t('logs.emptyHint')} />
         ) : (
           <>
             <TableWrap>
               <thead className="bg-slate-50">
                 <tr>
-                  <SortTh label="Time" sortKey="createdAt" sort={sort} order={order} onSort={toggle} />
-                  <SortTh label="Actor" sortKey="actor" sort={sort} order={order} onSort={toggle} />
-                  <SortTh label="Action" sortKey="action" sort={sort} order={order} onSort={toggle} />
-                  <th className="th">Target</th><th className="th">Meta</th><th className="th">IP</th>
+                  <SortTh label={colTime} title={sortTitle(t, colTime)} sortKey="createdAt" sort={sort} order={order} onSort={toggle} />
+                  <SortTh label={colActor} title={sortTitle(t, colActor)} sortKey="actor" sort={sort} order={order} onSort={toggle} />
+                  <SortTh label={colAction} title={sortTitle(t, colAction)} sortKey="action" sort={sort} order={order} onSort={toggle} />
+                  <th className="th">{t('logs.target')}</th><th className="th">{t('logs.meta')}</th><th className="th">{t('logs.ip')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -102,21 +118,21 @@ export default function LogsPage() {
                     <td className="td whitespace-nowrap text-xs">{fmtDate(e.createdAt, true)}</td>
                     <td className="td">
                       {e.actor
-                        ? <><div className="font-medium text-slate-900">{e.actor.fullName}</div><div className="font-mono text-xs text-slate-400">@{e.actor.username}</div></>
-                        : <span className="text-slate-400">System / deleted</span>}
+                        ? <><div className="font-medium text-slate-900">{e.actor.fullName}</div><div className="code text-xs text-slate-400">@{e.actor.username}</div></>
+                        : <span className="text-slate-400">{t('logs.systemActor')}</span>}
                     </td>
-                    <td className="td"><Badge tone="blue">{titleCase(e.action)}</Badge></td>
+                    <td className="td"><Badge tone="blue">{actionLabel(t, e.action)}</Badge></td>
                     <td className="td text-xs">
-                      {e.targetType && <div className="text-slate-700">{titleCase(e.targetType)}</div>}
-                      {e.targetId && <div className="font-mono text-slate-400">{e.targetId.slice(0, 8)}…</div>}
+                      {e.targetType && <div className="text-slate-700">{targetLabel(t, e.targetType)}</div>}
+                      {e.targetId && <div className="code text-slate-400">{e.targetId.slice(0, 8)}…</div>}
                     </td>
                     <td className="td"><MetaCell entry={e} /></td>
-                    <td className="td font-mono text-xs text-slate-500">{e.ip ?? '—'}</td>
+                    <td className="td code text-xs text-slate-500">{e.ip ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </TableWrap>
-            <Pagination page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} onChange={setPage} />
+            <Pager page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} onChange={setPage} />
           </>
         )}
       </div>

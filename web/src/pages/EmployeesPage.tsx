@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useAssets, useDeleteEmployee, useDepartments, useEmployees, useRooms, useSaveEmployee } from '@/api/hooks'
 import type { DeleteEmployeeResult, EmployeeSavePayload } from '@/api/hooks'
@@ -11,20 +12,26 @@ import { isAdmin } from '@/lib/permissions'
 import { useDebounce } from '@/lib/useDebounce'
 import { ApiError } from '@/api/client'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
-import { Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, StatusBadge, TableWrap, Textarea } from '@/components/ui'
+import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, TableWrap, Textarea } from '@/components/ui'
 import AssetDrawer from '@/pages/assets/AssetDrawer'
+
+/** Tone per employee status — the label itself comes from `people:status.*`, never from the server value. */
+const STATUS_TONE: Record<string, 'green' | 'amber' | 'slate'> = { ACTIVE: 'green', ON_LEAVE: 'amber', LEFT: 'slate' }
 
 /** Devices currently held by an employee, from GET /assets?holderId=… (loaded on demand). */
 function Devices({ employeeId, onOpen }: { employeeId: string; onOpen: (id: string) => void }) {
+  const { t } = useTranslation(['people', 'common'])
   const { data, isLoading, isError } = useAssets({ holderId: employeeId, pageSize: 20 })
-  if (isLoading) return <span className="text-xs text-slate-400">Loading…</span>
-  if (isError) return <span className="text-xs text-red-600">Could not load devices</span>
-  if (!data?.items.length) return <span className="text-xs text-slate-400">No devices</span>
+  if (isLoading) return <span className="text-xs text-slate-400">{t('common:loading')}</span>
+  if (isError) return <span className="text-xs text-red-600">{t('employees.devicesError')}</span>
+  if (!data?.items.length) return <span className="text-xs text-slate-400">{t('employees.devicesEmpty')}</span>
   return (
     <div className="flex flex-wrap gap-1.5">
       {data.items.map((d) => (
         <button key={d.id} type="button" onClick={() => onOpen(d.id)}
-          className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-xs text-brand-800 hover:bg-brand-100" title={d.name}>{d.code}</button>
+          className="rounded-md bg-brand-50 px-2 py-0.5 font-mono text-xs text-brand-800 hover:bg-brand-100" title={d.name}>
+          <span dir="ltr">{d.code}</span>
+        </button>
       ))}
     </div>
   )
@@ -32,23 +39,24 @@ function Devices({ employeeId, onOpen }: { employeeId: string; onOpen: (id: stri
 
 /** Per-row delete button. The 409 (blocked) case is reported distinctly from a normal soft delete. */
 function DeleteEmployeeButton({ employee, onMessage }: { employee: Employee; onMessage: (m: { kind: 'info' | 'warn'; text: string }) => void }) {
+  const { t } = useTranslation('people')
   const del = useDeleteEmployee(employee.id)
   const handle = async () => {
-    if (!window.confirm(`Delete "${employee.fullName}"? If they have assignment history they will be soft-removed (status → Left).`)) return
+    if (!window.confirm(t('employees.delete.confirm', { name: employee.fullName }))) return
     try {
       const res: DeleteEmployeeResult = await del.mutateAsync()
       onMessage(res.softDeleted
-        ? { kind: 'info', text: `${employee.fullName} has assignment history and was soft-deleted (status set to Left).` }
-        : { kind: 'info', text: `${employee.fullName} was permanently deleted.` })
+        ? { kind: 'info', text: t('employees.delete.softDeleted', { name: employee.fullName }) }
+        : { kind: 'info', text: t('employees.delete.deleted', { name: employee.fullName }) })
     } catch (err) {
       const status = (err as { status?: number }).status
       onMessage(status === 409
-        ? { kind: 'warn', text: `Cannot delete ${employee.fullName}: they are a room manager or still hold active assets. Reassign or archive them first.` }
-        : { kind: 'warn', text: `Delete failed: ${(err as Error).message}` })
+        ? { kind: 'warn', text: t('employees.delete.blocked', { name: employee.fullName }) }
+        : { kind: 'warn', text: t('employees.delete.failed', { error: (err as Error).message }) })
     }
   }
   return (
-    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={handle} loading={del.isPending} aria-label={`Delete ${employee.fullName}`}>
+    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={handle} loading={del.isPending} aria-label={t('employees.deleteAria', { name: employee.fullName })}>
       <Trash2 className="h-4 w-4" />
     </Button>
   )
@@ -56,6 +64,7 @@ function DeleteEmployeeButton({ employee, onMessage }: { employee: Employee; onM
 
 /** Create/edit modal. `employee` null → create; otherwise edit. `status` only applies when editing. */
 function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; onClose: () => void }) {
+  const { t } = useTranslation(['people', 'common'])
   const isEdit = !!employee
   const depts = useDepartments()
   const rooms = useRooms()
@@ -91,8 +100,8 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
     setError(null)
     setFieldErrors({})
     const name = fullName.trim()
-    if (!name) { setFieldErrors({ fullName: 'Full name is required.' }); return }
-    if (!departmentTeamId) { setFieldErrors({ departmentTeamId: 'Please choose a team.' }); return }
+    if (!name) { setFieldErrors({ fullName: t('employees.form.fullNameRequired') }); return }
+    if (!departmentTeamId) { setFieldErrors({ departmentTeamId: t('employees.form.teamRequired') }); return }
     const payload: EmployeeSavePayload = {
       fullName: name,
       departmentTeamId,
@@ -112,41 +121,41 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={isEdit ? `Edit ${employee?.fullName}` : 'New employee'}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={isEdit ? t('employees.form.titleEdit', { name: employee?.fullName }) : t('employees.form.titleNew')}>
       <form onSubmit={submit} className="card mt-4 w-full max-w-lg gap-4">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">{isEdit ? `Edit ${employee?.fullName}` : 'New employee'}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label="Close">✕</Button>
+          <h2 className="text-lg font-semibold text-slate-900">{isEdit ? t('employees.form.titleEdit', { name: employee?.fullName }) : t('employees.form.titleNew')}</h2>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={t('common:close')}>✕</Button>
         </div>
         <div className="grid gap-4 px-5 py-4">
-          <Field label="Full name" required error={fieldErrors.fullName}>
-            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Staff member name" autoFocus invalid={!!fieldErrors.fullName} />
+          <Field label={t('employees.form.fullName')} required error={fieldErrors.fullName}>
+            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder={t('employees.form.fullNamePlaceholder')} autoFocus invalid={!!fieldErrors.fullName} />
           </Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Team" required error={fieldErrors.departmentTeamId}>
-              <SearchableSelect ariaLabel="Team" options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder="Type to filter teams…" selectPlaceholder="Select team…" />
+            <Field label={t('employees.form.team')} required error={fieldErrors.departmentTeamId}>
+              <SearchableSelect ariaLabel={t('employees.form.team')} options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder={t('employees.form.teamFilter')} selectPlaceholder={t('employees.form.teamPlaceholder')} notFound={t('common:notFound')} />
             </Field>
-            <Field label="Room" hint={!selectedDept ? 'Appears once a team is chosen' : selectedDept.type === 'CALLCENTER' ? 'Call-Center room' : 'Hospital room'} error={fieldErrors.roomId}>
-              <SearchableSelect ariaLabel="Room" options={visibleRooms.map((r) => ({ value: r.id, label: `${r.code}${r.teamType ? ` · ${r.teamType}` : ''}` }))} value={effectiveRoomId} onChange={setRoomId} disabled={!selectedDept} placeholder="Type to filter rooms…" selectPlaceholder="No room" />
+            <Field label={t('employees.form.room')} hint={!selectedDept ? t('employees.form.roomHintPick') : selectedDept.type === 'CALLCENTER' ? t('employees.form.roomHintCallCenter') : t('employees.form.roomHintHospital')} error={fieldErrors.roomId}>
+              <SearchableSelect ariaLabel={t('employees.form.room')} options={visibleRooms.map((r) => ({ value: r.id, label: `${r.code}${r.teamType ? ` · ${t(`teamType.${r.teamType}`)}` : ''}` }))} value={effectiveRoomId} onChange={setRoomId} disabled={!selectedDept} placeholder={t('employees.form.roomFilter')} selectPlaceholder={t('employees.form.noRoom')} notFound={t('common:notFound')} />
             </Field>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Phone contact" error={fieldErrors.phoneContact}>
-              <Input value={phoneContact} onChange={(e) => setPhone(e.target.value)} placeholder="+90…" invalid={!!fieldErrors.phoneContact} />
+            <Field label={t('employees.form.phone')} error={fieldErrors.phoneContact}>
+              <Input value={phoneContact} onChange={(e) => setPhone(e.target.value)} placeholder="+90…" dir="ltr" invalid={!!fieldErrors.phoneContact} />
             </Field>
-            <Field label="Internal email" error={fieldErrors.internalEmail}>
-              <Input value={internalEmail} onChange={(e) => setEmail(e.target.value)} placeholder="name@clinic…" invalid={!!fieldErrors.internalEmail} />
+            <Field label={t('employees.form.email')} error={fieldErrors.internalEmail}>
+              <Input value={internalEmail} onChange={(e) => setEmail(e.target.value)} placeholder="name@clinic…" dir="ltr" invalid={!!fieldErrors.internalEmail} />
             </Field>
           </div>
-          <Field label="Notes" error={fieldErrors.notes}>
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes" invalid={!!fieldErrors.notes} />
+          <Field label={t('common:notes')} error={fieldErrors.notes}>
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('employees.form.notesPlaceholder')} invalid={!!fieldErrors.notes} />
           </Field>
           {isEdit && (
-            <Field label="Status" hint="Status can only be changed when editing an existing employee." error={fieldErrors.status}>
-              <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
-                <option value="ACTIVE">Active</option>
-                <option value="ON_LEAVE">On leave</option>
-                <option value="LEFT">Left</option>
+            <Field label={t('employees.form.status')} hint={t('employees.form.statusHint')} error={fieldErrors.status}>
+              <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label={t('employees.form.status')}>
+                <option value="ACTIVE">{t('status.ACTIVE')}</option>
+                <option value="ON_LEAVE">{t('status.ON_LEAVE')}</option>
+                <option value="LEFT">{t('status.LEFT')}</option>
               </Select>
             </Field>
           )}
@@ -154,13 +163,13 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
         <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
           {error instanceof Error && (
             <ApiErrorBanner
-              className="mr-auto px-3 py-2 text-xs"
+              className="me-auto px-3 py-2 text-xs"
               error={error}
               onDismiss={() => { setError(null); setFieldErrors({}) }}
             />
           )}
-          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? 'Save changes' : 'Create employee'}</Button>
+          <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+          <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? t('employees.form.save') : t('employees.form.create')}</Button>
         </div>
       </form>
     </div>
@@ -168,6 +177,7 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
 }
 
 export default function EmployeesPage() {
+  const { t } = useTranslation(['people', 'common'])
   const user = useAuthStore((s) => s.user)
   const admin = isAdmin(user)
   const rooms = useRooms()
@@ -194,44 +204,45 @@ export default function EmployeesPage() {
   // Team leaders are scoped server-side (their room only); we hide the room filter for them.
   const leader = user?.role === 'TEAM_LEADER'
   const list = useEmployees({ q: dq || undefined, roomId: (!leader && roomId) || undefined, departmentTeamId: departmentTeamId || undefined, page, pageSize: 25, ...sortParams(sort, order) })
+  const sortTitle = (label: string) => t('sortBy', { label })
 
   return (
     <>
       <PageHeader
-        title="Employees"
-        subtitle={leader && user?.room ? `Employees in room ${user.room.code}` : 'Directory of staff and the devices they hold'}
-        actions={admin ? <Button variant="primary" onClick={() => setForm({ open: true, editing: null })}><Plus className="h-4 w-4" />New employee</Button> : undefined}
+        title={t('employees.title')}
+        subtitle={leader && user?.room ? t('employees.subtitleRoom', { code: user.room.code }) : t('employees.subtitle')}
+        actions={admin ? <Button variant="primary" onClick={() => setForm({ open: true, editing: null })}><Plus className="h-4 w-4" />{t('employees.new')}</Button> : undefined}
       />
       {deleteResult && (
         <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${deleteResult.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
           {deleteResult.text}
-          <button className="ml-auto text-slate-400 hover:text-slate-600" onClick={() => setDeleteResult(null)} aria-label="Dismiss">✕</button>
+          <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setDeleteResult(null)} aria-label={t('common:dismiss')}>✕</button>
         </div>
       )}
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-3">
         <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name…" className="pl-9" aria-label="Search employees" />
+          <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('employees.searchPlaceholder')} className="ps-9" aria-label={t('employees.searchAria')} />
         </div>
         {!leader && (
-          <SearchableSelect ariaLabel="Room" options={(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code }))} value={roomId} onChange={setRoomId} placeholder="Type to filter rooms…" selectPlaceholder="All rooms" />
+          <SearchableSelect ariaLabel={t('employees.form.room')} options={(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code }))} value={roomId} onChange={setRoomId} placeholder={t('employees.filterRoomsPlaceholder')} selectPlaceholder={t('employees.allRooms')} notFound={t('common:notFound')} />
         )}
-        <SearchableSelect ariaLabel="Team" options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder="Type to filter teams…" selectPlaceholder="All teams" />
+        <SearchableSelect ariaLabel={t('employees.form.team')} options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder={t('employees.filterTeamsPlaceholder')} selectPlaceholder={t('employees.allTeams')} notFound={t('common:notFound')} />
       </div>
       <div className="card overflow-hidden">
-        {list.isLoading ? <Spinner /> : list.isError ? <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? (
-          <EmptyState title="No employees found" action={admin ? <Button variant="secondary" size="sm" onClick={() => setForm({ open: true, editing: null })}><Plus className="h-4 w-4" />New employee</Button> : undefined} />
+        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? (
+          <EmptyState title={t('employees.empty')} action={admin ? <Button variant="secondary" size="sm" onClick={() => setForm({ open: true, editing: null })}><Plus className="h-4 w-4" />{t('employees.new')}</Button> : undefined} />
         ) : (
           <>
             <TableWrap>
               <thead className="bg-slate-50"><tr>
-                <SortTh label="Name" sortKey="fullName" sort={sort} order={order} onSort={toggle} />
-                <SortTh label="Team" sortKey="department" sort={sort} order={order} onSort={toggle} />
-                <SortTh label="Room" sortKey="room" sort={sort} order={order} onSort={toggle} />
-                <th className="th">Contact</th><th className="th">Status</th>
-                <SortTh label="Created" sortKey="createdAt" sort={sort} order={order} onSort={toggle} />
-                <th className="th">Devices</th>
-                {admin && <th className="th">Actions</th>}
+                <SortTh label={t('employees.colName')} title={sortTitle(t('employees.colName'))} sortKey="fullName" sort={sort} order={order} onSort={toggle} />
+                <SortTh label={t('employees.colTeam')} title={sortTitle(t('employees.colTeam'))} sortKey="department" sort={sort} order={order} onSort={toggle} />
+                <SortTh label={t('employees.colRoom')} title={sortTitle(t('employees.colRoom'))} sortKey="room" sort={sort} order={order} onSort={toggle} />
+                <th className="th">{t('employees.colContact')}</th><th className="th">{t('employees.colStatus')}</th>
+                <SortTh label={t('employees.colCreated')} title={sortTitle(t('employees.colCreated'))} sortKey="createdAt" sort={sort} order={order} onSort={toggle} />
+                <th className="th">{t('employees.colDevices')}</th>
+                {admin && <th className="th">{t('employees.colActions')}</th>}
               </tr></thead>
               <tbody className="divide-y divide-slate-100">
                 {list.data.items.map((e) => (
@@ -240,19 +251,19 @@ export default function EmployeesPage() {
                       <Link to={`/employees/${e.id}`} className="font-medium text-slate-900 hover:text-brand-700">{e.fullName}</Link>
                     </td>
                     <td className="td">{e.departmentTeam?.name ?? '—'}</td>
-                    <td className="td">{e.room?.code ?? '—'}</td>
-                    <td className="td text-xs">{e.internalEmail ?? e.phoneContact ?? '—'}</td>
-                    <td className="td"><StatusBadge value={e.status} /></td>
+                    <td className="td">{e.room?.code ? <span dir="ltr">{e.room.code}</span> : '—'}</td>
+                    <td className="td text-xs">{e.internalEmail || e.phoneContact ? <span dir="ltr">{e.internalEmail ?? e.phoneContact}</span> : '—'}</td>
+                    <td className="td"><Badge tone={STATUS_TONE[e.status] ?? 'slate'}>{t(`status.${e.status}`, { defaultValue: e.status })}</Badge></td>
                     <td className="td whitespace-nowrap text-xs">{e.createdAt ? fmtDate(e.createdAt) : '—'}</td>
                     <td className="td">
                       {open.has(e.id)
                         ? <Devices employeeId={e.id} onOpen={setOpenAsset} />
-                        : <Button size="sm" variant="ghost" onClick={() => setOpen((s) => new Set(s).add(e.id))}>View devices</Button>}
+                        : <Button size="sm" variant="ghost" onClick={() => setOpen((s) => new Set(s).add(e.id))}>{t('employees.viewDevices')}</Button>}
                     </td>
                     {admin && (
                       <td className="td">
                         <div className="flex gap-1">
-                          <Button size="sm" variant="ghost" onClick={() => setForm({ open: true, editing: e })} aria-label={`Edit ${e.fullName}`}><Pencil className="h-4 w-4" /></Button>
+                          <Button size="sm" variant="ghost" onClick={() => setForm({ open: true, editing: e })} aria-label={t('employees.editAria', { name: e.fullName })}><Pencil className="h-4 w-4" /></Button>
                           <DeleteEmployeeButton employee={e} onMessage={setDeleteResult} />
                         </div>
                       </td>

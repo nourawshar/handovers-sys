@@ -45,5 +45,9 @@
   "results_other": "{{count}} kayıt",
   "language": "Dil",
   "chooseLanguage": "Dil seçin",
-  "searchPlaceholder": "Yazmaya başlayın…"
+  "searchPlaceholder": "Yazmaya başlayın…",
+  "accessDenied": "Erişim reddedildi",
+  "accessDeniedBody": "Yetkiniz bu sayfayı görüntülemek için yeterli değil.",
+  "pageNotFound": "Sayfa bulunamadı",
+  "backToDashboard": "Panele dön"
 }

@@ -53,7 +53,7 @@ export function useSort(defaultKey: string, defaultOrder: SortOrder) {
   return { sort, order, toggle }
 }
 
-export function SortTh({ label, sortKey, sort, order, onSort, className = '', natural }: {
+export function SortTh({ label, sortKey, sort, order, onSort, className = '', natural, title }: {
   label: string
   sortKey: string
   sort: string
@@ -61,6 +61,8 @@ export function SortTh({ label, sortKey, sort, order, onSort, className = '', na
   onSort: (key: string, natural?: SortOrder) => void
   className?: string
   natural?: SortOrder
+  /** Tooltip text; defaults to `Sort by <label>`. Passed translated so an RTL page is never half English. */
+  title?: string
 }) {
   const active = sort === sortKey
   return (
@@ -69,7 +71,7 @@ export function SortTh({ label, sortKey, sort, order, onSort, className = '', na
         type="button"
         onClick={() => onSort(sortKey, natural)}
         className="inline-flex items-center gap-1 rounded uppercase hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        title={`Sort by ${label}`}
+        title={title ?? `Sort by ${label}`}
       >
         {label}
         <span aria-hidden="true" className={active ? 'text-slate-900' : 'text-slate-300'}>{active ? (order === 'asc' ? '▲' : '▼') : '⇅'}</span>

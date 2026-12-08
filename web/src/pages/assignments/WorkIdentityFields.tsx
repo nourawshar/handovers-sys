@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useDepartments, useRooms } from '@/api/hooks'
 import type { Department, Employee } from '@/api/types'
 import { Field, Input, SearchableSelect } from '@/components/ui'
@@ -65,6 +66,7 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
   locked?: boolean
   onToggleLock?: (locked: boolean) => void
 }) {
+  const { t } = useTranslation(['assignments', 'common'])
   const departments = useDepartments()
   const rooms = useRooms()
 
@@ -114,7 +116,7 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
   if (!employee) {
     return (
       <div className={`rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 ${className ?? ''}`}>
-        Pick an employee first — their department and room are filled in automatically from the employee record.
+        {t('identity.pickFirst')}
       </div>
     )
   }
@@ -124,33 +126,31 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
       <div className={`grid gap-4 sm:grid-cols-2 ${className ?? ''}`}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm sm:col-span-2">
           <p className="text-slate-700">
-            Department: <span className="font-medium text-slate-900">{deptName || '— none on the record —'}</span>
+            {t('identity.departmentLabel')} <span className="font-medium text-slate-900">{deptName || t('identity.noneOnRecord')}</span>
             <span className="mx-1.5 text-slate-400">·</span>
-            Room: <span className="font-mono font-medium text-slate-900">{roomCode || '— none on the record —'}</span>
-            <span className="text-slate-500"> · from the employee record</span>
+            {t('identity.roomLabel')} <span className="font-mono font-medium text-slate-900">{roomCode || t('identity.noneOnRecord')}</span>
+            <span className="text-slate-500"> {t('identity.fromRecord')}</span>
           </p>
           <button type="button" onClick={() => onToggleLock?.(false)}
-            className="ml-auto text-xs font-medium text-brand-700 underline underline-offset-2 hover:text-brand-800">
-            Change
+            className="ms-auto text-xs font-medium text-brand-700 underline underline-offset-2 hover:text-brand-800">
+            {t('identity.change')}
           </button>
         </div>
         {!deptName && (
-          <p className="text-xs text-amber-700 sm:col-span-2">This employee has no department on their record — use “Change” to pick one.</p>
+          <p className="text-xs text-amber-700 sm:col-span-2">{t('identity.noDepartment')}</p>
         )}
         {errors.departmentTeamId && <p className="text-xs text-red-600 sm:col-span-2">{errors.departmentTeamId}</p>}
         {isCallCenter && (
-          <Field label="Work identity name" hint="e.g. sofia — the seat label" required error={errors.name}>
-            <Input value={value.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="sofia" aria-label="Work identity name" />
+          <Field label={t('field.workIdentityName')} hint={t('field.workIdentityHint')} required error={errors.name}>
+            <Input value={value.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="sofia" aria-label={t('field.workIdentityName')} />
           </Field>
         )}
         {isCallCenter && !roomCode && (
-          <p className="text-xs text-amber-700 sm:col-span-2">
-            No room on the employee record — a Call Center seat needs one. Use “Change” to pick a room.
-          </p>
+          <p className="text-xs text-amber-700 sm:col-span-2">{t('identity.noRoom')}</p>
         )}
         {isCallCenter && errors.roomId && <p className="text-xs text-red-600 sm:col-span-2">{errors.roomId}</p>}
         {!isCallCenter && (
-          <p className="text-sm text-slate-500 sm:col-span-2">No work identity — the employee's real name is used.</p>
+          <p className="text-sm text-slate-500 sm:col-span-2">{t('identity.noSeat')}</p>
         )}
       </div>
     )
@@ -158,35 +158,35 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
 
   return (
     <div className={`grid gap-4 sm:grid-cols-2 ${className ?? ''}`}>
-      <Field label="Department" required error={errors.departmentTeamId}>
+      <Field label={t('common:department')} required error={errors.departmentTeamId}>
         <SearchableSelect
           options={departmentOptions}
           value={value.departmentTeamId}
           onChange={changeDepartment}
-          placeholder="Type to filter departments…"
-          selectPlaceholder="— select department —"
+          placeholder={t('identity.departmentSearch')}
+          selectPlaceholder={t('identity.departmentPlaceholder')}
         />
       </Field>
-      <Field label="Room" hint={isCallCenter ? 'Call-center seats require a room' : 'Optional'} required={isCallCenter} error={errors.roomId}>
+      <Field label={t('common:room')} hint={isCallCenter ? t('identity.roomRequired') : t('identity.roomOptional')} required={isCallCenter} error={errors.roomId}>
         <SearchableSelect
           options={roomOptions}
           value={value.roomId}
           onChange={(id) => onChange({ roomId: id })}
-          placeholder="Type to filter rooms…"
-          selectPlaceholder="— select room —"
+          placeholder={t('identity.roomSearch')}
+          selectPlaceholder={t('identity.roomPlaceholder')}
         />
       </Field>
       {isCallCenter ? (
-        <Field label="Work identity name" hint="e.g. sofia — the seat label" required error={errors.name}>
-          <Input value={value.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="sofia" aria-label="Work identity name" />
+        <Field label={t('field.workIdentityName')} hint={t('field.workIdentityHint')} required error={errors.name}>
+          <Input value={value.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="sofia" aria-label={t('field.workIdentityName')} />
         </Field>
       ) : (
-        <p className="text-sm text-slate-500">No work identity — the employee's real name is used.</p>
+        <p className="text-sm text-slate-500">{t('identity.noSeat')}</p>
       )}
       <p className="sm:col-span-2">
         <button type="button" onClick={useEmployeeRecord}
           className="text-xs font-medium text-brand-700 underline underline-offset-2 hover:text-brand-800">
-          Use the employee record again
+          {t('identity.useRecord')}
         </button>
       </p>
     </div>

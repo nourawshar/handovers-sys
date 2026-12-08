@@ -49,5 +49,9 @@
   "results_other": "{{count}} نتيجة",
   "language": "اللغة",
   "chooseLanguage": "اختر اللغة",
-  "searchPlaceholder": "اكتب للتصفية…"
+  "searchPlaceholder": "اكتب للتصفية…",
+  "accessDenied": "تم رفض الوصول",
+  "accessDeniedBody": "صلاحيتك لا تسمح بعرض هذه الصفحة.",
+  "pageNotFound": "الصفحة غير موجودة",
+  "backToDashboard": "العودة إلى لوحة التحكم"
 }

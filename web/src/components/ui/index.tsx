@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { useTranslation } from 'react-i18next'
 import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react'
 import { cn, titleCase } from '@/lib/utils'
 
@@ -43,7 +44,7 @@ export function Field({ label, error, hint, required, children, className }: {
   return (
     <div className={className}>
       <label className="label">
-        {label}{required && <span className="ml-0.5 text-red-500">*</span>}
+        {label}{required && <span className="ms-0.5 text-red-500">*</span>}
       </label>
       {children}
       {hint && !error && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
@@ -58,7 +59,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
   })
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }>(
   function Select({ className, invalid, children, ...p }, ref) {
-    return <select ref={ref} className={cn('input pr-8', invalid && 'input-error', className)} {...p}>{children}</select>
+    return <select ref={ref} className={cn('input pe-8', invalid && 'input-error', className)} {...p}>{children}</select>
   })
 
 /* ---------- SearchableSelect: single-control combobox ---------- */
@@ -99,6 +100,7 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const { t } = useTranslation('common')
   const [active, setActive] = useState(0)
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -191,7 +193,7 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
         aria-label={ariaLabel ?? placeholder}
         autoComplete="off"
         disabled={disabled}
-        className={cn('input', showClear ? 'pr-16' : 'pr-9', !open && !selected && 'text-slate-500')}
+        className={cn('input', showClear ? 'pe-16' : 'pe-9', !open && !selected && 'text-slate-500')}
         value={open ? query : (selected?.label ?? selectPlaceholder)}
         placeholder={open ? placeholder : undefined}
         onFocus={openList}
@@ -203,21 +205,21 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
         <button
           type="button"
           tabIndex={-1}
-          aria-label="Clear selection"
-          className="absolute right-8 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          aria-label={t('clear')}
+          className="absolute end-8 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => { onChange(''); close() }}
         >
           <X className="h-4 w-4" />
         </button>
       )}
-      <ChevronDown aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+      <ChevronDown aria-hidden className="pointer-events-none absolute end-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
       {open && (
         <ul
           ref={listRef}
           id={listId}
           role="listbox"
-          className="absolute left-0 right-0 z-30 mt-1 max-h-60 overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg"
+          className="absolute inset-x-0 z-30 mt-1 max-h-60 overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg"
         >
           {filtered.length === 0 ? (
             <li className="px-3 py-2 text-slate-500">{notFound}</li>
@@ -282,21 +284,23 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   )
 }
 
-export function Spinner({ label = 'Loading…' }: { label?: string }) {
+export function Spinner({ label }: { label?: string }) {
+  const { t } = useTranslation('common')
   return (
     <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-500">
-      <Loader2 className="h-4 w-4 animate-spin" /> {label}
+      <Loader2 className="h-4 w-4 animate-spin" /> {label ?? t('loading')}
     </div>
   )
 }
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const msg = error instanceof Error ? error.message : 'Something went wrong.'
+  const { t } = useTranslation('common')
+  const msg = error instanceof Error ? error.message : t('somethingWentWrong')
   return (
     <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
       <AlertCircle className="h-8 w-8 text-red-500" />
       <p className="text-sm text-slate-700">{msg}</p>
-      {onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>Try again</Button>}
+      {onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>{t('retry')}</Button>}
     </div>
   )
 }
@@ -312,14 +316,15 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
 }
 
 export function Pagination({ page, pageSize, total, onChange }: { page: number; pageSize: number; total: number; onChange: (p: number) => void }) {
+  const { t } = useTranslation('common')
   const pages = Math.max(1, Math.ceil(total / Math.max(1, pageSize)))
-  if (total <= pageSize) return <div className="px-4 py-2 text-xs text-slate-500">{total} result{total === 1 ? '' : 's'}</div>
+  if (total <= pageSize) return <div className="px-4 py-2 text-xs text-slate-500">{t('results', { count: total })}</div>
   return (
     <div className="flex items-center justify-between border-t border-slate-200 px-4 py-2.5">
-      <span className="text-xs text-slate-500">{total} results · page {page} of {pages}</span>
+      <span className="text-xs text-slate-500">{t('results', { count: total })} · {t('pageOf', { page, pages })}</span>
       <div className="flex gap-1">
-        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label="Previous page"><ChevronLeft className="h-4 w-4" /></Button>
-        <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label="Next page"><ChevronRight className="h-4 w-4" /></Button>
+        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label={t('previous')}><ChevronLeft className="h-4 w-4 rtl:-scale-x-100" /></Button>
+        <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label={t('next')}><ChevronRight className="h-4 w-4 rtl:-scale-x-100" /></Button>
       </div>
     </div>
   )

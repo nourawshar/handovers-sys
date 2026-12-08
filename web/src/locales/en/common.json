@@ -45,5 +45,9 @@
   "results_other": "{{count}} results",
   "language": "Language",
   "chooseLanguage": "Choose language",
-  "searchPlaceholder": "Type to filter…"
+  "searchPlaceholder": "Type to filter…",
+  "accessDenied": "Access denied",
+  "accessDeniedBody": "Your role doesn’t have permission to view this page.",
+  "pageNotFound": "Page not found",
+  "backToDashboard": "Back to dashboard"
 }

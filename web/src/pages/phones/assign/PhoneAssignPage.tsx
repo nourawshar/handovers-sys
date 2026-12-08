@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '@/api/client'
@@ -7,8 +8,9 @@ import { useAccounts, useAsset, useAssets, useCategories, useCreatePhoneAssignme
 import type { Account, PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
 import { WA_VARIANTS } from '@/api/types'
 import { useDebounce } from '@/lib/useDebounce'
-import { fmtDate, titleCase } from '@/lib/utils'
+import { fmtDate } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
+import { conditionLabel, photoTypeLabel, waVariantLabel, type TFn } from '@/components/AssignmentLabels'
 import { WorkIdentityFields, workIdentityFromEmployee, workIdentityIsCallCenter, type WorkIdentityValue } from '@/pages/assignments/WorkIdentityFields'
 import { ConditionHint, handoverConditions } from '@/pages/assignments/GenericAssignPage'
 
@@ -66,48 +68,49 @@ export const emptyDraft = (): WizardDraft => ({
   bitrixAccountId: '', chargerCableAssetId: '', chargerAdapterAssetId: '', notes: '',
 })
 
-const reqInt = (label: string) => z.string().trim().min(1, `${label} is required`).refine((v) => /^\d+$/.test(v), `${label} must be a whole number`)
-const optInt = () => z.string().trim().refine((v) => v === '' || /^\d+$/.test(v), 'Must be a whole number')
-const optEmail = () => z.string().trim().refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Enter a valid email')
-const dateOrEmpty = () => z.string().trim().refine((v) => v === '' || !Number.isNaN(new Date(`${v}T00:00:00`).getTime()), 'Enter a valid date')
+const reqInt = (t: TFn, label: string) => z.string().trim().min(1, t('assignments:error.required', { label })).refine((v) => /^\d+$/.test(v), t('assignments:error.wholeNumber', { label }))
+const optInt = (t: TFn) => z.string().trim().refine((v) => v === '' || /^\d+$/.test(v), t('assignments:error.wholeNumberShort'))
+const optEmail = (t: TFn) => z.string().trim().refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), t('assignments:error.email'))
+const dateOrEmpty = (t: TFn) => z.string().trim().refine((v) => v === '' || !Number.isNaN(new Date(`${v}T00:00:00`).getTime()), t('assignments:error.date'))
 
-const waSchema = (required: boolean) => ({
+const waSchema = (t: TFn, required: boolean) => ({
   business: z.boolean(),
-  phoneNumber: required ? z.string().trim().min(1, 'Phone number is required') : z.string(),
-  backupEmail: required ? optEmail().refine((v) => v !== '', 'Backup email is required') : optEmail(),
-  backupDate: required ? dateOrEmpty().refine((v) => v !== '', 'Backup date is required') : dateOrEmpty(),
-  backupUsedGB: required ? reqInt('Backup used (GB)') : optInt(),
-  backupTotalGB: required ? reqInt('Backup total (GB)') : optInt(),
-  chatNormalCount: required ? reqInt('Normal chat count') : optInt(),
-  chatArchivedCount: required ? reqInt('Archived chat count') : optInt(),
+  phoneNumber: required ? z.string().trim().min(1, t('assignments:error.phoneNumberRequired')) : z.string(),
+  backupEmail: required ? optEmail(t).refine((v) => v !== '', t('assignments:error.backupEmailRequired')) : optEmail(t),
+  backupDate: required ? dateOrEmpty(t).refine((v) => v !== '', t('assignments:error.backupDateRequired')) : dateOrEmpty(t),
+  backupUsedGB: required ? reqInt(t, t('assignments:field.backupUsedGb')) : optInt(t),
+  backupTotalGB: required ? reqInt(t, t('assignments:field.backupTotalGb')) : optInt(t),
+  chatNormalCount: required ? reqInt(t, t('assignments:field.chatCountNormal')) : optInt(t),
+  chatArchivedCount: required ? reqInt(t, t('assignments:field.chatCountArchived')) : optInt(t),
   appVariant: z.enum(WA_VARIANTS),
 })
 
-export const stepSchemas: z.ZodTypeAny[] = [
+/** Per-step validation. Messages follow the active language through `t`. */
+export const stepSchemas = (t: TFn): z.ZodTypeAny[] => [
   // 1. Employee + work identity (manual name + department; name/room validated in `next` for call-centers)
   z.object({
-    employeeId: z.string().min(1, 'Select an employee'),
+    employeeId: z.string().min(1, t('assignments:error.employee')),
     workIdentity: z.object({
       name: z.string().trim(),
-      departmentTeamId: z.string().min(1, 'Select a department'),
+      departmentTeamId: z.string().min(1, t('assignments:error.department')),
       roomId: z.string(),
     }),
   }),
   // 2. Phone
-  z.object({ phoneAssetId: z.string().min(1, 'Select a phone'), phoneCondition: z.string().min(1, 'Select the phone condition at handover') }),
+  z.object({ phoneAssetId: z.string().min(1, t('assignments:error.phone')), phoneCondition: z.string().min(1, t('assignments:error.phoneCondition')) }),
   // 3. SIM1 + WhatsApp main — everything optional (a phone can go out with no SIM, SIM only, or SIM + WhatsApp).
   //    Cross-field rules live in validateSimStep().
   z.object({
     hasSim: z.boolean(),
     sim1Number: z.string(),
     sim1AssetId: z.string(),
-    wa1: z.object(waSchema(false)),
+    wa1: z.object(waSchema(t, false)),
   }),
   // 4. SIM2 + WhatsApp secondary (optional)
   z.object({
     includeSim2: z.boolean(),
     sim2Number: z.string(),
-    wa2: z.object(waSchema(false)),
+    wa2: z.object(waSchema(t, false)),
   }),
   // 5. Bitrix + chargers (all optional)
   z.object({
@@ -135,14 +138,14 @@ export const waHasDetails = (w: WaState): boolean =>
   [w.backupEmail, w.backupDate, w.backupUsedGB, w.backupTotalGB, w.chatNormalCount, w.chatArchivedCount].some((v) => v.trim() !== '')
 
 /** Step-3 rules: everything optional, but any WhatsApp detail needs a SIM and a matching number. */
-export function validateSimStep(draft: WizardDraft): Record<string, string> {
+export function validateSimStep(draft: WizardDraft, t: TFn): Record<string, string> {
   if (!draft.hasSim) return {}
-  const out = validateStep(stepSchemas[2], draft)
+  const out = validateStep(stepSchemas(t)[2], draft)
   if (waHasDetails(draft.wa1)) {
     const sim = draft.sim1Number.trim()
     const wn = draft.wa1.phoneNumber.trim()
-    if (!sim) out.sim1Number = 'Select the SIM card for this WhatsApp account (or clear the WhatsApp details)'
-    else if (wn && wn !== sim) out['wa1.phoneNumber'] = 'WhatsApp number must equal the SIM 1 number'
+    if (!sim) out.sim1Number = t('assignments:error.simRequired')
+    else if (wn && wn !== sim) out['wa1.phoneNumber'] = t('assignments:error.waEqualsSim')
   }
   return out
 }
@@ -227,56 +230,57 @@ export const backupEmailOptions = (accounts?: Account[] | null): { value: string
     .filter((a) => !a.currentAssignmentId)
     .map((a) => ({ value: a.email || a.identifier, label: a.email || a.identifier }))
 
-const STEP_TITLES = [
-  'Employee & identity', 'Phone', 'SIM 1 + WhatsApp', 'SIM 2 + WhatsApp', 'Bitrix & chargers', 'Photos', 'Review',
-]
-
 const ACCEPT = 'image/jpeg,image/png,image/webp'
 const MAX_MB = 5
 
 export function WaFields({ wa, onChange, required, title, backupEmailOptions = [] }: {
   wa: WaState; onChange: (w: WaState) => void; required: boolean; title: string; backupEmailOptions?: { value: string; label: string }[]
 }) {
+  const { t } = useTranslation(['assignments', 'common'])
   const set = (patch: Partial<WaState>) => onChange({ ...wa, ...patch })
   return (
     <fieldset className="space-y-4 rounded-lg border border-slate-200 p-4">
       <legend className="px-1 text-sm font-semibold text-slate-900">{title}</legend>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Backup Gmail" hint="Gmail account used for WhatsApp backup" required={required}>
+        <Field label={t('field.backupGmail')} hint={t('phone.backupGmailHint')} required={required}>
           <SearchableSelect
             options={backupEmailOptions}
             value={wa.backupEmail}
             onChange={(v) => set({ backupEmail: v })}
-            placeholder="Type to filter emails…"
-            selectPlaceholder="— select backup Gmail —"
+            placeholder={t('phone.backupEmailSearch')}
+            selectPlaceholder={t('phone.backupEmailPlaceholder')}
           />
           <p className="mt-1 text-xs text-slate-500">
-            Not in the list? Add the email on the <Link to="/accounts" className="text-brand-700 underline">Accounts page</Link> first.
+            <Trans
+              i18nKey="phone.backupEmailHint"
+              ns="assignments"
+              components={{ link: <Link to="/accounts" className="text-brand-700 underline" /> }}
+            />
           </p>
         </Field>
-        <Field label="Backup date" required={required}>
+        <Field label={t('field.backupDateShort')} required={required}>
           <Input type="date" value={wa.backupDate} onChange={(e) => set({ backupDate: e.target.value })} />
         </Field>
-        <Field label="Backup used (GB)" required={required}>
+        <Field label={t('field.backupUsedGb')} required={required}>
           <Input type="number" min={0} step="0.1" value={wa.backupUsedGB} onChange={(e) => set({ backupUsedGB: e.target.value })} placeholder="12" />
         </Field>
-        <Field label="Backup total (GB)" required={required}>
+        <Field label={t('field.backupTotalGb')} required={required}>
           <Input type="number" min={0} step="0.1" value={wa.backupTotalGB} onChange={(e) => set({ backupTotalGB: e.target.value })} placeholder="15" />
         </Field>
-        <Field label="Chat count (normal)" required={required}>
+        <Field label={t('field.chatCountNormal')} required={required}>
           <Input type="number" min={0} value={wa.chatNormalCount} onChange={(e) => set({ chatNormalCount: e.target.value })} placeholder="4500" />
         </Field>
-        <Field label="Chat count (archived)" required={required}>
+        <Field label={t('field.chatCountArchived')} required={required}>
           <Input type="number" min={0} value={wa.chatArchivedCount} onChange={(e) => set({ chatArchivedCount: e.target.value })} placeholder="210" />
         </Field>
-        <Field label="App variant" required={required} className="sm:col-span-2">
+        <Field label={t('field.appVariantShort')} required={required} className="sm:col-span-2">
           <Select value={wa.appVariant} onChange={(e) => {
             const v = e.target.value as WaVariant
             // Business flag is derived from the app variant (Business/Normal).
             set({ appVariant: v, business: v === 'BUSINESS' })
           }}>
             <option value="">—</option>
-            {WA_VARIANTS.map((v) => <option key={v} value={v}>{titleCase(v)}</option>)}
+            {WA_VARIANTS.map((v) => <option key={v} value={v}>{waVariantLabel(t, v)}</option>)}
           </Select>
         </Field>
       </div>
@@ -284,11 +288,11 @@ export function WaFields({ wa, onChange, required, title, backupEmailOptions = [
   )
 }
 
-/** "12 GB of 15 GB" style string from used/total. */
-export const backupSummary = (used: string, total: string, isWa2 = false) => {
-  const label = isWa2 ? 'SIM 2 backup' : 'SIM 1 backup'
-  if (!used && !total) return `${label}: not recorded`
-  return `${label}: ${used || '—'} GB of ${total || '—'} GB`
+/** "SIM 1 backup: 12 GB of 15 GB" in the active language. */
+export const backupSummary = (t: TFn, used: string, total: string, isWa2 = false) => {
+  const which = isWa2 ? t('assignments:phone.backupSim2') : t('assignments:phone.backupSim1')
+  if (!used && !total) return t('assignments:phone.backupNotRecorded', { which })
+  return t('assignments:phone.backupSize', { which, used: used || '—', total: total || '—' })
 }
 
 /* ------------------------------------------------------------------ */
@@ -298,14 +302,13 @@ export const backupSummary = (used: string, total: string, isWa2 = false) => {
 function PhonePicker({ draft, setDraft, errors }: {
   draft: WizardDraft; setDraft: (d: WizardDraft) => void; errors: Record<string, string>
 }) {
+  const { t } = useTranslation(['assignments', 'common'])
   const categories = useCategories()
   const phoneCat = categories.data?.find((c) => !c.parentId && /^phones$/i.test(c.name))
   const [q, setQ] = useState('')
   const dq = useDebounce(q)
   const list = useAssets(
-    {
-      q: dq || undefined, categoryId: phoneCat?.id, status: 'AVAILABLE', pageSize: 100,
-    },
+    { q: dq || undefined, categoryId: phoneCat?.id, status: 'AVAILABLE', pageSize: 100 },
     !!phoneCat,
   )
   const phones = list.data?.items ?? []
@@ -314,11 +317,11 @@ function PhonePicker({ draft, setDraft, errors }: {
   return (
     <div className="space-y-4">
       <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search available phones by code, IMEI or name…" className="pl-9" aria-label="Search phones" />
+        <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('phone.searchPlaceholder')} className="ps-9" aria-label={t('phone.searchAria')} />
       </div>
-      {list.isLoading ? <Spinner /> : list.isError ? <ErrorState error={list.error} /> : phones.length === 0 ? (
-        <EmptyState title="No available phones" hint="Create an available phone under Assets before assigning it." action={<Link to="/assets/new"><Button size="sm" variant="secondary">New asset</Button></Link>} />
+      {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <ErrorState error={list.error} /> : phones.length === 0 ? (
+        <EmptyState title={t('phone.noPhones')} hint={t('phone.noPhonesHint')} action={<Link to="/assets/new"><Button size="sm" variant="secondary">{t('wizard.newAsset')}</Button></Link>} />
       ) : (
         <div className="grid gap-2 sm:grid-cols-2">
           {phones.map((p) => (
@@ -327,7 +330,7 @@ function PhonePicker({ draft, setDraft, errors }: {
                 onChange={() => setDraft({ ...draft, phoneAssetId: p.id, phoneCode: p.code, phoneCondition: p.condition, imei: p.imei ?? '' })} />
               <span className="flex-1">
                 <span className="block font-medium text-slate-900">{p.name}</span>
-                <span className="block font-mono text-xs text-slate-500">{p.code} · {p.imei ?? 'no IMEI'}</span>
+                <span className="block font-mono text-xs text-slate-500"><span dir="ltr">{p.code}</span> · <span dir="ltr">{p.imei ?? t('phone.noImei')}</span></span>
               </span>
               {p.phone && <Badge>{[p.phone.make, p.phone.model].filter(Boolean).join(' ')}</Badge>}
             </label>
@@ -338,12 +341,14 @@ function PhonePicker({ draft, setDraft, errors }: {
       {selected && (
         <div className="space-y-3 rounded-lg bg-slate-50 p-3 text-sm">
           <div>
-            <p className="font-semibold text-slate-900">Selected: {selected.code} · {selected.name}</p>
-            <p className="mt-0.5 font-mono text-xs text-slate-500">IMEI {selected.imei ?? '—'} · {selected.phone?.storage ?? '—'} · {selected.condition}</p>
+            <p className="font-semibold text-slate-900">{t('phone.selected', { code: selected.code, name: selected.name })}</p>
+            <p className="mt-0.5 font-mono text-xs text-slate-500" dir="ltr">
+              {t('phone.imeiLine', { imei: selected.imei ?? '—', storage: selected.phone?.storage ?? '—', condition: conditionLabel(t, selected.condition) })}
+            </p>
           </div>
-          <Field label="Phone condition at handover" required className="sm:max-w-xs">
+          <Field label={t('field.phoneCondition')} required className="sm:max-w-xs">
             <Select value={draft.phoneCondition} onChange={(e) => setDraft({ ...draft, phoneCondition: e.target.value })}>
-              {handoverConditions(draft.phoneCondition).map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
+              {handoverConditions(draft.phoneCondition).map((c) => <option key={c} value={c}>{conditionLabel(t, c)}</option>)}
             </Select>
             <ConditionHint assetId={selected.id} fallbackCondition={selected.condition} chosen={draft.phoneCondition} />
           </Field>
@@ -356,6 +361,7 @@ function PhonePicker({ draft, setDraft, errors }: {
 function PhotoStep({ photos, setPhotos }: {
   photos: PhotoPick[]; setPhotos: (p: PhotoPick[]) => void
 }) {
+  const { t } = useTranslation(['assignments', 'common'])
   const inputRef = useRef<HTMLInputElement>(null)
   const [localErr, setLocalErr] = useState<string | null>(null)
 
@@ -364,9 +370,9 @@ function PhotoStep({ photos, setPhotos }: {
     const files = Array.from(list ?? [])
     if (!files.length) return
     const bad = files.find((f) => !ACCEPT.split(',').includes(f.type))
-    if (bad) return setLocalErr(`“${bad.name}” is not a JPEG/PNG/WebP image.`)
+    if (bad) return setLocalErr(t('wizard.photoNotImage', { name: bad.name }))
     const big = files.find((f) => f.size > MAX_MB * 1024 * 1024)
-    if (big) return setLocalErr(`“${big.name}” is larger than ${MAX_MB} MB.`)
+    if (big) return setLocalErr(t('wizard.photoTooLarge', { name: big.name, max: MAX_MB }))
     const picks = files.map((f) => ({ type, file: f, url: URL.createObjectURL(f) }))
     setPhotos([...photos.filter((p) => p.type !== type), ...picks])
     if (inputRef.current) inputRef.current.value = ''
@@ -380,20 +386,21 @@ function PhotoStep({ photos, setPhotos }: {
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-slate-500">Add a front and a back photo of the phone. They upload to the assignment after it is created.</p>
+      <p className="text-sm text-slate-500">{t('phone.photoHelp')}</p>
       {localErr && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{localErr}</div>}
       <input ref={inputRef} type="file" accept={ACCEPT} capture="environment" className="hidden"
         onChange={(e) => add(photos.length ? (photos[0].type === 'FRONT' ? 'BACK' : 'FRONT') : 'FRONT', e.target.files)} />
       <div className="grid cursor-pointer gap-4 sm:grid-cols-2" onClick={() => inputRef.current?.click()}>
-        {(['FRONT', 'BACK'] as const).map((t) => {
-          const pick = photos.find((p) => p.type === t)
+        {(['FRONT', 'BACK'] as const).map((type) => {
+          const pick = photos.find((p) => p.type === type)
+          const label = t('field.photoType', { type: photoTypeLabel(t, type) })
           return (
-            <div key={t} className={`flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
+            <div key={type} className={`flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
               {pick ? (
-                <img src={pick.url} alt={`${titleCase(t)} photo`} className="h-full w-full object-cover" />
+                <img src={pick.url} alt={label} className="h-full w-full object-cover" />
               ) : (
-                <><Camera className="h-8 w-8" /><span>{titleCase(t)} photo</span></>)
-              }
+                <><Camera className="h-8 w-8" /><span>{label}</span></>
+              )}
             </div>
           )
         })}
@@ -402,8 +409,8 @@ function PhotoStep({ photos, setPhotos }: {
         <div className="flex flex-wrap gap-2">
           {photos.map((p) => (
             <div key={p.url} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs">
-              <Badge>{p.type}</Badge><span className="text-slate-600">{p.file.name}</span>
-              <button type="button" onClick={() => remove(p.url)} aria-label={`Remove ${p.type}`} className="text-slate-400 hover:text-red-600"><X className="h-4 w-4" /></button>
+              <Badge>{photoTypeLabel(t, p.type)}</Badge><span className="text-slate-600">{p.file.name}</span>
+              <button type="button" onClick={() => remove(p.url)} aria-label={t('phone.removePhoto', { type: photoTypeLabel(t, p.type) })} className="text-slate-400 hover:text-red-600"><X className="h-4 w-4" /></button>
             </div>
           ))}
         </div>
@@ -412,7 +419,9 @@ function PhotoStep({ photos, setPhotos }: {
   )
 }
 
+/** FRONT/BACK/CONDITION → "Front" / "Arka" / "أمامي" (the photo type labels). */
 export default function PhoneAssignPage() {
+  const { t } = useTranslation(['assignments', 'common'])
   const nav = useNavigate()
   const [step, setStep] = useState(0)
   const [draft, setDraft] = useState<WizardDraft>(emptyDraft)
@@ -451,11 +460,11 @@ export default function PhoneAssignPage() {
   const bitrixOptions = bitrixAccountOptions(accounts.data?.items)
   const gmailOptions = backupEmailOptions(gmailBackups.data?.items)
   const simNumber = (a: { customFields: Record<string, unknown> } | undefined): string => {
-      const v = a?.customFields?.phone_number
-      if (typeof v === 'string') return v
-      if (typeof v === 'number') return String(v)
-      return ''
-    }
+    const v = a?.customFields?.phone_number
+    if (typeof v === 'string') return v
+    if (typeof v === 'number') return String(v)
+    return ''
+  }
 
   const employee = employees.data?.items.find((e) => e.id === draft.employeeId) ?? null
   const isCallCenter = workIdentityIsCallCenter(draft.workIdentity, departments.data, employee)
@@ -473,16 +482,14 @@ export default function PhoneAssignPage() {
   }
 
   const next = () => {
-    const e = step === 2 ? validateSimStep(draft) : validateStep(stepSchemas[step], draft)
+    const e = step === 2 ? validateSimStep(draft, t) : validateStep(stepSchemas(t)[step], draft)
     // C5 — the seat block follows the EFFECTIVE department (employee record or unlocked override).
     if (step === 0) {
-      if (!draft.workIdentity.departmentTeamId && employee) e['workIdentity.departmentTeamId'] = 'This employee has no department on their record — use “Change” and pick one'
+      if (!draft.workIdentity.departmentTeamId && employee) e['workIdentity.departmentTeamId'] = t('wizard.errNoDepartment')
       if (isCallCenter) {
-        if (!draft.workIdentity.name.trim()) e['workIdentity.name'] = 'Work identity name is required for call-center'
+        if (!draft.workIdentity.name.trim()) e['workIdentity.name'] = t('wizard.errSeatName')
         if (!draft.workIdentity.roomId) {
-          e['workIdentity.roomId'] = identityLocked
-            ? 'No room on the employee record — click “Change” and pick a room'
-            : 'Select a room for call-center identity'
+          e['workIdentity.roomId'] = identityLocked ? t('wizard.errNoRoom') : t('wizard.errRoomSeat')
         }
       }
     }
@@ -519,18 +526,25 @@ export default function PhoneAssignPage() {
     })
   }
 
+  const STEP_TITLES = [
+    t('phone.stepIdentity'), t('phone.stepPhone'), t('phone.stepSim1'), t('phone.stepSim2'),
+    t('phone.stepAccounts'), t('phone.stepPhotos'), t('phone.stepReview'),
+  ]
+
   return (
     <>
-      <Link to="/assets" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4" /> Assets</Link>
-      <PageHeader title="Assign a phone" subtitle="7-step wizard matching the sofia handover flow" />
+      <Link to="/assets" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('phone.backToAssets')}
+      </Link>
+      <PageHeader title={t('phone.title')} subtitle={t('phone.subtitle')} />
       <div className="grid gap-4 sm:grid-cols-0">
         {/* Step indicator */}
         <ol className="mb-1 flex flex-wrap items-center gap-1 text-xs">
-          {STEP_TITLES.map((t, i) => (
-            <li key={t} className="flex items-center gap-1">
+          {STEP_TITLES.map((label, i) => (
+            <li key={label} className="flex items-center gap-1">
               <button type="button" onClick={() => i < step && setStep(i)} className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
                 {i < step ? <Check className="h-3 w-3" /> : <span className="h-3 w-3 rounded-full bg-current opacity-40" />}
-                <span className="hidden sm:inline">{i + 1}. {t}</span>
+                <span className="hidden sm:inline">{i + 1}. {label}</span>
                 <span className="sm:hidden">{i + 1}</span>
               </button>
               {i < STEP_TITLES.length - 1 && <span className="h-px w-3 bg-slate-300" />}
@@ -542,13 +556,13 @@ export default function PhoneAssignPage() {
       <div className="card p-5 sm:p-6">
         {step === 0 && (
           <div className="space-y-4">
-            <Field label="Employee" required error={errors.employeeId} className="sm:max-w-sm">
+            <Field label={t('common:employee')} required error={errors.employeeId} className="sm:max-w-sm">
               <SearchableSelect
                 options={(employees.data?.items ?? []).map((emp) => ({ value: emp.id, label: emp.fullName }))}
                 value={draft.employeeId}
                 onChange={pickEmployee}
-                placeholder="Type to filter employees…"
-                selectPlaceholder="— select employee —"
+                placeholder={t('phone.employeeSearch')}
+                selectPlaceholder={t('phone.employeePlaceholder')}
               />
             </Field>
             <WorkIdentityFields
@@ -560,7 +574,7 @@ export default function PhoneAssignPage() {
               onToggleLock={setIdentityLocked}
             />
             {identityLocked && isCallCenter && !rooms.data?.length && (
-              <p className="text-xs text-amber-700">No rooms loaded — call-center identities need a room; use “Change” to pick one.</p>
+              <p className="text-xs text-amber-700">{t('identity.noRoomsLoaded')}</p>
             )}
           </div>
         )}
@@ -572,66 +586,65 @@ export default function PhoneAssignPage() {
             <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
               <input type="checkbox" className="accent-brand-600" checked={draft.hasSim}
                 onChange={(e) => setDraft({ ...draft, hasSim: e.target.checked })} />
-              This phone has a SIM / WhatsApp
+              {t('phone.hasSim')}
             </label>
             {!draft.hasSim && (
-              <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">The phone will be delivered without a SIM or WhatsApp account. Nothing on this step is required.</p>
+              <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{t('phone.noSimNotice')}</p>
             )}
             {draft.hasSim && (<>
-            <Field label="SIM card asset" error={errors.sim1Number}
-              hint="Optional. The SIM's number is the single source for both SIM 1 and the main WhatsApp number.">
+            <Field label={t('phone.simCard')} error={errors.sim1Number}
+              hint={t('phone.simHint')}>
               <SearchableSelect
-                options={(sims.data?.items ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name} · ${simNumber(s) || 'no number'}` }))}
+                options={(sims.data?.items ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name} · ${simNumber(s) || t('phone.noNumber')}` }))}
                 value={draft.sim1AssetId}
                 onChange={(id) => {
                   const asset = sims.data?.items.find((s) => s.id === id)
                   const num = simNumber(asset)
                   setDraft({ ...draft, sim1AssetId: id, sim1Number: num, wa1: { ...draft.wa1, phoneNumber: num } })
                 }}
-                placeholder="Type to filter SIMs…"
-                selectPlaceholder="— select SIM card asset —"
+                placeholder={t('phone.simSearch')}
+                selectPlaceholder={t('phone.simPlaceholder')}
               />
               {draft.sim1Number && (
-                <p className="mt-1 text-xs text-slate-500">SIM 1 / WhatsApp number: <span className="font-mono font-semibold text-slate-800">{draft.sim1Number}</span></p>
+                <p className="mt-1 text-xs text-slate-500">{t('phone.simNumber')} <span className="font-mono font-semibold text-slate-800" dir="ltr">{draft.sim1Number}</span></p>
               )}
             </Field>
-            <p className="text-xs text-slate-500">WhatsApp details are optional. If you fill in any of them, a SIM card must be selected above.</p>
+            <p className="text-xs text-slate-500">{t('phone.waOptional')}</p>
             {errors['wa1.phoneNumber'] && <p className="text-xs text-red-600">{errors['wa1.phoneNumber']}</p>}
-            <WaFields title="Main WhatsApp (optional)" wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupEmailOptions={gmailOptions} />
+            <WaFields title={t('phone.waTitleMain')} wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupEmailOptions={gmailOptions} />
             </>)}
           </div>
         )}
 
         {step === 3 && !draft.hasSim && (
-          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">No SIM on this phone — nothing to add here. Continue to the next step.</p>
+          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">{t('phone.noSimStep')}</p>
         )}
         {step === 3 && draft.hasSim && (
           <div className="space-y-4">
             <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
               <input type="checkbox" className="accent-brand-600" checked={draft.includeSim2}
                 onChange={(e) => setDraft({ ...draft, includeSim2: e.target.checked })} />
-              Add a secondary SIM / WhatsApp account
+              {t('phone.addSim2')}
             </label>
             {draft.includeSim2 && (
               <div className="space-y-4">
-                <Field label="SIM card asset (secondary)"
-                  hint="The SIM's number is the single source for both SIM 2 and the secondary WhatsApp number.">
+                <Field label={t('phone.simCardSecondary')} hint={t('phone.simHintSecondary')}>
                   <SearchableSelect
-                    options={(sims.data?.items ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name} · ${simNumber(s) || 'no number'}` }))}
+                    options={(sims.data?.items ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name} · ${simNumber(s) || t('phone.noNumber')}` }))}
                     value={draft.sim2AssetId}
                     onChange={(id) => {
                       const asset = sims.data?.items.find((s) => s.id === id)
                       const num = simNumber(asset)
                       setDraft({ ...draft, sim2AssetId: id, sim2Number: num, wa2: { ...draft.wa2, phoneNumber: num } })
                     }}
-                    placeholder="Type to filter SIMs…"
-                    selectPlaceholder="— select SIM card asset —"
+                    placeholder={t('phone.simSearch')}
+                    selectPlaceholder={t('phone.simPlaceholder')}
                   />
                   {draft.sim2Number && (
-                    <p className="mt-1 text-xs text-slate-500">SIM 2 / WhatsApp number: <span className="font-mono font-semibold text-slate-800">{draft.sim2Number}</span></p>
+                    <p className="mt-1 text-xs text-slate-500">{t('phone.sim2Number')} <span className="font-mono font-semibold text-slate-800" dir="ltr">{draft.sim2Number}</span></p>
                   )}
                 </Field>
-                <WaFields title="Secondary WhatsApp" wa={draft.wa2} onChange={(wa2) => setDraft({ ...draft, wa2 })} required={false} backupEmailOptions={gmailOptions} />
+                <WaFields title={t('phone.waTitleSecondary')} wa={draft.wa2} onChange={(wa2) => setDraft({ ...draft, wa2 })} required={false} backupEmailOptions={gmailOptions} />
               </div>
             )}
           </div>
@@ -639,41 +652,44 @@ export default function PhoneAssignPage() {
 
         {step === 4 && (
           <div className="space-y-4">
-            <Field label="Bitrix account" error={errors.bitrixAccountId}>
+            <Field label={t('field.bitrixAccount')} error={errors.bitrixAccountId}>
               <SearchableSelect
                 options={bitrixOptions}
                 value={draft.bitrixAccountId}
                 onChange={(bitrixAccountId) => setDraft({ ...draft, bitrixAccountId })}
-                placeholder="Type to filter accounts…"
-                selectPlaceholder="— none —"
+                placeholder={t('phone.accountSearch')}
+                selectPlaceholder={t('phone.accountPlaceholder')}
               />
               <p className="mt-1 text-xs text-slate-500">
-                Only accounts that are not on another active assignment are listed. Not in the list? Add the account on the{' '}
-                <Link to="/accounts" className="text-brand-700 underline">Accounts page</Link> first.
+                <Trans
+                  i18nKey="phone.accountsHint"
+                  ns="assignments"
+                  components={{ link: <Link to="/accounts" className="text-brand-700 underline" /> }}
+                />
               </p>
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Charger cable" error={errors.chargerCableAssetId}>
+              <Field label={t('field.chargerCable')} error={errors.chargerCableAssetId}>
                 <SearchableSelect
-                  options={(cables.data?.items ?? []).map((a) => ({ value: a.id, label: `${a.code} · ${a.name} · ${a.condition}` }))}
+                  options={(cables.data?.items ?? []).map((a) => ({ value: a.id, label: `${a.code} · ${a.name} · ${conditionLabel(t, a.condition)}` }))}
                   value={draft.chargerCableAssetId}
                   onChange={(chargerCableAssetId) => setDraft({ ...draft, chargerCableAssetId })}
-                  placeholder="Type to filter cables…"
-                  selectPlaceholder="— none —"
+                  placeholder={t('phone.cableSearch')}
+                  selectPlaceholder={t('phone.accountPlaceholder')}
                 />
               </Field>
-              <Field label="Charger adapter" error={errors.chargerAdapterAssetId}>
+              <Field label={t('field.chargerAdapter')} error={errors.chargerAdapterAssetId}>
                 <SearchableSelect
-                  options={(adapters.data?.items ?? []).map((a) => ({ value: a.id, label: `${a.code} · ${a.name} · ${a.condition}` }))}
+                  options={(adapters.data?.items ?? []).map((a) => ({ value: a.id, label: `${a.code} · ${a.name} · ${conditionLabel(t, a.condition)}` }))}
                   value={draft.chargerAdapterAssetId}
                   onChange={(chargerAdapterAssetId) => setDraft({ ...draft, chargerAdapterAssetId })}
-                  placeholder="Type to filter adapters…"
-                  selectPlaceholder="— none —"
+                  placeholder={t('phone.adapterSearch')}
+                  selectPlaceholder={t('phone.accountPlaceholder')}
                 />
               </Field>
             </div>
-            <Field label="Notes">
-              <Input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder="Optional notes" />
+            <Field label={t('common:notes')}>
+              <Input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder={t('phone.notesPlaceholder')} />
             </Field>
           </div>
         )}
@@ -682,7 +698,7 @@ export default function PhoneAssignPage() {
 
         {step === 6 && (
           <div className="space-y-3">
-            <h2 className="text-base font-semibold text-slate-900">Review the handover</h2>
+            <h2 className="text-base font-semibold text-slate-900">{t('phone.reviewTitle')}</h2>
             <ReviewSnapshot
               draft={draft}
               photos={photos}
@@ -706,22 +722,22 @@ export default function PhoneAssignPage() {
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4">
           <div>
-            <Button variant="secondary" onClick={back} disabled={step === 0}><ChevronLeft className="h-4 w-4" /> Back</Button>
+            <Button variant="secondary" onClick={back} disabled={step === 0}><ChevronLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}</Button>
           </div>
           <div className="flex items-center gap-2">
-            {step > 0 && <Button variant="ghost" size="sm" onClick={() => setStep(0)}>Start over</Button>}
+            {step > 0 && <Button variant="ghost" size="sm" onClick={() => setStep(0)}>{t('wizard.startOver')}</Button>}
             {step < 6 ? (
-              <Button onClick={next}>Next <ChevronRight className="h-4 w-4" /></Button>
+              <Button onClick={next}>{t('common:next')} <ChevronRight className="h-4 w-4 rtl:rotate-180" /></Button>
             ) : (
               <Button onClick={submit} loading={create.isPending} disabled={create.isPending}>
-                {create.isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> Assigning…</> : <>Assign phone</>}
+                {create.isPending ? <><Loader2 className="h-4 w-4 animate-spin" /> {t('phone.assigning')}</> : <>{t('phone.assign')}</>}
               </Button>
             )}
           </div>
         </div>
         {Object.keys(errors).length > 0 && (
           <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-            <p className="font-semibold">Please fix the highlighted fields to continue:</p>
+            <p className="font-semibold">{t('wizard.fixFields')}</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">
               {Object.values(errors).map((m, i) => <li key={i}>{m}</li>)}
             </ul>
@@ -739,6 +755,7 @@ export default function PhoneAssignPage() {
 export function ReviewSnapshot({ draft, photos, names }: {
   draft: WizardDraft; photos: PhotoPick[]; names?: Record<string, string | undefined>
 }) {
+  const { t } = useTranslation(['assignments', 'common'])
   const row = (label: string, value: React.ReactNode) => (
     <div className="grid grid-cols-3 gap-2 py-2 text-sm">
       <dt className="text-slate-500">{label}</dt><dd className="col-span-2 break-words text-slate-900">{value || '—'}</dd>
@@ -749,38 +766,38 @@ export function ReviewSnapshot({ draft, photos, names }: {
   const showWa = draft.hasSim && waHasDetails(w1)
   return (
     <dl className="divide-y divide-slate-100">
-      {row('Employee', names?.employee ?? draft.employeeId)}
-      {row('Work identity', draft.workIdentity.name || '—')}
-      {row('Department', names?.department ?? draft.workIdentity.departmentTeamId)}
-      {row('Room', names?.room ?? draft.workIdentity.roomId)}
-      {row('Phone', names?.phone ? <span><span className="font-mono text-xs font-semibold">{draft.phoneCode}</span> · {names.phone} · {draft.imei || 'no IMEI'}</span> : <span className="font-mono">{draft.phoneCode || draft.phoneAssetId}</span>)}
-      {row('Phone condition', draft.phoneCondition && titleCase(draft.phoneCondition))}
-      {row('SIM 1', draft.hasSim ? (draft.sim1Number || 'No SIM selected') : 'No SIM / WhatsApp')}
+      {row(t('common:employee'), names?.employee ?? draft.employeeId)}
+      {row(t('field.workIdentity'), draft.workIdentity.name || '—')}
+      {row(t('common:department'), names?.department ?? draft.workIdentity.departmentTeamId)}
+      {row(t('common:room'), names?.room ?? draft.workIdentity.roomId)}
+      {row(t('field.phone'), names?.phone ? <span><span className="font-mono text-xs font-semibold" dir="ltr">{draft.phoneCode}</span> · {names.phone} · {draft.imei || t('phone.noImei')}</span> : <span className="font-mono" dir="ltr">{draft.phoneCode || draft.phoneAssetId}</span>)}
+      {row(t('field.phoneCondition'), draft.phoneCondition && conditionLabel(t, draft.phoneCondition))}
+      {row(t('field.sim', { which: 1 }), draft.hasSim ? (draft.sim1Number || t('phone.noSimSelected')) : t('phone.noSimWhatsapp'))}
       {showWa && (
         <>
-          {row('WhatsApp 1 (main)', `${w1.business ? 'Business' : 'Normal'} · ${w1.phoneNumber || '—'}`)}
-          {row('Contact', w1.phoneNumber)}
-          {row('Backup email (main)', w1.backupEmail)}
-          {row('Last backup (main)', `${w1.backupDate ? fmtDate(w1.backupDate) : '—'} · ${backupSummary(w1.backupUsedGB, w1.backupTotalGB)}`)}
-          {row('Chats (main)', `normal ${w1.chatNormalCount || '0'} · archived ${w1.chatArchivedCount || '0'}`)}
-          {row('App variant (main)', w1.appVariant && titleCase(w1.appVariant))}
+          {row(t('phone.whatsappMain'), `${waVariantLabel(t, w1.business ? 'BUSINESS' : 'NORMAL')} · ${w1.phoneNumber || '—'}`)}
+          {row(t('phone.contact'), w1.phoneNumber)}
+          {row(t('field.backupEmail', { which: 1 }), w1.backupEmail)}
+          {row(t('field.lastBackup', { which: 1 }), `${w1.backupDate ? fmtDate(w1.backupDate) : '—'} · ${backupSummary(t, w1.backupUsedGB, w1.backupTotalGB)}`)}
+          {row(t('field.chats', { which: 1 }), t('phone.chatsValue', { normal: w1.chatNormalCount || '0', archived: w1.chatArchivedCount || '0' }))}
+          {row(t('field.appVariant', { which: 1 }), w1.appVariant && waVariantLabel(t, w1.appVariant))}
         </>
       )}
       {draft.hasSim && draft.includeSim2 && (
         <>
-          {row('SIM 2', draft.sim2Number)}
-          {row('WhatsApp 2', `${w2.business ? 'Business' : 'Normal'} · ${w2.phoneNumber || ''}`)}
-          {row('Backup email (SIM 2)', w2.backupEmail)}
-          {row('Last backup (SIM 2)', `${w2.backupDate ? fmtDate(w2.backupDate) : ''} · ${backupSummary(w2.backupUsedGB, w2.backupTotalGB, true)}`)}
-          {row('Chats (SIM 2)', `normal ${w2.chatNormalCount || '0'} · archived ${w2.chatArchivedCount || '0'}`)}
-          {row('App variant (SIM 2)', w2.appVariant && titleCase(w2.appVariant))}
+          {row(t('field.sim', { which: 2 }), draft.sim2Number)}
+          {row(t('phone.whatsappSecondary'), `${waVariantLabel(t, w2.business ? 'BUSINESS' : 'NORMAL')} · ${w2.phoneNumber || ''}`)}
+          {row(t('field.backupEmail', { which: 2 }), w2.backupEmail)}
+          {row(t('field.lastBackup', { which: 2 }), `${w2.backupDate ? fmtDate(w2.backupDate) : ''} · ${backupSummary(t, w2.backupUsedGB, w2.backupTotalGB, true)}`)}
+          {row(t('field.chats', { which: 2 }), t('phone.chatsValue', { normal: w2.chatNormalCount || '0', archived: w2.chatArchivedCount || '0' }))}
+          {row(t('field.appVariant', { which: 2 }), w2.appVariant && waVariantLabel(t, w2.appVariant))}
         </>
       )}
-      {row('Bitrix account', names?.bitrix ?? draft.bitrixAccountId)}
-      {row('Charger cable', names?.cable ?? draft.chargerCableAssetId)}
-      {row('Charger adapter', names?.adapter ?? draft.chargerAdapterAssetId)}
-      {row('Notes', draft.notes)}
-      {row('Photos', photos.length ? photos.map((p) => p.type).join(', ') : '—')}
+      {row(t('field.bitrixAccount'), names?.bitrix ?? draft.bitrixAccountId)}
+      {row(t('field.chargerCable'), names?.cable ?? draft.chargerCableAssetId)}
+      {row(t('field.chargerAdapter'), names?.adapter ?? draft.chargerAdapterAssetId)}
+      {row(t('common:notes'), draft.notes)}
+      {row(t('field.photos'), photos.length ? photos.map((p) => photoTypeLabel(t, p.type)).join(', ') : '—')}
     </dl>
   )
 }

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, Info, Printer, RotateCcw, Save, Tag } from 'lucide-react'
 import {
@@ -26,38 +28,48 @@ import { cn } from '@/lib/utils'
  * nothing to keep in sync: the sticker you see is the sticker `/assets/labels` prints. It previews
  * the most recently scanned asset (read off the query cache — the scanner lives in `ScanPanel`, which
  * this panel must not touch) and falls back to the newest asset in your scope.
+ *
+ * Phase 13: the panel is chrome and translates (and mirrors in Arabic); the sticker inside the
+ * preview is print geometry and is pinned to LTR by `QrLabelPreviewFrame`.
  */
 
+/** Preset ids are data; the three labels the clinic reads are not. */
+const PRESET_KEYS: Record<string, string> = {
+  '50x25': 'designer.preset50x25',
+  '70x40': 'designer.preset70x40',
+  '38x21.5': 'designer.preset38x215',
+}
+
 /** Same rules the server enforces, so Save is disabled before a round-trip that would only fail. */
-function validate(s: LabelSettings): string[] {
+function validate(s: LabelSettings, t: TFunction): string[] {
   const out: string[] = []
   const { widthMm: w, heightMm: h, columns, gapMm, marginMm } = s.paper
-  if (w < 20 || w > 210) out.push('Sticker width must be 20–210 mm.')
-  if (h < 12 || h > 120) out.push('Sticker height must be 12–120 mm.')
-  if (columns < 1 || columns > 6) out.push('Columns must be 1–6.')
-  if (gapMm < 0 || gapMm > 10) out.push('Gap must be 0–10 mm.')
-  if (marginMm < 0 || marginMm > 25) out.push('Margin must be 0–25 mm.')
-  if (s.qr.sizeMm < 12 || s.qr.sizeMm > 40) out.push('QR size must be 12–40 mm.')
-  if (s.qr.sizeMm > h - 2) out.push(`The QR (${s.qr.sizeMm} mm) is taller than the sticker allows (max ${Math.max(0, h - 2)} mm for a ${h} mm sticker).`)
-  if (s.fields.customKeys.length > 40) out.push('At most 40 custom columns.')
+  if (w < 20 || w > 210) out.push(t('designer.warnWidth'))
+  if (h < 12 || h > 120) out.push(t('designer.warnHeight'))
+  if (columns < 1 || columns > 6) out.push(t('designer.warnColumns'))
+  if (gapMm < 0 || gapMm > 10) out.push(t('designer.warnGap'))
+  if (marginMm < 0 || marginMm > 25) out.push(t('designer.warnMargin'))
+  if (s.qr.sizeMm < 12 || s.qr.sizeMm > 40) out.push(t('designer.warnQrSize'))
+  if (s.qr.sizeMm > h - 2) out.push(t('designer.warnQrTooTall', { qr: s.qr.sizeMm, max: Math.max(0, h - 2), height: h }))
+  if (s.fields.customKeys.length > 40) out.push(t('designer.warnTooManyKeys'))
   return out
 }
 
 /** Non-blocking: the server accepts it, but the page will spill. */
-function fitWarnings(s: LabelSettings): string[] {
+function fitWarnings(s: LabelSettings, t: TFunction): string[] {
   const out: string[] = []
   const { widthMm: w, heightMm: h, columns, gapMm, marginMm } = s.paper
   const neededW = columns * w + (columns - 1) * gapMm
   const availableW = 210 - 2 * marginMm
-  if (neededW > availableW + 0.01) out.push(`${columns} × ${w} mm + gaps needs ${neededW.toFixed(1)} mm; an A4 page has ${availableW} mm of usable width.`)
+  if (neededW > availableW + 0.01) out.push(t('designer.warnFitsWidth', { columns, width: w, needed: neededW.toFixed(1), available: availableW }))
   const availableH = 297 - 2 * marginMm
-  if (h > availableH) out.push(`A ${h} mm sticker is taller than the ${availableH} mm of usable page height.`)
+  if (h > availableH) out.push(t('designer.warnFitsHeight', { height: h, available: availableH }))
   return out
 }
 
 /** A number input that only commits a valid, in-range value (typing "7" on the way to "70" works). */
 function NumField({
-  label, value, min, max, step = 1, suffix = 'mm', onChange, disabled,
+  label, value, min, max, step = 1, suffix, onChange, disabled,
 }: {
   label: string; value: number; min: number; max: number; step?: number; suffix?: string
   onChange: (v: number) => void; disabled?: boolean
@@ -81,7 +93,7 @@ function NumField({
         <input
           type="number"
           inputMode="decimal"
-          className="input pr-9"
+          className="input pe-9"
           value={text}
           min={min}
           max={max}
@@ -91,7 +103,7 @@ function NumField({
           onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit() } }}
         />
-        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">{suffix}</span>
+        <span className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 text-xs text-slate-400">{suffix}</span>
       </span>
     </label>
   )
@@ -157,45 +169,61 @@ function usePreviewAsset(): { asset: Asset | null; loading: boolean; source: 'sc
 }
 
 function SettingsSummary({ settings }: { settings: LabelSettings }) {
+  const { t } = useTranslation(['assets', 'common'])
   const { paper, qr, fields } = settings
   const printed = [
-    fields.name && 'name',
-    fields.serialNumber && 'serial',
-    fields.imei && 'IMEI',
-    ...(fields.customKeys.length ? [`${fields.customKeys.length} custom column${fields.customKeys.length === 1 ? '' : 's'}`] : []),
+    fields.name && t('common:name'),
+    fields.serialNumber && t('designer.fieldSerial'),
+    fields.imei && t('designer.fieldImei'),
+    ...(fields.customKeys.length ? [t('designer.customColumns', { count: fields.customKeys.length })] : []),
   ].filter(Boolean) as string[]
   return (
     <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-      <div className="flex gap-2"><dt className="shrink-0 text-slate-500">Paper:</dt><dd className="text-slate-800">{paper.widthMm} × {paper.heightMm} mm · {paper.columns} per row · {paper.gapMm} mm gap · {paper.marginMm} mm margin</dd></div>
-      <div className="flex gap-2"><dt className="shrink-0 text-slate-500">QR:</dt><dd className="text-slate-800">{qr.sizeMm} mm · code under it {qr.codeUnderQr ? 'yes' : 'no'}</dd></div>
-      <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-500">Prints:</dt><dd className="text-slate-800">code{printed.length ? `, ${printed.join(', ')}` : ' only'}</dd></div>
-      <div className="flex gap-2 sm:col-span-2"><dt className="shrink-0 text-slate-500">A4 sheet:</dt><dd className="text-slate-800">{labelRowsPerSheet(settings)} rows × {labelColumnsPerSheet(settings)} columns = {stickersPerSheet(settings)} stickers</dd></div>
+      <div className="flex gap-2">
+        <dt className="shrink-0 text-slate-500">{t('designer.summaryPaper')}</dt>
+        <dd className="text-slate-800">
+          {t('designer.paperMm', { width: paper.widthMm, height: paper.heightMm })} · {t('designer.paperPerRow', { count: paper.columns })} · {t('designer.paperGap', { value: paper.gapMm })} · {t('designer.paperMargin', { value: paper.marginMm })}
+        </dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="shrink-0 text-slate-500">{t('designer.summaryQr')}</dt>
+        <dd className="text-slate-800">{t('designer.qrSummary', { size: qr.sizeMm, answer: qr.codeUnderQr ? t('common:yes') : t('common:no') })}</dd>
+      </div>
+      <div className="flex gap-2 sm:col-span-2">
+        <dt className="shrink-0 text-slate-500">{t('designer.summaryPrints')}</dt>
+        <dd className="text-slate-800">{printed.length ? t('designer.printsWith', { fields: printed.join(', ') }) : t('designer.printsOnly')}</dd>
+      </div>
+      <div className="flex gap-2 sm:col-span-2">
+        <dt className="shrink-0 text-slate-500">{t('designer.summaryA4')}</dt>
+        <dd className="text-slate-800">{t('designer.sheetCount', { rows: labelRowsPerSheet(settings), columns: labelColumnsPerSheet(settings), total: stickersPerSheet(settings) })}</dd>
+      </div>
     </dl>
   )
 }
 
 function PreviewBox({ asset, settings, source, loading }: { asset: Asset | null; settings: LabelSettings; source: 'scan' | 'newest' | null; loading: boolean }) {
+  const { t } = useTranslation('assets')
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Preview · 1:1</span>
+        <span className="text-xs font-medium uppercase tracking-wide text-slate-500">{t('designer.previewLabel')}</span>
         {source && (
           <span className="text-xs text-slate-500">
-            {asset ? <span className="font-mono">{asset.code}</span> : null}
-            {source === 'scan' ? ' · last scanned' : ' · newest asset'}
+            {asset ? <span className="font-mono" dir="ltr">{asset.code}</span> : null}
+            {source === 'scan' ? ` · ${t('designer.lastScanned')}` : ` · ${t('designer.newestAsset')}`}
           </span>
         )}
       </div>
       <div className="flex min-h-[9rem] items-center justify-center overflow-auto rounded-lg border border-slate-200 bg-slate-100 p-4">
         {loading ? (
-          <Spinner label="Loading preview…" />
+          <Spinner label={t('designer.loadingPreview')} />
         ) : asset ? (
           <QrLabelPreviewFrame settings={settings}>
             <QrLabel variant="asset" token={assetToken(asset.id)} code={asset.code} settings={settings} lines={assetLabelLines(asset, settings)} />
           </QrLabelPreviewFrame>
         ) : (
           <p className="max-w-[22rem] text-center text-sm text-slate-500">
-            No asset to preview yet. Scan one (or add one) and its sticker shows up here.
+            {t('designer.noPreview')}
           </p>
         )}
       </div>
@@ -204,6 +232,7 @@ function PreviewBox({ asset, settings, source, loading }: { asset: Asset | null;
 }
 
 export default function LabelDesigner() {
+  const { t } = useTranslation(['assets', 'common'])
   const user = useAuthStore((s) => s.user)
   const admin = isAdmin(user)
 
@@ -224,8 +253,8 @@ export default function LabelDesigner() {
   }, [saved, touched])
 
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(saved), [draft, saved])
-  const problems = validate(draft)
-  const fits = fitWarnings(draft)
+  const problems = validate(draft, t)
+  const fits = fitWarnings(draft, t)
 
   const upd = (fn: (s: LabelSettings) => LabelSettings) => {
     setTouched(true)
@@ -263,32 +292,30 @@ export default function LabelDesigner() {
       onSuccess: (next) => {
         setTouched(false)
         setDraft(next)
-        setNotice({ kind: 'ok', text: 'Saved — every machine now prints this design.' })
+        setNotice({ kind: 'ok', text: t('designer.savedNotice') })
       },
-      onError: (err) => setNotice({ kind: 'err', text: (err as Error).message || 'The design could not be saved.' }),
+      onError: (err) => setNotice({ kind: 'err', text: (err as Error).message || t('designer.saveFailed') }),
     })
   }
 
   const onReset = () => {
     setDraft(LABEL_SETTINGS_DEFAULTS)
     setTouched(true)
-    setNotice({ kind: 'ok', text: 'Back to the defaults — press Save to apply them everywhere.' })
+    setNotice({ kind: 'ok', text: t('designer.resetNotice') })
   }
-
-  const sheetCount = `${labelRowsPerSheet(draft)} rows × ${labelColumnsPerSheet(draft)} columns = ${stickersPerSheet(draft)} stickers per A4 sheet`
 
   /* ---------- read-only: everyone who is not an admin ---------- */
   if (!admin) {
     return (
-      <section className="card p-5" aria-label="Label printing">
+      <section className="card p-5" aria-label={t('designer.aria')}>
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <Tag className="h-4 w-4 text-slate-400" aria-hidden /> Label printing
+            <Tag className="h-4 w-4 text-slate-400" aria-hidden /> {t('designer.title')}
           </h2>
-          <Badge>Read only</Badge>
+          <Badge>{t('designer.readOnly')}</Badge>
         </div>
         <p className="mb-4 text-xs text-slate-500">
-          Only an admin can change the sticker design — this is the design every machine prints.
+          {t('designer.readOnlyNote')}
         </p>
         <div className="grid gap-5 lg:grid-cols-5">
           <div className="lg:col-span-3"><SettingsSummary settings={saved} /></div>
@@ -300,25 +327,25 @@ export default function LabelDesigner() {
 
   /* ---------- the designer ---------- */
   return (
-    <section className="card p-5" aria-label="Label printing">
+    <section className="card p-5" aria-label={t('designer.aria')}>
       <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <Tag className="h-4 w-4 text-slate-400" aria-hidden /> Label printing
+            <Tag className="h-4 w-4 text-slate-400" aria-hidden /> {t('designer.title')}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">
-            The sticker design is shared: saving it changes what every machine prints. Assignment stickers are fixed.
+            {t('designer.sharedNote')}
           </p>
         </div>
         <span className="flex items-center gap-2">
-          {dirty && <Badge tone="amber">Unsaved changes</Badge>}
-          {!dirty && !notice && <Badge tone="green">Saved</Badge>}
+          {dirty && <Badge tone="amber">{t('designer.unsaved')}</Badge>}
+          {!dirty && !notice && <Badge tone="green">{t('designer.saved')}</Badge>}
         </span>
       </div>
 
       {settingsQuery.isError && (
         <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          The saved design could not be loaded — the preview shows the defaults. Saving will tell you whether it can be stored.
+          {t('designer.loadFailed')}
         </p>
       )}
 
@@ -326,9 +353,9 @@ export default function LabelDesigner() {
         {/* ---------- controls ---------- */}
         <div className="space-y-6 lg:col-span-3">
           <div>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Paper</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('designer.sectionPaper')}</h3>
             <label className="block">
-              <span className="label">Sheet</span>
+              <span className="label">{t('designer.sheet')}</span>
               <Select
                 className="mt-1"
                 value={draft.paper.preset}
@@ -347,50 +374,50 @@ export default function LabelDesigner() {
                   }))
                 }}
               >
-                {LABEL_PAPER_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-                <option value="custom">Custom</option>
+                {LABEL_PAPER_PRESETS.map((p) => <option key={p.id} value={p.id}>{t(PRESET_KEYS[p.id] ?? 'designer.presetCustom', { defaultValue: p.label })}</option>)}
+                <option value="custom">{t('designer.presetCustom')}</option>
               </Select>
             </label>
             <p className="mt-1 text-xs text-slate-500">
-              {presetDef ? 'A standard sheet — change a number below to make it custom.' : 'Custom size: every number is free.'}
+              {presetDef ? t('designer.presetHint') : t('designer.customHint')}
             </p>
             <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-5">
-              <NumField label="Width" value={draft.paper.widthMm} min={20} max={210} step={0.5} onChange={(v) => setPaper({ widthMm: v, preset: 'custom' })} />
-              <NumField label="Height" value={draft.paper.heightMm} min={12} max={120} step={0.5} onChange={(v) => setPaper({ heightMm: v, preset: 'custom' })} />
-              <NumField label="Per row" value={draft.paper.columns} min={1} max={6} suffix="cols" onChange={(v) => setPaper({ columns: v, preset: 'custom' })} />
-              <NumField label="Gap" value={draft.paper.gapMm} min={0} max={10} step={0.5} onChange={(v) => setPaper({ gapMm: v, preset: 'custom' })} />
-              <NumField label="Margin" value={draft.paper.marginMm} min={0} max={25} step={0.5} onChange={(v) => setPaper({ marginMm: v, preset: 'custom' })} />
+              <NumField label={t('designer.width')} value={draft.paper.widthMm} min={20} max={210} step={0.5} suffix={t('designer.mmSuffix')} onChange={(v) => setPaper({ widthMm: v, preset: 'custom' })} />
+              <NumField label={t('designer.height')} value={draft.paper.heightMm} min={12} max={120} step={0.5} suffix={t('designer.mmSuffix')} onChange={(v) => setPaper({ heightMm: v, preset: 'custom' })} />
+              <NumField label={t('designer.perRow')} value={draft.paper.columns} min={1} max={6} suffix={t('designer.colsSuffix')} onChange={(v) => setPaper({ columns: v, preset: 'custom' })} />
+              <NumField label={t('designer.gap')} value={draft.paper.gapMm} min={0} max={10} step={0.5} suffix={t('designer.mmSuffix')} onChange={(v) => setPaper({ gapMm: v, preset: 'custom' })} />
+              <NumField label={t('designer.margin')} value={draft.paper.marginMm} min={0} max={25} step={0.5} suffix={t('designer.mmSuffix')} onChange={(v) => setPaper({ marginMm: v, preset: 'custom' })} />
             </div>
           </div>
 
           <div>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">QR code</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('designer.sectionQr')}</h3>
             <div className="grid grid-cols-2 gap-3">
-              <NumField label="QR size" value={draft.qr.sizeMm} min={12} max={40} step={0.5} onChange={(v) => upd((s) => ({ ...s, qr: { ...s.qr, sizeMm: v } }))} />
+              <NumField label={t('designer.qrSize')} value={draft.qr.sizeMm} min={12} max={40} step={0.5} suffix={t('designer.mmSuffix')} onChange={(v) => upd((s) => ({ ...s, qr: { ...s.qr, sizeMm: v } }))} />
             </div>
             <div className="mt-2">
               <CheckRow
                 checked={draft.qr.codeUnderQr}
                 onChange={(v) => upd((s) => ({ ...s, qr: { ...s.qr, codeUnderQr: v } }))}
-                label="Repeat the code under the QR"
-                hint="The fallback when a sticker is scratched."
+                label={t('designer.codeUnderQr')}
+                hint={t('designer.codeUnderQrHint')}
               />
             </div>
           </div>
 
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Fields</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('designer.sectionFields')}</h3>
               <div className="flex items-center gap-1">
-                <Button size="sm" variant="ghost" onClick={selectAll}><Check className="h-3.5 w-3.5" /> Select all</Button>
-                <Button size="sm" variant="ghost" onClick={clearAll}>Clear</Button>
+                <Button size="sm" variant="ghost" onClick={selectAll}><Check className="h-3.5 w-3.5" /> {t('designer.selectAll')}</Button>
+                <Button size="sm" variant="ghost" onClick={clearAll}>{t('common:clear')}</Button>
               </div>
             </div>
-            <p className="mb-2 text-xs text-slate-500">The asset code is always printed. A column the asset does not have is simply skipped.</p>
+            <p className="mb-2 text-xs text-slate-500">{t('designer.fieldsHint')}</p>
             <div className="rounded-lg border border-slate-200 p-2">
-              <CheckRow checked={draft.fields.name} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, name: v } }))} label="Name" />
-              <CheckRow checked={draft.fields.serialNumber} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, serialNumber: v } }))} label="Serial number" />
-              <CheckRow checked={draft.fields.imei} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, imei: v } }))} label="IMEI" hint="Only phones have one — other stickers skip it." />
+              <CheckRow checked={draft.fields.name} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, name: v } }))} label={t('common:name')} />
+              <CheckRow checked={draft.fields.serialNumber} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, serialNumber: v } }))} label={t('designer.fieldSerial')} />
+              <CheckRow checked={draft.fields.imei} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, imei: v } }))} label={t('designer.fieldImei')} hint={t('designer.imeiHint')} />
 
               {columnOptions.length > 0 ? (
                 <div className="mt-2 grid grid-cols-1 gap-x-4 border-t border-slate-100 pt-2 sm:grid-cols-2">
@@ -406,14 +433,19 @@ export default function LabelDesigner() {
                 </div>
               ) : (
                 <p className="mt-2 border-t border-slate-100 px-1 pt-2 text-xs text-slate-500">
-                  {fieldsQuery.isLoading ? 'Loading the custom columns…' : 'No custom columns are defined on any category yet.'}
+                  {fieldsQuery.isLoading ? t('designer.loadingColumns') : t('designer.noColumns')}
                 </p>
               )}
             </div>
           </div>
 
           <div className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
-            <span className="inline-flex items-center gap-1.5"><Info className="h-4 w-4 text-slate-400" aria-hidden /> A4 sheet: <b className="font-semibold">{sheetCount}</b></span>
+            <span className="inline-flex items-center gap-1.5">
+              <Info className="h-4 w-4 text-slate-400" aria-hidden /> {t('designer.a4Sheet')}{' '}
+              <b className="font-semibold">
+                {t('designer.sheetCountLong', { rows: labelRowsPerSheet(draft), columns: labelColumnsPerSheet(draft), total: stickersPerSheet(draft) })}
+              </b>
+            </span>
           </div>
 
           {problems.length > 0 && (
@@ -439,14 +471,14 @@ export default function LabelDesigner() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Button onClick={onSave} loading={save.isPending} disabled={!dirty || problems.length > 0}>
-              <Save className="h-4 w-4" /> Save
+              <Save className="h-4 w-4" /> {t('common:save')}
             </Button>
             <Button variant="secondary" onClick={onReset} disabled={save.isPending}>
-              <RotateCcw className="h-4 w-4" /> Reset to defaults
+              <RotateCcw className="h-4 w-4" /> {t('designer.resetDefaults')}
             </Button>
             {asset && (
-              <Link to={`/assets/labels?ids=${asset.id}`} className="ml-auto">
-                <Button variant="ghost"><Printer className="h-4 w-4" /> Print a test sheet</Button>
+              <Link to={`/assets/labels?ids=${asset.id}`} className="ms-auto">
+                <Button variant="ghost"><Printer className="h-4 w-4" /> {t('designer.printTest')}</Button>
               </Link>
             )}
           </div>
@@ -456,7 +488,7 @@ export default function LabelDesigner() {
         <div className="lg:col-span-2">
           <PreviewBox asset={asset} settings={draft} source={source} loading={previewLoading} />
           <p className="mt-2 text-xs text-slate-500">
-            The preview is a real sticker at 1:1 mm. “Print a test sheet” opens the labels page with this asset.
+            {t('designer.previewNote')}
           </p>
         </div>
       </div>

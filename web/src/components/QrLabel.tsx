@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next'
 import QrCode from '@/components/QrCode'
 import { cn } from '@/lib/utils'
 import { LABEL_SETTINGS_DEFAULTS } from '@/api/hooks'
@@ -107,6 +108,10 @@ export function assetLabelLines(asset: Asset, settings: LabelSettings): LabelLin
 export default function QrLabel({
   variant = 'asset', token, code, name, serial, date, itemCount, lines, settings, className,
 }: QrLabelProps) {
+  // Phase 13: only the QR's accessible title is chrome. Everything inside the sticker — code, name,
+  // serial, the tiny code under the QR, `N items` on an assignment sticker — is print content and is
+  // left byte-for-byte as it was.
+  const { t } = useTranslation('assets')
   const isAssign = variant === 'assignment'
   const conf = settings ?? LABEL_SETTINGS_DEFAULTS
 
@@ -133,9 +138,9 @@ export default function QrLabel({
   const qrMm = isAssign ? 22 : conf.qr.sizeMm
 
   return (
-    <div className={cn('qrl-sticker', isAssign && 'qrl-sticker--assign', className)} data-qr-kind={variant}>
+    <div className={cn('qrl-sticker', isAssign && 'qrl-sticker--assign', className)} data-qr-kind={variant} dir="ltr">
       <div className="qrl-left">
-        <QrCode value={token} size={`${qrMm}mm`} className="qrl-qr" title={`${isAssign ? 'Assignment' : 'Asset'} QR ${code}`} />
+        <QrCode value={token} size={`${qrMm}mm`} className="qrl-qr" title={t(isAssign ? 'sticker.assignmentQrTitle' : 'sticker.assetQrTitle', { code })} />
         {/* Scratched-sticker fallback: the code again, tiny, right under the QR. */}
         {codeUnderQr && <div className="qrl-under">{code}</div>}
       </div>
@@ -168,7 +173,8 @@ export function QrLabelSheet({
 }: { children: React.ReactNode; settings?: LabelSettings; className?: string; breakAfter?: boolean }) {
   const conf = settings ?? LABEL_SETTINGS_DEFAULTS
   return (
-    <div className="qrl-root">
+    // `dir="ltr"`: a sheet is physical print geometry, not text. An Arabic session must not mirror it.
+    <div className="qrl-root" dir="ltr">
       <div className={cn('qrl-sheet', breakAfter && 'qrl-sheet--page', className)}>{children}</div>
       <style>{labelCss(conf)}</style>
     </div>
@@ -178,7 +184,7 @@ export function QrLabelSheet({
 /** A single sticker at 1:1 mm (the designer's preview): same stylesheet, no sheet chrome. */
 export function QrLabelPreviewFrame({ children, settings, className }: { children: React.ReactNode; settings: LabelSettings; className?: string }) {
   return (
-    <div className={cn('qrl-root qrl-root--inline', className)}>
+    <div className={cn('qrl-root qrl-root--inline', className)} dir="ltr">
       {children}
       <style>{labelCss(settings)}</style>
     </div>
@@ -223,6 +229,8 @@ export function labelCss(s: LabelSettings): string {
     min-height: 100vh;
     padding: 8mm 0 16mm;
     color: #000;
+    /* Print geometry is direction-neutral: pinned LTR even when <html dir="rtl"> (Phase 13). */
+    direction: ltr;
   }
   /* Inline preview: the designer shows a sticker, not a page. */
   .qrl-root--inline {

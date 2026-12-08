@@ -1,12 +1,14 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, CheckCircle2, FileText, Printer, TriangleAlert, X } from 'lucide-react'
 import { useAssignmentDetail, useAssignmentReturnForm, useSubmitPhoneReturn, useUploadReturnPhotos } from '@/api/hooks'
 import type { AssetConditionChange, ComparisonField, Photo, ReturnOutState, ReturnSubmitUnreturned, SelectOption } from '@/api/types'
 import { CONDITIONS } from '@/api/types'
-import { fmtDate, titleCase } from '@/lib/utils'
+import { fmtDate } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, SearchableSelect, Select, Spinner, Textarea } from '@/components/ui'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
+import { comparisonLabel, comparisonValue, conditionLabel, photoTypeLabel, roleLabel, severityLabel, unreturnedKindLabel } from '@/components/AssignmentLabels'
 
 /* ------------------------------------------------------------------ */
 /* Return-state form model (string-based inputs)                       */
@@ -138,30 +140,25 @@ function idFieldOptions(base: SelectOption[], current: string | null): SelectOpt
 
 const severityTone: Record<string, 'red' | 'amber' | 'slate'> = { CRITICAL: 'red', WARNING: 'amber', INFO: 'slate' }
 
-function fmtVal(v: unknown): string {
-  if (v === null || v === undefined || v === '') return '—'
-  if (typeof v === 'boolean') return v ? 'Yes' : 'No'
-  return String(v)
-}
-
 function ComparisonTable({ comparison }: { comparison: ComparisonField[] }) {
+  const { t } = useTranslation(['assignments', 'common'])
   return (
     <div className="card overflow-hidden">
-      <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Comparison</div>
+      <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('back.comparison')}</div>
       <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-200">
           <thead className="bg-slate-50">
             <tr>
-              <th className="th">Field</th><th className="th">At handover</th><th className="th">At return</th><th className="th">Severity</th>
+              <th className="th">{t('back.field')}</th><th className="th">{t('back.atHandover')}</th><th className="th">{t('back.atReturn')}</th><th className="th">{t('back.severity')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {comparison.map((c) => (
               <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40' : ''}>
-                <td className="td font-medium text-slate-900">{c.label}</td>
-                <td className="td">{fmtVal(c.valueAtHandover)}</td>
-                <td className="td">{fmtVal(c.valueAtReturn)}</td>
-                <td className="td"><Badge tone={severityTone[c.severity] ?? 'slate'}>{c.severity}</Badge></td>
+                <td className="td font-medium text-slate-900">{comparisonLabel(t, c.fieldKey, c.label)}</td>
+                <td className="td">{comparisonValue(t, c.valueAtHandover)}</td>
+                <td className="td">{comparisonValue(t, c.valueAtReturn)}</td>
+                <td className="td"><Badge tone={severityTone[c.severity] ?? 'slate'}>{severityLabel(t, c.severity)}</Badge></td>
               </tr>
             ))}
           </tbody>
@@ -173,30 +170,31 @@ function ComparisonTable({ comparison }: { comparison: ComparisonField[] }) {
 
 /** Old (handover) vs new (return) photos, front and back side by side. */
 function PhotoComparison({ oldPhotos, newPhotos }: { oldPhotos: Photo[]; newPhotos: Photo[] }) {
-  const tile = (t: 'FRONT' | 'BACK', list: Photo[], tone: 'blue' | 'green') => {
-    const p = list.find((x) => x.type?.toUpperCase() === t)
+  const { t } = useTranslation('assignments')
+  const tile = (type: 'FRONT' | 'BACK', list: Photo[], tone: 'blue' | 'green') => {
+    const p = list.find((x) => x.type?.toUpperCase() === type)
     const isHandover = tone === 'blue'
     return p
       ? <div className="relative aspect-square w-full rounded-lg border border-slate-200">
-          <img src={p.url} alt={`${titleCase(t)} ${p.type}`} className="aspect-square w-full rounded-lg object-cover" />
-          <span className={"absolute bottom-1 right-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"}>{isHandover ? 'At handover' : 'At return'}</span>
+          <img src={p.url} alt={t('items.photoAlt', { type: photoTypeLabel(t, type) })} className="aspect-square w-full rounded-lg object-cover" />
+          <span className={"absolute bottom-1 end-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"}>{isHandover ? t('back.atHandover') : t('back.atReturn')}</span>
         </div>
-      : <div key={t} className="flex aspect-square w-full items-center justify-center rounded-lg border-2 border-dashed text-xs text-slate-400">{titleCase(t)}</div>
+      : <div key={type} className="flex aspect-square w-full items-center justify-center rounded-lg border-2 border-dashed text-xs text-slate-400">{photoTypeLabel(t, type)}</div>
   }
   const side = (heading: string, list: Photo[], tone: 'blue' | 'green') => (
     <div>
       <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{heading}</p>
       <div className="grid grid-cols-2 gap-2">
-        {(['FRONT', 'BACK'] as const).map((t) => tile(t, list, tone))}
+        {(['FRONT', 'BACK'] as const).map((type) => tile(type, list, tone))}
       </div>
     </div>
   )
   return (
     <div className="card overflow-hidden">
-      <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Photos</div>
+      <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('back.photos')}</div>
       <div className="grid gap-4 p-4 sm:grid-cols-2">
-        {side('At handover', oldPhotos, 'blue')}
-        {side('At return', newPhotos, 'green')}
+        {side(t('back.atHandover'), oldPhotos, 'blue')}
+        {side(t('back.atReturn'), newPhotos, 'green')}
       </div>
     </div>
   )
@@ -218,30 +216,31 @@ function ReturnPhotoPicker({ photos, uploading, error, onPick, onRemove }: {
   onPick: (list: FileList | null) => void
   onRemove: (type: 'FRONT' | 'BACK') => void
 }) {
+  const { t } = useTranslation('assignments')
   const inputRef = useRef<HTMLInputElement>(null)
   return (
     <div className="space-y-3">
-      <p className="text-sm text-slate-500">Re-photograph the phone: add a front and a back photo.</p>
+      <p className="text-sm text-slate-500">{t('back.rephotograph')}</p>
       {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
-      {uploading && <p className="text-xs text-slate-500">Uploading…</p>}
+      {uploading && <p className="text-xs text-slate-500">{t('back.uploading')}</p>}
       <input ref={inputRef} type="file" accept={ACCEPT} capture="environment" className="hidden"
         onChange={(e) => { onPick(e.target.files); e.target.value = '' }} />
       <div className="grid cursor-pointer gap-4 sm:grid-cols-2" onClick={() => inputRef.current?.click()}>
-        {(['FRONT', 'BACK'] as const).map((t) => {
-          const pick = photos.find((p) => p.type === t)
+        {(['FRONT', 'BACK'] as const).map((type) => {
+          const pick = photos.find((p) => p.type === type)
           return (
-            <div key={t} className={`relative flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
+            <div key={type} className={`relative flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
               {pick ? (
                 <>
-                  <img src={pick.url} alt={`${titleCase(t)} photo`} className="h-full w-full object-cover" />
-                  <button type="button" onClick={(ev) => { ev.stopPropagation(); onRemove(t) }}
-                    aria-label={`Remove ${t} photo`}
-                    className="absolute right-2 top-2 rounded-full bg-red-600 p-1 text-white shadow hover:bg-red-700">
+                  <img src={pick.url} alt={t('items.photoAlt', { type: photoTypeLabel(t, type) })} className="h-full w-full object-cover" />
+                  <button type="button" onClick={(ev) => { ev.stopPropagation(); onRemove(type) }}
+                    aria-label={t('back.removePhoto', { type: photoTypeLabel(t, type) })}
+                    className="absolute end-2 top-2 rounded-full bg-red-600 p-1 text-white shadow hover:bg-red-700">
                     <X className="h-4 w-4" />
                   </button>
                 </>
               ) : (
-                <><Camera className="h-8 w-8" /><span>{titleCase(t)} photo</span></>
+                <><Camera className="h-8 w-8" /><span>{t('field.photoType', { type: photoTypeLabel(t, type) })}</span></>
               )}
             </div>
           )
@@ -271,35 +270,28 @@ function IdSelect({ value, label, options, onChange }: {
   options: SelectOption[]
   onChange: (v: string) => void
 }) {
+  const { t } = useTranslation('assignments')
   return (
     <Field label={label}>
-      <SearchableSelect ariaLabel={label} options={options} value={value} onChange={onChange} placeholder="Type to filter…" selectPlaceholder="— none —" />
+      <SearchableSelect ariaLabel={label} options={options} value={value} onChange={onChange} placeholder={t('common:searchPlaceholder')} selectPlaceholder={t('phone.accountPlaceholder')} />
     </Field>
   )
 }
 
 /** A field the delivery never carried: visible for the record, but nothing to return and nothing to submit. */
 function NotHandedOver({ label, testId }: { label: string; testId?: string }) {
+  const { t } = useTranslation('assignments')
   return (
     <Field label={label}>
       <p data-testid={testId} className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-500">
-        Not handed over
+        {t('back.notHandedOver')}
       </p>
     </Field>
   )
 }
 
-/** How an AssignmentItem role reads in the item-condition list. */
-const ROLE_LABELS: Record<string, string> = {
-  BUNDLED: 'bundled',
-  BUNDLED_ITEM: 'bundled',
-  CHARGER_CABLE: 'charger cable',
-  CHARGER_ADAPTER: 'charger adapter',
-  SIM1: 'SIM 1',
-  SIM2: 'SIM 2',
-}
-
 export default function ReturnPage() {
+  const { t } = useTranslation(['assignments', 'common'])
   const { id } = useParams()
   const { data, isLoading, isError, error, refetch } = useAssignmentReturnForm(id)
   const submit = useSubmitPhoneReturn(id ?? '')
@@ -337,14 +329,16 @@ export default function ReturnPage() {
   const cableOpts = useMemo(() => idFieldOptions(out?.options?.chargerCables ?? [], out?.chargerCableAssetId ?? null), [out])
   const adapterOpts = useMemo(() => idFieldOptions(out?.options?.chargerAdapters ?? [], out?.chargerAdapterAssetId ?? null), [out])
 
-  if (isLoading) return <Spinner />
+  if (isLoading) return <Spinner label={t('common:loading')} />
   if (isError || !data || !out) {
     const status = (error as { status?: number })?.status
     return (
       <>
-        <Link to="/assignments" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4" /> Assignments</Link>
+        <Link to="/assignments" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+          <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignments')}
+        </Link>
         {status === 409 ? (
-          <div className="card"><EmptyState title="This assignment is not active" hint="Only active assignments can be returned." /></div>
+          <div className="card"><EmptyState title={t('back.notActive')} hint={t('back.notActiveHint')} /></div>
         ) : (
           <ErrorState error={error} onRetry={() => refetch()} />
         )}
@@ -359,23 +353,23 @@ export default function ReturnPage() {
     const files = Array.from(list ?? [])
     if (!files.length) return
     const bad = files.find((f) => !ACCEPT.split(',').includes(f.type))
-    if (bad) return setPhotoErr(`“${bad.name}” is not a JPEG/PNG/WebP image.`)
+    if (bad) return setPhotoErr(t('wizard.photoNotImage', { name: bad.name }))
     const big = files.find((f) => f.size > MAX_MB * 1024 * 1024)
-    if (big) return setPhotoErr(`“${big.name}” is larger than ${MAX_MB} MB.`)
-    const t: 'FRONT' | 'BACK' = returnPhotos.some((p) => p.type === 'FRONT') ? 'BACK' : 'FRONT'
-    const picks = files.map((f) => ({ type: t, file: f, url: URL.createObjectURL(f) }))
-    setReturnPhotos([...returnPhotos.filter((p) => p.type !== t), ...picks])
-    upload.mutate({ files, type: t }, {
-      onSuccess: (up) => setPersistedPhotos((prev) => [...prev.filter((p) => p.type !== t), ...up]),
-      onError: () => setPhotoErr('Saved locally, but the upload to the server failed — this photo will not appear in the comparison.'),
+    if (big) return setPhotoErr(t('wizard.photoTooLarge', { name: big.name, max: MAX_MB }))
+    const type: 'FRONT' | 'BACK' = returnPhotos.some((p) => p.type === 'FRONT') ? 'BACK' : 'FRONT'
+    const picks = files.map((f) => ({ type, file: f, url: URL.createObjectURL(f) }))
+    setReturnPhotos([...returnPhotos.filter((p) => p.type !== type), ...picks])
+    upload.mutate({ files, type }, {
+      onSuccess: (up) => setPersistedPhotos((prev) => [...prev.filter((p) => p.type !== type), ...up]),
+      onError: () => setPhotoErr(t('back.uploadFailed')),
     })
   }
 
-  const removePhoto = (t: 'FRONT' | 'BACK') => {
-    const p = returnPhotos.find((x) => x.type === t)
+  const removePhoto = (type: 'FRONT' | 'BACK') => {
+    const p = returnPhotos.find((x) => x.type === type)
     if (p) URL.revokeObjectURL(p.url)
-    setReturnPhotos(returnPhotos.filter((x) => x.type !== t))
-    setPersistedPhotos((prev) => prev.filter((x) => x.type !== t))
+    setReturnPhotos(returnPhotos.filter((x) => x.type !== type))
+    setPersistedPhotos((prev) => prev.filter((x) => x.type !== type))
   }
 
   const doSubmit = () => {
@@ -403,49 +397,57 @@ export default function ReturnPage() {
   if (result) {
     return (
       <>
-        <Link to={`/assignments/${id}`} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4" /> Back to assignment</Link>
+        <Link to={`/assignments/${id}`} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+          <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignment')}
+        </Link>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="font-mono text-xs font-semibold text-brand-700">{result.assignmentCode}</p>
-            <h1 className="text-xl font-semibold text-slate-900 sm:text-2xl">Return complete</h1>
+            <p className="font-mono text-xs font-semibold text-brand-700" dir="ltr">{result.assignmentCode}</p>
+            <h1 className="text-xl font-semibold text-slate-900 sm:text-2xl">{t('back.complete')}</h1>
           </div>
           {result.hasDiscrepancies ? (
-            <Badge tone="red"><TriangleAlert className="mr-1 h-3 w-3" /> {result.comparison.filter((c) => c.isDiscrepancy).length} discrepancies</Badge>
+            <Badge tone="red"><TriangleAlert className="me-1 h-3 w-3" /> {t('back.discrepancies', { count: result.comparison.filter((c) => c.isDiscrepancy).length })}</Badge>
           ) : (
-            <Badge tone="green"><CheckCircle2 className="mr-1 h-3 w-3" /> No discrepancies</Badge>
+            <Badge tone="green"><CheckCircle2 className="me-1 h-3 w-3" /> {t('back.noDiscrepancies')}</Badge>
           )}
         </div>
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Link to={`/assignments/${id}/return-receipt`}><Button type="button"><Printer className="h-4 w-4" /> Print return receipt</Button></Link>
-          <Link to={`/assignments/${id}/return-record`}><Button type="button" variant="secondary"><FileText className="h-4 w-4" /> View return record</Button></Link>
+          <Link to={`/assignments/${id}/return-receipt`}><Button type="button"><Printer className="h-4 w-4" /> {t('back.printReceipt')}</Button></Link>
+          <Link to={`/assignments/${id}/return-record`}><Button type="button" variant="secondary"><FileText className="h-4 w-4" /> {t('back.viewRecord')}</Button></Link>
         </div>
         {result.unreturnedItems.length > 0 && (
           <div role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="unreturned-warning">
-            <p className="flex items-center gap-2 font-semibold"><TriangleAlert className="h-4 w-4" /> {result.unreturnedItems.length} item{result.unreturnedItems.length === 1 ? '' : 's'} not returned</p>
-            <ul className="mt-2 list-disc pl-6">
+            <p className="flex items-center gap-2 font-semibold"><TriangleAlert className="h-4 w-4" /> {t('back.unreturnedWarning', { count: result.unreturnedItems.length })}</p>
+            <ul className="mt-2 list-disc ps-6">
               {result.unreturnedItems.map((u) => (
-                <li key={`${u.kind}-${u.code}`}><span className="font-mono text-xs font-semibold">{u.code}</span> · {u.name} <span className="text-xs text-amber-700">({titleCase(u.kind)})</span></li>
+                <li key={`${u.kind}-${u.code}`}><span className="font-mono text-xs font-semibold" dir="ltr">{u.code}</span> · {u.name} <span className="text-xs text-amber-700">({unreturnedKindLabel(t, u.kind)})</span></li>
               ))}
             </ul>
-            <p className="mt-2"><Link to={`/assignments/${id}/return-record`} className="font-medium text-amber-900 underline">Open the return record</Link> to mark them returned or lost later.</p>
+            <p className="mt-2">
+              <Trans
+                i18nKey="back.unreturnedHint"
+                ns="assignments"
+                components={{ link: <Link to={`/assignments/${id}/return-record`} className="font-medium text-amber-900 underline" /> }}
+              />
+            </p>
           </div>
         )}
         <div className="space-y-4">
           {result.assetConditions.length > 0 && (
             <div className="card overflow-hidden" data-testid="asset-conditions">
-              <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Asset condition</div>
+              <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('back.assetCondition')}</div>
               <ul className="divide-y divide-slate-100 text-sm">
                 {result.assetConditions.map((c) => (
                   <li key={c.assetId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                     <span>
-                      <span className="font-mono text-xs font-semibold text-slate-700">{c.code}</span>
-                      <span className="ml-2 text-slate-600">{c.name}</span>
+                      <span className="font-mono text-xs font-semibold text-slate-700" dir="ltr">{c.code}</span>
+                      <span className="ms-2 text-slate-600">{c.name}</span>
                     </span>
                     <span className="text-slate-900">
-                      Asset condition is now: <strong>{c.to ? titleCase(c.to) : '—'}</strong>
+                      {t('back.assetConditionNowLabel')} <strong>{c.to ? conditionLabel(t, c.to) : '—'}</strong>
                       {c.changed
-                        ? <span className="ml-2 text-xs text-amber-700">({c.from ? titleCase(c.from) : '—'} → {c.to ? titleCase(c.to) : '—'})</span>
-                        : <span className="ml-2 text-xs text-slate-500">(unchanged)</span>}
+                        ? <span className="ms-2 text-xs text-amber-700">({c.from ? conditionLabel(t, c.from) : '—'} → {c.to ? conditionLabel(t, c.to) : '—'})</span>
+                        : <span className="ms-2 text-xs text-slate-500">{t('back.unchanged')}</span>}
                     </span>
                   </li>
                 ))}
@@ -461,95 +463,97 @@ export default function ReturnPage() {
 
   return (
     <>
-      <Link to={`/assignments/${id}`} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4" /> Back to assignment</Link>
+      <Link to={`/assignments/${id}`} className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignment')}
+      </Link>
       <div className="mb-6">
-        <p className="font-mono text-xs font-semibold text-brand-700">{data.assignmentCode}</p>
-        <h1 className="text-xl font-semibold text-slate-900 sm:text-2xl">Return / handback</h1>
-        <p className="mt-1 text-sm text-slate-500">{out.employeeFullName} · {out.workIdentityName} · {out.assetCode} {out.assetName}</p>
+        <p className="font-mono text-xs font-semibold text-brand-700" dir="ltr">{data.assignmentCode}</p>
+        <h1 className="text-xl font-semibold text-slate-900 sm:text-2xl">{t('back.title')}</h1>
+        <p className="mt-1 text-sm text-slate-500">{out.employeeFullName} · {out.workIdentityName} · <span dir="ltr">{out.assetCode}</span> {out.assetName}</p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Handover (out) — read-only */}
         <div className="card p-5">
-          <h2 className="mb-3 text-sm font-semibold text-slate-900">Handover</h2>
+          <h2 className="mb-3 text-sm font-semibold text-slate-900">{t('back.handover')}</h2>
           <dl className="divide-y divide-slate-100 text-sm">
-            <Row label="Condition">{titleCase(out.condition)}</Row>
-            <Row label="Chats (normal)">{out.wa1ChatNormalCount ?? '—'}</Row>
-            <Row label="Chats (archived)">{out.wa1ChatArchivedCount ?? '—'}</Row>
-            <Row label="Backup date">{out.wa1BackupDate ? fmtDate(out.wa1BackupDate) : '—'}</Row>
-            <Row label="Backup size">{out.wa1BackupUsedGB ?? '—'} GB of {out.wa1BackupTotalGB ?? '—'} GB</Row>
+            <Row label={t('common:condition')}>{conditionLabel(t, out.condition)}</Row>
+            <Row label={t('field.chatsNormal', { which: 1 })}>{out.wa1ChatNormalCount ?? '—'}</Row>
+            <Row label={t('field.chatsArchived', { which: 1 })}>{out.wa1ChatArchivedCount ?? '—'}</Row>
+            <Row label={t('field.backupDate', { which: 1 })}>{out.wa1BackupDate ? fmtDate(out.wa1BackupDate) : '—'}</Row>
+            <Row label={t('field.backupSize', { which: 1 })}>{t('back.backupSizeValue', { used: out.wa1BackupUsedGB ?? '—', total: out.wa1BackupTotalGB ?? '—' })}</Row>
             {hasSecondWhatsApp && (
               <>
-                <Row label="Chats 2 (normal)">{out.wa2ChatNormalCount ?? '—'}</Row>
-                <Row label="Chats 2 (archived)">{out.wa2ChatArchivedCount ?? '—'}</Row>
-                <Row label="Backup date 2">{out.wa2BackupDate ? fmtDate(out.wa2BackupDate) : '—'}</Row>
-                <Row label="Backup size 2">{out.wa2BackupUsedGB ?? '—'} GB of {out.wa2BackupTotalGB ?? '—'} GB</Row>
+                <Row label={t('field.chatsNormal', { which: 2 })}>{out.wa2ChatNormalCount ?? '—'}</Row>
+                <Row label={t('field.chatsArchived', { which: 2 })}>{out.wa2ChatArchivedCount ?? '—'}</Row>
+                <Row label={t('field.backupDate', { which: 2 })}>{out.wa2BackupDate ? fmtDate(out.wa2BackupDate) : '—'}</Row>
+                <Row label={t('field.backupSize', { which: 2 })}>{t('back.backupSizeValue', { used: out.wa2BackupUsedGB ?? '—', total: out.wa2BackupTotalGB ?? '—' })}</Row>
               </>
             )}
-            <Row label="SIM 1">{out.sim1Number}</Row>
-            {hasSim2 && <Row label="SIM 2">{out.sim2Number}</Row>}
-            <Row label="Bitrix">{out.bitrixAccountId ? optionLabel(out.bitrixAccountId, bitrixOpts) : '—'}</Row>
-            <Row label="Charger cable">{out.chargerCableAssetId ? optionLabel(out.chargerCableAssetId, cableOpts) : '—'}</Row>
-            <Row label="Charger adapter">{out.chargerAdapterAssetId ? optionLabel(out.chargerAdapterAssetId, adapterOpts) : '—'}</Row>
+            <Row label={t('field.sim', { which: 1 })}><span dir="ltr">{out.sim1Number}</span></Row>
+            {hasSim2 && <Row label={t('field.sim', { which: 2 })}><span dir="ltr">{out.sim2Number}</span></Row>}
+            <Row label={t('field.bitrixAccount')}>{out.bitrixAccountId ? optionLabel(out.bitrixAccountId, bitrixOpts) : '—'}</Row>
+            <Row label={t('field.chargerCable')}>{out.chargerCableAssetId ? optionLabel(out.chargerCableAssetId, cableOpts) : '—'}</Row>
+            <Row label={t('field.chargerAdapter')}>{out.chargerAdapterAssetId ? optionLabel(out.chargerAdapterAssetId, adapterOpts) : '—'}</Row>
           </dl>
         </div>
 
         {/* Return — editable */}
         <div className="card p-5">
-          <h2 className="mb-3 text-sm font-semibold text-slate-900">Return</h2>
+          <h2 className="mb-3 text-sm font-semibold text-slate-900">{t('back.returnSection')}</h2>
           <div className="space-y-4">
-            <Field label="Condition" required>
+            <Field label={t('common:condition')} required>
               <Select value={active!.returnCondition} onChange={(e) => set({ returnCondition: e.target.value })}>
-                {CONDITIONS.map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
+                {CONDITIONS.map((c) => <option key={c} value={c}>{conditionLabel(t, c)}</option>)}
               </Select>
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Chats (normal)">
+              <Field label={t('field.chatsNormal', { which: 1 })}>
                 <Input type="number" min={0} value={active!.wa1ChatNormalCount} onChange={(e) => set({ wa1ChatNormalCount: e.target.value })} />
               </Field>
-              <Field label="Chats (archived)">
+              <Field label={t('field.chatsArchived', { which: 1 })}>
                 <Input type="number" min={0} value={active!.wa1ChatArchivedCount} onChange={(e) => set({ wa1ChatArchivedCount: e.target.value })} />
               </Field>
-              <Field label="Backup date">
+              <Field label={t('field.backupDateShort')}>
                 <Input type="date" value={active!.wa1BackupDate} onChange={(e) => set({ wa1BackupDate: e.target.value })} />
               </Field>
-              <Field label="Backup used (GB)">
+              <Field label={t('field.backupUsedGb')}>
                 <Input type="number" min={0} step="0.1" value={active!.wa1BackupUsedGB} onChange={(e) => set({ wa1BackupUsedGB: e.target.value })} />
               </Field>
-              <Field label="Backup total (GB)">
+              <Field label={t('field.backupTotalGb')}>
                 <Input type="number" min={0} step="0.1" value={active!.wa1BackupTotalGB} onChange={(e) => set({ wa1BackupTotalGB: e.target.value })} />
               </Field>
             </div>
             {hasSecondWhatsApp && (
               <div className="rounded-xl border border-slate-200 p-4" data-testid="second-whatsapp-block">
-                <h3 className="mb-1 text-sm font-semibold text-slate-900">Second WhatsApp</h3>
-                <p className="mb-3 text-xs text-slate-500">This delivery carried a second WhatsApp account — record its figures at return.</p>
+                <h3 className="mb-1 text-sm font-semibold text-slate-900">{t('back.secondWhatsapp')}</h3>
+                <p className="mb-3 text-xs text-slate-500">{t('back.secondWhatsappHint')}</p>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Chats 2 (normal)">
+                  <Field label={t('field.chatsNormal', { which: 2 })}>
                     <Input type="number" min={0} value={active!.wa2ChatNormalCount} onChange={(e) => set({ wa2ChatNormalCount: e.target.value })} />
                   </Field>
-                  <Field label="Chats 2 (archived)">
+                  <Field label={t('field.chatsArchived', { which: 2 })}>
                     <Input type="number" min={0} value={active!.wa2ChatArchivedCount} onChange={(e) => set({ wa2ChatArchivedCount: e.target.value })} />
                   </Field>
-                  <Field label="Backup date 2">
+                  <Field label={t('field.backupDate', { which: 2 })}>
                     <Input type="date" value={active!.wa2BackupDate} onChange={(e) => set({ wa2BackupDate: e.target.value })} />
                   </Field>
-                  <Field label="Backup used 2 (GB)">
+                  <Field label={t('field.backupUsedGbWhich', { which: 2 })}>
                     <Input type="number" min={0} step="0.1" value={active!.wa2BackupUsedGB} onChange={(e) => set({ wa2BackupUsedGB: e.target.value })} />
                   </Field>
-                  <Field label="Backup total 2 (GB)">
+                  <Field label={t('field.backupTotalGbWhich', { which: 2 })}>
                     <Input type="number" min={0} step="0.1" value={active!.wa2BackupTotalGB} onChange={(e) => set({ wa2BackupTotalGB: e.target.value })} />
                   </Field>
                 </div>
               </div>
             )}
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="SIM 1">
-                <Input value={active!.sim1Number} onChange={(e) => set({ sim1Number: e.target.value })} />
+              <Field label={t('field.sim', { which: 1 })}>
+                <Input value={active!.sim1Number} onChange={(e) => set({ sim1Number: e.target.value })} dir="ltr" />
               </Field>
               {hasSim2 && (
-                <Field label="SIM 2">
-                  <Input value={active!.sim2Number} onChange={(e) => set({ sim2Number: e.target.value })} />
+                <Field label={t('field.sim', { which: 2 })}>
+                  <Input value={active!.sim2Number} onChange={(e) => set({ sim2Number: e.target.value })} dir="ltr" />
                 </Field>
               )}
             </div>
@@ -557,39 +561,37 @@ export default function ReturnPage() {
               {/* Accessories the delivery did not carry keep their place as a read-only "not handed over"
                   row — nothing to return, and buildReturnPayload never sends those keys. */}
               {hasValue(out.bitrixAccountId) ? (
-                <IdSelect label="Bitrix account" value={active!.bitrixAccountId} options={bitrixOpts} onChange={(v) => set({ bitrixAccountId: v })} />
+                <IdSelect label={t('field.bitrixAccount')} value={active!.bitrixAccountId} options={bitrixOpts} onChange={(v) => set({ bitrixAccountId: v })} />
               ) : (
-                <NotHandedOver label="Bitrix account" testId="not-handed-over-bitrix" />
+                <NotHandedOver label={t('field.bitrixAccount')} testId="not-handed-over-bitrix" />
               )}
               {hasValue(out.chargerCableAssetId) ? (
-                <IdSelect label="Charger cable" value={active!.chargerCableAssetId} options={cableOpts} onChange={(v) => set({ chargerCableAssetId: v })} />
+                <IdSelect label={t('field.chargerCable')} value={active!.chargerCableAssetId} options={cableOpts} onChange={(v) => set({ chargerCableAssetId: v })} />
               ) : (
-                <NotHandedOver label="Charger cable" testId="not-handed-over-cable" />
+                <NotHandedOver label={t('field.chargerCable')} testId="not-handed-over-cable" />
               )}
               {hasValue(out.chargerAdapterAssetId) ? (
-                <IdSelect label="Charger adapter" value={active!.chargerAdapterAssetId} options={adapterOpts} onChange={(v) => set({ chargerAdapterAssetId: v })} />
+                <IdSelect label={t('field.chargerAdapter')} value={active!.chargerAdapterAssetId} options={adapterOpts} onChange={(v) => set({ chargerAdapterAssetId: v })} />
               ) : (
-                <NotHandedOver label="Charger adapter" testId="not-handed-over-adapter" />
+                <NotHandedOver label={t('field.chargerAdapter')} testId="not-handed-over-adapter" />
               )}
             </div>
             {returnItems.length > 0 && (
               <div className="rounded-xl border border-slate-200 p-4" data-testid="return-item-conditions">
-                <h3 className="mb-1 text-sm font-semibold text-slate-900">Items at return — condition</h3>
-                <p className="mb-3 text-xs text-slate-500">
-                  Every item the delivery carried comes back with the phone. Set the condition of any that came back worse — only changed ones are sent.
-                </p>
+                <h3 className="mb-1 text-sm font-semibold text-slate-900">{t('back.itemsCondition')}</h3>
+                <p className="mb-3 text-xs text-slate-500">{t('back.itemsConditionHint')}</p>
                 <div className="space-y-2">
                   {returnItems.map((i) => (
                     <div key={i.id} className="grid items-center gap-2 sm:grid-cols-[1fr_10rem]">
                       <span className="text-sm text-slate-800">
-                        <span className="font-mono text-xs font-semibold">{i.asset!.code}</span> {i.asset!.name}
-                        <span className="ml-2 text-xs text-slate-500">
-                          ({ROLE_LABELS[i.role] ?? titleCase(String(i.role))} · at handover: {i.conditionAtHandover ? titleCase(i.conditionAtHandover) : '—'})
+                        <span className="font-mono text-xs font-semibold" dir="ltr">{i.asset!.code}</span> {i.asset!.name}
+                        <span className="ms-2 text-xs text-slate-500">
+                          {t('back.roleAtHandover', { role: roleLabel(t, i.role), condition: i.conditionAtHandover ? conditionLabel(t, i.conditionAtHandover) : '—' })}
                         </span>
                       </span>
-                      <Select aria-label={`Condition at return of ${i.asset!.code}`} value={itemCondFor(i.asset!.id, i.conditionAtHandover)}
+                      <Select aria-label={t('back.conditionAtReturnOf', { code: i.asset!.code })} value={itemCondFor(i.asset!.id, i.conditionAtHandover)}
                         onChange={(e) => setItemConds({ ...itemConds, [i.asset!.id]: e.target.value })}>
-                        {CONDITIONS.map((c) => <option key={c} value={c}>{titleCase(c)}</option>)}
+                        {CONDITIONS.map((c) => <option key={c} value={c}>{conditionLabel(t, c)}</option>)}
                       </Select>
                     </div>
                   ))}
@@ -597,17 +599,17 @@ export default function ReturnPage() {
               </div>
             )}
             <div className="rounded-xl border border-slate-200 p-4">
-              <h3 className="mb-1 text-sm font-semibold text-slate-900">Photos</h3>
+              <h3 className="mb-1 text-sm font-semibold text-slate-900">{t('field.photos')}</h3>
               <ReturnPhotoPicker photos={returnPhotos} uploading={upload.isPending} error={photoErr} onPick={addPhoto} onRemove={removePhoto} />
             </div>
-            <Field label="Return notes">
-              <Textarea value={active!.returnNotes} onChange={(e) => set({ returnNotes: e.target.value })} placeholder="e.g. Charger cable missing" />
+            <Field label={t('back.returnNotes')}>
+              <Textarea value={active!.returnNotes} onChange={(e) => set({ returnNotes: e.target.value })} placeholder={t('back.returnNotesPlaceholder')} />
             </Field>
             {submit.isError && (
-              <ApiErrorBanner error={submit.error} onDismiss={() => submit.reset()} title="The return was not saved" />
+              <ApiErrorBanner error={submit.error} onDismiss={() => submit.reset()} title={t('back.saveFailed')} />
             )}
             <Button onClick={doSubmit} loading={submit.isPending} disabled={submit.isPending} className="w-full sm:w-auto">
-              Submit return
+              {t('back.submit')}
             </Button>
           </div>
         </div>
