@@ -1,0 +1,40 @@
+{
+  "title": "Scan",
+  "subtitle": "Read a sticker, or type the code printed on it",
+  "printingHint": "Printing many stickers at once? Pick them from the inventory.",
+  "bulkPrint": "Bulk print labels",
+  "headingSubtitle": "Point the camera at a sticker, or type the code printed on it. Both answer with the same record.",
+  "prompt": "Scan or type: asset code, assignment code, IMEI, serial or id",
+  "errorFallback": "Could not resolve that code.",
+  "camera": {
+    "aria": "Camera",
+    "title": "Camera",
+    "start": "Start camera",
+    "stop": "Stop camera",
+    "retry": "Try again",
+    "previewAria": "Camera preview",
+    "httpsNotice": "The camera needs HTTPS. Until the app is hosted, use the box above — the same codes work.",
+    "holdSteady": "Hold the sticker steady in the frame — it reads as soon as a code is recognised.",
+    "offHint": "The camera stays off until you press Start camera. Typing a code above works without it.",
+    "denied": "Camera permission was denied. Allow camera access for this site, then press Try again — or use the box above.",
+    "noCamera": "No usable camera was found on this device. Use the box above.",
+    "cannotStart": "The camera could not start. Press Try again — or use the box above.",
+    "unsupported": "This browser cannot open a camera here. Type the code in the box above instead."
+  },
+  "result": {
+    "asset": "Asset",
+    "assignment": "Assignment",
+    "openAria": "Open {{kind}} {{code}}",
+    "tapToOpen": "Tap the card to open {{code}} →",
+    "scanAgain": "Scan again",
+    "heldBy": "Held by",
+    "nobody": "Nobody",
+    "itemsLabel": "Items",
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items"
+  },
+  "recent": {
+    "aria": "Recent scans",
+    "title": "Recent scans"
+  }
+}

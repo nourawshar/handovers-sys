@@ -1,0 +1,20 @@
+{
+  "welcome": "Welcome, {{name}}",
+  "subtitle": "Overview of the clinic group’s IT inventory",
+  "scopedSubtitle": "Showing data for room {{room}}",
+  "scanAria": "Scan an asset or assignment",
+  "scanSticker": "Scan a sticker",
+  "openScanner": "Open the full scanner",
+  "totalAssets": "Total assets",
+  "available": "Available",
+  "assigned": "Assigned",
+  "employees": "Employees",
+  "accounts": "Accounts",
+  "recentAssets": "Recent assets",
+  "viewAll": "View all",
+  "noAssets": "No assets registered yet.",
+  "quickActions": "Quick actions",
+  "registerAsset": "Register asset",
+  "browseAssets": "Browse assets",
+  "employeeDirectory": "Employee directory"
+}

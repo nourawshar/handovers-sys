@@ -1,0 +1,41 @@
+{
+  "brand": "Handovers",
+  "groups": {
+    "overview": "نظرة عامة",
+    "inventory": "المخزون",
+    "handover": "التسليم",
+    "people": "الأشخاص والأماكن",
+    "insights": "التحليلات",
+    "settings": "الإعدادات"
+  },
+  "items": {
+    "dashboard": "لوحة التحكم",
+    "scan": "مسح",
+    "assets": "الأصول",
+    "accounts": "الحسابات",
+    "assignments": "العهد",
+    "employees": "الموظفون",
+    "rooms": "الغرف",
+    "departments": "الأقسام",
+    "reports": "التقارير",
+    "categories": "الفئات",
+    "users": "المستخدمون",
+    "logs": "السجلات"
+  },
+  "roles": {
+    "ADMIN": "مدير النظام",
+    "MANAGER": "مدير",
+    "TEAM_LEADER": "قائد فريق",
+    "CALL_CENTER_MANAGER": "مدير مركز الاتصال"
+  },
+  "header": {
+    "mainNav": "القائمة الرئيسية",
+    "scopedToRoom": "مقيد بالغرفة <room>{{room}}</room>",
+    "clinicIt": "قسم تقنية المعلومات",
+    "openMenu": "فتح القائمة",
+    "closeMenu": "إغلاق القائمة",
+    "signOut": "تسجيل الخروج",
+    "scanCode": "مسح رمز"
+  },
+  "demoBanner": "جلسة تجريبية — الخادم غير متاح. ستعرض شاشات البيانات أخطاء اتصال."
+}

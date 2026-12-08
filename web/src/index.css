@@ -4,6 +4,14 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  /* Arabic gets a Naskh-first stack; the Latin part of the stack is untouched, so English and
+     Turkish keep rendering in Inter exactly as before (Phase 13). */
+  html[lang='ar'] body {
+    font-family: 'Inter', 'Noto Naskh Arabic', 'Segoe UI', Tahoma, ui-sans-serif, system-ui, sans-serif;
+  }
+  /* One direction switch for the whole app: setLanguage() writes <html lang dir> and every logical
+     utility (ps/pe/ms/me/start/end/text-start/text-end) follows it. */
+  html[dir='rtl'] { text-align: start; }
   body {
     @apply bg-slate-50 font-sans text-slate-800 antialiased;
   }
@@ -21,6 +29,9 @@
   .input-error { @apply border-red-400 focus:border-red-500 focus:ring-red-500/30; }
   .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500; }
   .card { @apply rounded-xl border border-slate-200 bg-white shadow-card; }
-  .th { @apply whitespace-nowrap px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-slate-500; }
+  /* Headers align with the reading direction: text-start is left in EN/TR, right in Arabic. */
+  .th { @apply whitespace-nowrap px-4 py-2.5 text-start text-xs font-semibold uppercase tracking-wide text-slate-500; }
   .td { @apply px-4 py-3 text-sm text-slate-700; }
+  /* Codes, IMEIs, serials and phone numbers are always left-to-right, even inside Arabic text. */
+  .code { @apply font-mono tabular-nums; direction: ltr; unicode-bidi: isolate; }
 }

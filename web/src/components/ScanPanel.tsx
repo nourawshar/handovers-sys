@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import jsQR from 'jsqr'
 import { Camera, CameraOff, Clock, QrCode, RotateCcw, Search, X } from 'lucide-react'
 import { ApiError } from '@/api/client'
@@ -18,10 +20,10 @@ import { cn, fmtDate } from '@/lib/utils'
  * The manual path is the primary one and works today on plain http: it uses no browser API that needs
  * HTTPS. The camera is a strictly additive extra: a button (never autoplay), a clear notice when the
  * page is not a secure context, and no unhandled error whatever the browser does with getUserMedia.
+ *
+ * Phase 13: every sentence here comes from `t()` — nothing is hardcoded, and the codes stay LTR.
  */
 
-const SCAN_PROMPT = 'Scan or type: asset code, assignment code, IMEI, serial or id'
-const HTTPS_NOTICE = 'The camera needs HTTPS. Until the app is hosted, use the box above — the same codes work.'
 /** One QR sitting in front of the lens must not fire ten times: the same text is ignored for 3 s. */
 const COOLDOWN_MS = 3_000
 /** ~4 decode attempts a second keeps a phone cool and still feels instant. */
@@ -47,41 +49,42 @@ const text = (v: unknown): string | null => (v === null || v === undefined || v 
 interface MetaLine { label: string; value: string }
 
 /** The 2–4 meta lines under a card: what an operator needs to know before opening the record. */
-function metaLines(hit: ScanHit): MetaLine[] {
+function metaLines(hit: ScanHit, t: TFunction): MetaLine[] {
   const m = (hit.meta ?? {}) as Record<string, unknown>
   if (hit.type === 'ASSET') {
     return [
-      { label: 'Condition', value: text(m.condition) },
-      { label: 'Category', value: text(m.category) },
-      { label: 'Room', value: text(m.room) },
-      { label: 'Held by', value: text(m.holder) ?? 'Nobody' },
+      { label: t('common:condition'), value: text(m.condition) },
+      { label: t('common:category'), value: text(m.category) },
+      { label: t('common:room'), value: text(m.room) },
+      { label: t('result.heldBy'), value: text(m.holder) ?? t('result.nobody') },
     ].filter((l): l is MetaLine => !!l.value)
   }
   const items = Array.isArray(m.firstItems) ? (m.firstItems as unknown[]).map(String) : []
   const count = typeof m.itemCount === 'number' ? m.itemCount : items.length
   return [
-    { label: 'Employee', value: text(m.employee) },
-    { label: 'Department', value: text(m.department) },
-    { label: 'Room', value: text(m.room) },
-    { label: 'Items', value: count ? `${count} item${count === 1 ? '' : 's'}${items.length ? ` · ${items.join(', ')}` : ''}` : null },
-    { label: 'Assigned', value: text(m.assignedAt) ? fmtDate(String(m.assignedAt)) : null },
-    { label: 'Returned', value: text(m.returnedAt) ? fmtDate(String(m.returnedAt)) : null },
+    { label: t('common:employee'), value: text(m.employee) },
+    { label: t('common:department'), value: text(m.department) },
+    { label: t('common:room'), value: text(m.room) },
+    // One translated sentence with a count (i18next plurals) — never glued fragments.
+    { label: t('result.itemsLabel'), value: count ? `${t('result.items', { count })}${items.length ? ` · ${items.join(', ')}` : ''}` : null },
+    { label: t('common:assigned'), value: text(m.assignedAt) ? fmtDate(String(m.assignedAt)) : null },
+    { label: t('common:returned'), value: text(m.returnedAt) ? fmtDate(String(m.returnedAt)) : null },
   ].filter((l): l is MetaLine => !!l.value)
 }
 
-function ResultCard({ hit, onOpen, onAgain }: { hit: ScanHit; onOpen: (hit: ScanHit) => void; onAgain: () => void }) {
-  const lines = metaLines(hit)
+function ResultCard({ hit, onOpen, onAgain, t }: { hit: ScanHit; onOpen: (hit: ScanHit) => void; onAgain: () => void; t: TFunction }) {
+  const lines = metaLines(hit, t)
   return (
     <div className="card overflow-hidden" aria-live="polite">
       <button
         type="button"
         onClick={() => onOpen(hit)}
-        className="block w-full px-5 py-4 text-left transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-        aria-label={`Open ${hit.type === 'ASSET' ? 'asset' : 'assignment'} ${hit.code}`}
+        className="block w-full px-5 py-4 text-start transition hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+        aria-label={t('result.openAria', { kind: t(hit.type === 'ASSET' ? 'result.asset' : 'result.assignment'), code: hit.code })}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <Badge tone={hit.type === 'ASSET' ? 'blue' : 'violet'}>{hit.type === 'ASSET' ? 'Asset' : 'Assignment'}</Badge>
+            <Badge tone={hit.type === 'ASSET' ? 'blue' : 'violet'}>{t(hit.type === 'ASSET' ? 'result.asset' : 'result.assignment')}</Badge>
             <p className="mt-2 truncate text-lg font-semibold text-slate-900">{hit.title}</p>
             <p className="truncate text-sm text-slate-500">{hit.subtitle}</p>
           </div>
@@ -97,11 +100,11 @@ function ResultCard({ hit, onOpen, onAgain }: { hit: ScanHit; onOpen: (hit: Scan
             ))}
           </dl>
         )}
-        <p className="mt-3 text-xs font-medium text-brand-700">Tap the card to open {hit.code} →</p>
+        <p className="mt-3 text-xs font-medium text-brand-700">{t('result.tapToOpen', { code: hit.code })}</p>
       </button>
       <div className="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-2.5">
-        <Button size="sm" variant="secondary" onClick={onAgain}><RotateCcw className="h-4 w-4" /> Scan again</Button>
-        <span className="font-mono text-xs text-slate-400">{hit.code}</span>
+        <Button size="sm" variant="secondary" onClick={onAgain}><RotateCcw className="h-4 w-4" /> {t('result.scanAgain')}</Button>
+        <span className="code text-xs text-slate-400" dir="ltr">{hit.code}</span>
       </div>
     </div>
   )
@@ -117,6 +120,7 @@ export interface ScanPanelProps {
 
 export default function ScanPanel({ heading = true, autoFocus = true, className }: ScanPanelProps) {
   const nav = useNavigate()
+  const { t } = useTranslation(['scan', 'common'])
   const { mutateAsync: resolve } = useScanResolve()
 
   const [query, setQuery] = useState('')
@@ -177,12 +181,12 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
         setRecent((prev) => [hit, ...prev.filter((p) => !(p.id === hit.id && p.type === hit.type))].slice(0, RECENT_MAX))
       } catch (err) {
         // A 404 keeps the server's sentence ("Nothing matches "…". Try the asset code…").
-        setErrorText(err instanceof ApiError ? err.message : (err as Error)?.message || 'Could not resolve that code.')
+        setErrorText(err instanceof ApiError ? err.message : (err as Error)?.message || t('errorFallback'))
       } finally {
         setBusy(false)
       }
     },
-    [resolve],
+    [resolve, t],
   )
 
   /** One decoded frame → the acceptance rules (3 s same-text cooldown, camera off, then resolve). */
@@ -234,7 +238,7 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
     }
     if (!navigator.mediaDevices?.getUserMedia) {
       setCamera('error')
-      setCameraError('This browser cannot open a camera here. Type the code in the box above instead.')
+      setCameraError(t('camera.unsupported'))
       return
     }
     setCamera('starting')
@@ -295,13 +299,13 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
       const name = (err as { name?: string })?.name
       setCameraError(
         name === 'NotAllowedError' || name === 'SecurityError'
-          ? 'Camera permission was denied. Allow camera access for this site, then press Try again — or use the box above.'
+          ? t('camera.denied')
           : name === 'NotFoundError' || name === 'OverconstrainedError'
-            ? 'No usable camera was found on this device. Use the box above.'
-            : 'The camera could not start. Press Try again — or use the box above.',
+            ? t('camera.noCamera')
+            : t('camera.cannotStart'),
       )
     }
-  }, [acceptScanned, readFrame, secure, stopTracks])
+  }, [acceptScanned, readFrame, secure, stopTracks, t])
 
   const reset = () => {
     setResult(null)
@@ -317,29 +321,28 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
       {heading && (
         <div className="mb-6">
           <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-900 sm:text-2xl">
-            <QrCode className="h-6 w-6 text-brand-600" aria-hidden /> Scan
+            <QrCode className="h-6 w-6 text-brand-600" aria-hidden /> {t('title')}
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Point the camera at a sticker, or type the code printed on it. Both answer with the same record.
-          </p>
+          <p className="mt-1 text-sm text-slate-500">{t('headingSubtitle')}</p>
         </div>
       )}
 
-      {/* One box: the manual path is the whole feature on plain http. */}
+      {/* One box: the manual path is the whole feature on plain http. Codes are LTR in every language. */}
       <form onSubmit={(e) => { e.preventDefault(); void runResolve(query) }} className="flex flex-col gap-2 sm:flex-row" role="search">
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={SCAN_PROMPT}
-          aria-label={SCAN_PROMPT}
+          placeholder={t('prompt')}
+          aria-label={t('prompt')}
           autoFocus={autoFocus}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
+          dir="ltr"
           className="h-12 flex-1 font-mono text-base"
         />
         <Button type="submit" loading={busy} className="h-12 sm:w-32">
-          <Search className="h-4 w-4" /> Search
+          <Search className="h-4 w-4" /> {t('common:search')}
         </Button>
       </form>
 
@@ -347,7 +350,7 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
       {errorText && (
         <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           <span className="min-w-0 flex-1">{errorText}</span>
-          <button type="button" onClick={() => setErrorText(null)} aria-label="Dismiss" className="shrink-0 rounded p-0.5 text-red-500 hover:bg-red-100">
+          <button type="button" onClick={() => setErrorText(null)} aria-label={t('common:dismiss')} className="shrink-0 rounded p-0.5 text-red-500 hover:bg-red-100">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -355,31 +358,31 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
 
       {result && (
         <div className="mt-4">
-          <ResultCard hit={result} onOpen={(hit) => nav(hit.href)} onAgain={reset} />
+          <ResultCard hit={result} onOpen={(hit) => nav(hit.href)} onAgain={reset} t={t} />
         </div>
       )}
 
       {/* Camera panel — additive; the box above never depends on it. */}
-      <section className="card mt-4 px-5 py-4" aria-label="Camera">
+      <section className="card mt-4 px-5 py-4" aria-label={t('camera.aria')}>
         <div className="flex items-center justify-between gap-3">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-            <Camera className="h-4 w-4 text-slate-500" aria-hidden /> Camera
+            <Camera className="h-4 w-4 text-slate-500" aria-hidden /> {t('camera.title')}
           </h2>
           {secure && (
             camera === 'running'
-              ? <Button size="sm" variant="secondary" onClick={stopCamera}><CameraOff className="h-4 w-4" /> Stop camera</Button>
-              : <Button size="sm" onClick={() => void startCamera()} loading={camera === 'starting'}><Camera className="h-4 w-4" /> Start camera</Button>
+              ? <Button size="sm" variant="secondary" onClick={stopCamera}><CameraOff className="h-4 w-4" /> {t('camera.stop')}</Button>
+              : <Button size="sm" onClick={() => void startCamera()} loading={camera === 'starting'}><Camera className="h-4 w-4" /> {t('camera.start')}</Button>
           )}
         </div>
 
         {!secure ? (
-          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{HTTPS_NOTICE}</p>
+          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{t('camera.httpsNotice')}</p>
         ) : (
           <>
             {camera === 'error' && (
               <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
                 <span className="min-w-0 flex-1">{cameraError}</span>
-                <Button size="sm" variant="secondary" onClick={() => void startCamera()}>Try again</Button>
+                <Button size="sm" variant="secondary" onClick={() => void startCamera()}>{t('camera.retry')}</Button>
               </div>
             )}
 
@@ -391,14 +394,14 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
                 ref={videoRef}
                 muted
                 playsInline
-                aria-label="Camera preview"
+                aria-label={t('camera.previewAria')}
                 className={cn('w-full rounded-lg bg-slate-900', camera === 'running' && 'aspect-video object-cover')}
               />
             </div>
 
             {camera === 'running'
-              ? <p className="mt-2 text-xs text-slate-500">Hold the sticker steady in the frame — it reads as soon as a code is recognised.</p>
-              : camera !== 'error' && <p className="mt-3 text-sm text-slate-500">The camera stays off until you press Start camera. Typing a code above works without it.</p>}
+              ? <p className="mt-2 text-xs text-slate-500">{t('camera.holdSteady')}</p>
+              : camera !== 'error' && <p className="mt-3 text-sm text-slate-500">{t('camera.offHint')}</p>}
           </>
         )}
 
@@ -407,20 +410,20 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
       </section>
 
       {recent.length > 0 && (
-        <section className="mt-4" aria-label="Recent scans">
-          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900"><Clock className="h-4 w-4 text-slate-400" aria-hidden /> Recent scans</h2>
+        <section className="mt-4" aria-label={t('recent.aria')}>
+          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900"><Clock className="h-4 w-4 text-slate-400" aria-hidden /> {t('recent.title')}</h2>
           <ul className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
             {recent.map((hit) => (
               <li key={`${hit.type}:${hit.id}`}>
                 <button
                   type="button"
                   onClick={() => { setErrorText(null); setResult(hit); setQuery(hit.code) }}
-                  className={cn('flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-slate-50',
+                  className={cn('flex w-full items-center gap-3 px-4 py-2.5 text-start transition hover:bg-slate-50',
                     result?.id === hit.id && result?.type === hit.type && 'bg-brand-50')}
                 >
-                  <Badge tone={hit.type === 'ASSET' ? 'blue' : 'violet'}>{hit.type === 'ASSET' ? 'Asset' : 'Assignment'}</Badge>
+                  <Badge tone={hit.type === 'ASSET' ? 'blue' : 'violet'}>{t(hit.type === 'ASSET' ? 'result.asset' : 'result.assignment')}</Badge>
                   <span className="min-w-0 flex-1 truncate text-sm text-slate-800">{hit.title}</span>
-                  <span className="shrink-0 font-mono text-xs text-slate-400">{hit.code}</span>
+                  <span className="code shrink-0 text-xs text-slate-400" dir="ltr">{hit.code}</span>
                 </button>
               </li>
             ))}

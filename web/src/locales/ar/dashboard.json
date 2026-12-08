@@ -1,0 +1,20 @@
+{
+  "welcome": "مرحبًا، {{name}}",
+  "subtitle": "نظرة عامة على مخزون تقنية المعلومات للمجموعة",
+  "scopedSubtitle": "عرض بيانات الغرفة {{room}}",
+  "scanAria": "مسح أصل أو عهدة",
+  "scanSticker": "امسح ملصقًا",
+  "openScanner": "فتح الماسح الكامل",
+  "totalAssets": "إجمالي الأصول",
+  "available": "متاح",
+  "assigned": "مخصص",
+  "employees": "الموظفون",
+  "accounts": "الحسابات",
+  "recentAssets": "أحدث الأصول",
+  "viewAll": "عرض الكل",
+  "noAssets": "لا توجد أصول مسجلة بعد.",
+  "quickActions": "إجراءات سريعة",
+  "registerAsset": "تسجيل أصل",
+  "browseAssets": "تصفح الأصول",
+  "employeeDirectory": "دليل الموظفين"
+}

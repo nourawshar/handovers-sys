@@ -1,0 +1,40 @@
+{
+  "title": "Tara",
+  "subtitle": "Etiketi okutun veya üzerindeki kodu yazın",
+  "printingHint": "Çok sayıda etiket mi yazdıracaksınız? Envanterden seçin.",
+  "bulkPrint": "Toplu etiket yazdır",
+  "headingSubtitle": "Kamerayı etikete tutun veya üzerindeki kodu yazın. İkisi de aynı kaydı getirir.",
+  "prompt": "Tara veya yaz: demirbaş kodu, zimmet kodu, IMEI, seri no veya id",
+  "errorFallback": "Bu kod çözümlenemedi.",
+  "camera": {
+    "aria": "Kamera",
+    "title": "Kamera",
+    "start": "Kamerayı aç",
+    "stop": "Kamerayı kapat",
+    "retry": "Tekrar dene",
+    "previewAria": "Kamera görüntüsü",
+    "httpsNotice": "Kamera için HTTPS gerekir. Uygulama yayına alınana kadar yukarıdaki alanı kullanın — aynı kodlar çalışır.",
+    "holdSteady": "Etiketi çerçevede sabit tutun — kod okunduğu anda açılır.",
+    "offHint": "Kamerayı aç düğmesine basana kadar kamera kapalı kalır. Yukarıya kod yazmak kamerasız da çalışır.",
+    "denied": "Kamera izni verilmedi. Bu site için kamera erişimine izin verip Tekrar dene düğmesine basın — ya da yukarıdaki alanı kullanın.",
+    "noCamera": "Bu cihazda kullanılabilir kamera bulunamadı. Yukarıdaki alanı kullanın.",
+    "cannotStart": "Kamera başlatılamadı. Tekrar dene düğmesine basın — ya da yukarıdaki alanı kullanın.",
+    "unsupported": "Bu tarayıcı burada kamera açamıyor. Kodu yukarıdaki alana yazın."
+  },
+  "result": {
+    "asset": "Demirbaş",
+    "assignment": "Zimmet",
+    "openAria": "{{kind}} kaydını aç: {{code}}",
+    "tapToOpen": "Kaydı açmak için karta dokunun: {{code}} →",
+    "scanAgain": "Tekrar tara",
+    "heldBy": "Zimmetli kişi",
+    "nobody": "Kimse",
+    "itemsLabel": "Kalemler",
+    "items_one": "{{count}} kalem",
+    "items_other": "{{count}} kalem"
+  },
+  "recent": {
+    "aria": "Son taramalar",
+    "title": "Son taramalar"
+  }
+}

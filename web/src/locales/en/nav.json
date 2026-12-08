@@ -1,0 +1,41 @@
+{
+  "brand": "Handovers",
+  "groups": {
+    "overview": "Overview",
+    "inventory": "Inventory",
+    "handover": "Handover",
+    "people": "People & places",
+    "insights": "Insights",
+    "settings": "Settings"
+  },
+  "items": {
+    "dashboard": "Dashboard",
+    "scan": "Scan",
+    "assets": "Assets",
+    "accounts": "Accounts",
+    "assignments": "Assignments",
+    "employees": "Employees",
+    "rooms": "Rooms",
+    "departments": "Departments",
+    "reports": "Reports",
+    "categories": "Categories",
+    "users": "Users",
+    "logs": "Logs"
+  },
+  "roles": {
+    "ADMIN": "Admin",
+    "MANAGER": "Manager",
+    "TEAM_LEADER": "Team Leader",
+    "CALL_CENTER_MANAGER": "Call Center Manager"
+  },
+  "header": {
+    "mainNav": "Main",
+    "scopedToRoom": "Scoped to room <room>{{room}}</room>",
+    "clinicIt": "Clinic IT department",
+    "openMenu": "Open menu",
+    "closeMenu": "Close menu",
+    "signOut": "Sign out",
+    "scanCode": "Scan a code"
+  },
+  "demoBanner": "Demo session — backend unreachable. Data screens will show connection errors."
+}

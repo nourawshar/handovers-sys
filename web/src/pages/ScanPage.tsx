@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { Printer } from 'lucide-react'
 import { Button, PageHeader } from '@/components/ui'
 import ScanPanel from '@/components/ScanPanel'
@@ -13,16 +14,17 @@ import LabelDesigner from '@/components/LabelDesigner'
  * so the person who just scanned a sticker is one scroll away from fixing what it prints.
  */
 export default function ScanPage() {
+  const { t } = useTranslation(['scan', 'common'])
   return (
     <>
-      <PageHeader title="Scan" subtitle="Read a sticker, or type the code printed on it" />
+      <PageHeader title={t('title')} subtitle={t('subtitle')} />
       <ScanPanel heading={false} />
 
       <div className="mx-auto mt-6 flex max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3">
-        <span className="text-sm text-slate-600">Printing many stickers at once? Pick them from the inventory.</span>
+        <span className="text-sm text-slate-600">{t('printingHint')}</span>
         <Link to="/assets/labels">
           <Button variant="secondary" size="sm">
-            <Printer className="h-4 w-4" /> Bulk print labels
+            <Printer className="h-4 w-4" /> {t('bulkPrint')}
           </Button>
         </Link>
       </div>

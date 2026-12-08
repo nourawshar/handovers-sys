@@ -1,0 +1,41 @@
+{
+  "brand": "Handovers",
+  "groups": {
+    "overview": "Genel bakış",
+    "inventory": "Envanter",
+    "handover": "Zimmet",
+    "people": "Kişiler ve yerler",
+    "insights": "Analiz",
+    "settings": "Ayarlar"
+  },
+  "items": {
+    "dashboard": "Panel",
+    "scan": "Tara",
+    "assets": "Demirbaşlar",
+    "accounts": "Hesaplar",
+    "assignments": "Zimmetler",
+    "employees": "Personel",
+    "rooms": "Odalar",
+    "departments": "Departmanlar",
+    "reports": "Raporlar",
+    "categories": "Kategoriler",
+    "users": "Kullanıcılar",
+    "logs": "Kayıtlar"
+  },
+  "roles": {
+    "ADMIN": "Admin",
+    "MANAGER": "Müdür",
+    "TEAM_LEADER": "Takım lideri",
+    "CALL_CENTER_MANAGER": "Çağrı merkezi müdürü"
+  },
+  "header": {
+    "mainNav": "Ana menü",
+    "scopedToRoom": "<room>{{room}}</room> odasına kısıtlı",
+    "clinicIt": "Klinik BT departmanı",
+    "openMenu": "Menüyü aç",
+    "closeMenu": "Menüyü kapat",
+    "signOut": "Çıkış yap",
+    "scanCode": "Kod tara"
+  },
+  "demoBanner": "Demo oturumu — sunucuya ulaşılamıyor. Veri ekranları bağlantı hatası gösterir."
+}

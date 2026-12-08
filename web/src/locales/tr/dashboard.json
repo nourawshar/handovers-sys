@@ -1,0 +1,20 @@
+{
+  "welcome": "Hoş geldin, {{name}}",
+  "subtitle": "Klinik grubunun BT envanterine genel bakış",
+  "scopedSubtitle": "{{room}} odasının verileri gösteriliyor",
+  "scanAria": "Demirbaş veya zimmet tara",
+  "scanSticker": "Etiket tara",
+  "openScanner": "Tam tarayıcıyı aç",
+  "totalAssets": "Toplam demirbaş",
+  "available": "Müsait",
+  "assigned": "Zimmetli",
+  "employees": "Personel",
+  "accounts": "Hesaplar",
+  "recentAssets": "Son demirbaşlar",
+  "viewAll": "Tümünü gör",
+  "noAssets": "Henüz demirbaş kaydı yok.",
+  "quickActions": "Hızlı işlemler",
+  "registerAsset": "Demirbaş kaydet",
+  "browseAssets": "Demirbaşlara göz at",
+  "employeeDirectory": "Personel listesi"
+}
