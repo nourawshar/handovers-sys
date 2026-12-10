@@ -1,0 +1,84 @@
+{
+  "navLabel": "Eski verileri temizle",
+  "edit": {
+    "title": "{{count}} demirbaşı düzenle",
+    "open": "{{count}} demirbaşı düzenle",
+    "subtitle": "Yalnızca burada değiştirdiğin alanlar güncellenir; diğerleri olduğu gibi kalır.",
+    "leaveUnchanged": "Değiştirme",
+    "clearRoom": "Odayı temizle (oda yok)",
+    "noRoomValue": "Oda yok",
+    "searchRoom": "Oda kodu yaz…",
+    "statusHint": "Zimmetli durumu yalnızca teslim işlemiyle atanır, elle değil.",
+    "summaryTitle": "Neler değişecek",
+    "summaryEmpty": "En az bir alan seç.",
+    "appliesTo": "{{count}} demirbaş için geçerli.",
+    "save": "Değişiklikleri kaydet",
+    "failed": "Değişiklik yapılamadı. Tekrar dene.",
+    "updated": "{{count}} demirbaş güncellendi.",
+    "unchanged": "{{count}} demirbaşta bu değerler zaten vardı — değişiklik yok.",
+    "skippedTitle": "{{count}} demirbaş atlandı",
+    "skippedHint": "Bunlar eski değerlerinde kaldı. Nedenler sunucudan geldiği gibidir."
+  },
+  "savedBanner": "{{count}} demirbaş güncellendi.",
+  "savedBannerSkipped": "{{count}} demirbaş güncellendi · {{skipped}} atlandı.",
+  "purge": {
+    "title": "Eski verileri temizle",
+    "subtitle": "Eski zimmetleri veya demirbaşları kalıcı olarak sil. Önce önizlemeye bak — burada hiçbir şey geri alınamaz.",
+    "adminOnlyTitle": "Yalnızca yönetici",
+    "adminOnlyBody": "Eski kayıtları yalnızca bir yönetici silebilir: bu işlem kayıtları kalıcı olarak siler ve geri alınamaz.",
+    "banner": {
+      "text": "Silme işlemi geri alınamaz.",
+      "link": "Önce yedek al"
+    },
+    "tabs": {
+      "assignments": "Zimmetler",
+      "assets": "Demirbaşlar"
+    },
+    "filters": {
+      "title": "Neye bakılacak",
+      "olderThan": "Şu tarihten eski",
+      "olderThanHint": "Yalnızca kendi tarihi bu günden eski olan kayıtlar aday olur.",
+      "status": "Durum",
+      "statusHint": "Yalnızca bu durumlar silinebilir; diğer tüm kayıtlar otomatik olarak korunur.",
+      "room": "Oda",
+      "department": "Departman",
+      "category": "Kategori",
+      "neverAssigned": "Yalnızca hiç zimmetlenmemiş demirbaşlar",
+      "anyRoom": "Tüm odalar",
+      "anyDepartment": "Tüm departmanlar",
+      "anyCategory": "Tüm kategoriler",
+      "preview": "Önizle",
+      "openList": "Bunun yerine listeyi aç"
+    },
+    "preview": {
+      "failed": "Önizleme yapılamadı. Tekrar dene.",
+      "deletesAssignments": "Bu işlem {{count}} zimmeti kalıcı olarak siler.",
+      "deletesAssets": "Bu işlem {{count}} demirbaşı kalıcı olarak siler.",
+      "nothingAssignments": "Eşleşme yok: bu filtrelerle silinebilecek eski zimmet bulunmuyor.",
+      "nothingAssets": "Eşleşme yok: bu filtrelerle silinebilecek eski demirbaş bulunmuyor.",
+      "sampleTitle": "İlk silinecekler",
+      "staleNote": "Sayı silme anında yeniden kontrol edilir; yalnızca hâlâ uygun olan kayıtlar silinir."
+    },
+    "blocked": {
+      "title": "{{count}} kayıt korunuyor",
+      "hint": "Bunlar, filtreler ne olursa olsun asla silinmez.",
+      "none": "Bu filtrelerle korunan kayıt yok.",
+      "moreRows": "{{total}} kayıttan ilk {{shown}} tanesi gösteriliyor."
+    },
+    "confirm": {
+      "label": "Onaylamak için DELETE yaz",
+      "placeholder": "DELETE",
+      "hint": "Bu kelime birebir eşleşmeden hiçbir şey silinmez.",
+      "typedWrong": "Butonu açmak için DELETE kelimesini büyük harflerle yaz.",
+      "deleteButton": "Kalıcı olarak sil",
+      "nothing": "Bu filtrelerle silinecek kayıt yok.",
+      "failed": "Silme işlemi başarısız. Tekrar dene."
+    },
+    "done": {
+      "title": "Temizlik tamamlandı",
+      "deleted": "{{count}} kayıt silindi.",
+      "blocked": "{{count}} kayıt korundu.",
+      "refreshNote": "Listeleri açtığında yeni toplamları görürsün."
+    }
+  }
+}

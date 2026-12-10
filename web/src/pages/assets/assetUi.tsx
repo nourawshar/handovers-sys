@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
 import i18n from '@/i18n'
+import { errorText } from '@/api/client'
 import { Badge, Button } from '@/components/ui'
 import { titleCase } from '@/lib/utils'
 
@@ -83,7 +84,7 @@ export function Pager({ page, pageSize, total, onChange }: { page: number; pageS
 /** `ErrorState` wins for a whole page, but its button reads "Try again" in every language. */
 export function AssetError({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const { t } = useTranslation(['assets', 'common'])
-  const msg = error instanceof Error ? error.message : t('common:somethingWentWrong')
+  const msg = errorText(error, t)
   return (
     <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
       <AlertCircle className="h-8 w-8 text-red-500" />

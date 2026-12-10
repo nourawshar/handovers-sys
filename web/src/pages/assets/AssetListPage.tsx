@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Plus, Pencil, Printer, Search, Trash2 } from 'lucide-react'
 import { useAssets, useCategories, useDeleteAsset, useEmployees } from '@/api/hooks'
 import type { DeleteAssetResult } from '@/api/hooks'
-import { CONDITIONS, type Asset } from '@/api/types'
+import { CONDITIONS, type Asset, type BulkEditResult } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
 import { useDebounce } from '@/lib/useDebounce'
@@ -14,6 +14,7 @@ import {
 } from '@/components/ui'
 import { ASSET_STATUSES } from '@/api/types'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
+import BulkEditDialog from '@/components/BulkEditDialog'
 import { AssetError, ConditionLabel, Pager, StatusLabel, enumLabel } from './assetUi'
 
 const PAGE_SIZE = 25
@@ -139,6 +140,20 @@ export default function AssetListPage() {
   // Print order follows the tick order, which is also the row order the user sees.
   const labelsHref = `/assets/labels?ids=${selected.join(',')}`
 
+  /* ---------- Phase 15: bulk edit of the ticked assets ---------- */
+  // A SNAPSHOT of the ids, not the live selection: saving clears the selection, and the dialog then
+  // shows its own result instead of "Edit 0 assets".
+  const [bulkIds, setBulkIds] = useState<string[] | null>(null)
+  const onBulkSaved = (res: BulkEditResult) => {
+    setSelected([])
+    setBanner({
+      kind: res.skipped.length ? 'warn' : 'info',
+      text: res.skipped.length
+        ? t('bulk:savedBannerSkipped', { count: res.updated, skipped: res.skipped.length })
+        : t('bulk:savedBanner', { count: res.updated }),
+    })
+  }
+
   return (
     <>
       <PageHeader
@@ -167,11 +182,21 @@ export default function AssetListPage() {
             {t('list.selected', { count: selected.length })}
           </span>
           <Link to={labelsHref}><Button size="sm"><Printer className="h-4 w-4" /> {t('list.printSelected', { count: selected.length })}</Button></Link>
+          {/* Phase 15 — the same selection, edited in one go. */}
+          {isAdmin && (
+            <Button size="sm" variant="secondary" onClick={() => setBulkIds([...selected])}>
+              <Pencil className="h-4 w-4" /> {t('bulk:edit.open', { count: selected.length })}
+            </Button>
+          )}
           <button type="button" onClick={() => setSelected([])} className="text-xs font-medium text-brand-800 underline-offset-2 hover:underline">
             {t('common:clear')}
           </button>
           <span className="ms-auto text-xs text-slate-500">{t('list.sheetNote')}</span>
         </div>
+      )}
+
+      {bulkIds && (
+        <BulkEditDialog ids={bulkIds} onClose={() => setBulkIds(null)} onSaved={onBulkSaved} />
       )}
 
       <div className="card mb-4 grid items-start gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">

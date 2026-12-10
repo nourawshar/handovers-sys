@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, Check, ChevronLeft, ChevronRight, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
-import { api } from '@/api/client'
+import { api, errorText } from '@/api/client'
 import { useAsset, useAssets, useCategories, useCreateGenericAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
 import type { Asset, GenericAssignmentPayload, LastConditionCheck, WorkIdentityInput } from '@/api/types'
 import { CONDITIONS } from '@/api/types'
@@ -597,7 +597,7 @@ export default function GenericAssignPage() {
             </dl>
             {create.isError && (
               <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                {(create.error as Error).message}
+                {errorText(create.error, t)}
               </div>
             )}
           </div>

@@ -1,0 +1,108 @@
+{
+  "navLabel": "Clean up old data",
+  "edit": {
+    "title": "Edit {{count}} assets",
+    "title_one": "Edit {{count}} asset",
+    "title_other": "Edit {{count}} assets",
+    "open": "Edit {{count}} assets",
+    "open_one": "Edit {{count}} asset",
+    "open_other": "Edit {{count}} assets",
+    "subtitle": "Only the fields you change here are touched. Everything else stays as it is.",
+    "leaveUnchanged": "Leave unchanged",
+    "clearRoom": "Clear the room (no room)",
+    "noRoomValue": "No room",
+    "searchRoom": "Type a room code…",
+    "statusHint": "Assigned is set by a handover, never by hand.",
+    "summaryTitle": "What will change",
+    "summaryEmpty": "Choose at least one field.",
+    "appliesTo": "Applies to {{count}} assets.",
+    "appliesTo_one": "Applies to {{count}} asset.",
+    "appliesTo_other": "Applies to {{count}} assets.",
+    "save": "Save changes",
+    "failed": "The change failed. Try again.",
+    "updated": "{{count}} assets updated.",
+    "updated_one": "{{count}} asset updated.",
+    "updated_other": "{{count}} assets updated.",
+    "unchanged": "{{count}} already had these values — nothing to change.",
+    "skippedTitle": "{{count}} assets were skipped",
+    "skippedTitle_one": "{{count}} asset was skipped",
+    "skippedTitle_other": "{{count}} assets were skipped",
+    "skippedHint": "These kept their old values. Each reason is the server's own."
+  },
+  "savedBanner": "{{count}} assets updated.",
+  "savedBanner_one": "{{count}} asset updated.",
+  "savedBanner_other": "{{count}} assets updated.",
+  "savedBannerSkipped": "{{count}} assets updated · {{skipped}} skipped.",
+  "savedBannerSkipped_one": "{{count}} asset updated · {{skipped}} skipped.",
+  "savedBannerSkipped_other": "{{count}} assets updated · {{skipped}} skipped.",
+  "purge": {
+    "title": "Clean up old data",
+    "subtitle": "Delete old handovers or assets for good. Look at the preview first — nothing here can be undone.",
+    "adminOnlyTitle": "Admin only",
+    "adminOnlyBody": "Only an administrator can delete old records: this removes rows for good and cannot be undone.",
+    "banner": {
+      "text": "A purge cannot be undone.",
+      "link": "Make a backup first"
+    },
+    "tabs": {
+      "assignments": "Assignments",
+      "assets": "Assets"
+    },
+    "filters": {
+      "title": "What to look at",
+      "olderThan": "Older than",
+      "olderThanHint": "Only rows whose own date is older than this day are candidates.",
+      "status": "Status",
+      "statusHint": "Only these statuses can be deleted. Every other row is kept automatically.",
+      "room": "Room",
+      "department": "Department",
+      "category": "Category",
+      "neverAssigned": "Only assets that were never assigned",
+      "anyRoom": "Any room",
+      "anyDepartment": "Any department",
+      "anyCategory": "Any category",
+      "preview": "Preview",
+      "openList": "Open the list instead"
+    },
+    "preview": {
+      "failed": "The preview failed. Try again.",
+      "deletesAssignments": "This deletes {{count}} handovers — permanently.",
+      "deletesAssignments_one": "This deletes {{count}} handover — permanently.",
+      "deletesAssignments_other": "This deletes {{count}} handovers — permanently.",
+      "deletesAssets": "This deletes {{count}} assets — permanently.",
+      "deletesAssets_one": "This deletes {{count}} asset — permanently.",
+      "deletesAssets_other": "This deletes {{count}} assets — permanently.",
+      "nothingAssignments": "Nothing matches: no old handover can be deleted with these filters.",
+      "nothingAssets": "Nothing matches: no old asset can be deleted with these filters.",
+      "sampleTitle": "First ones to go",
+      "staleNote": "The count is checked again when you delete; only rows that still qualify are removed."
+    },
+    "blocked": {
+      "title": "{{count}} rows are kept",
+      "title_one": "{{count}} row is kept",
+      "title_other": "{{count}} rows are kept",
+      "hint": "These can never be deleted, whatever the filters say.",
+      "none": "Nothing is blocked by these filters.",
+      "moreRows": "Showing the first {{shown}} of {{total}}."
+    },
+    "confirm": {
+      "label": "Type DELETE to confirm",
+      "placeholder": "DELETE",
+      "hint": "Nothing is deleted until this word matches exactly.",
+      "typedWrong": "Type DELETE in capitals to unlock the button.",
+      "deleteButton": "Delete permanently",
+      "nothing": "Nothing to delete with these filters.",
+      "failed": "The purge failed. Try again."
+    },
+    "done": {
+      "title": "Purge finished",
+      "deleted": "{{count}} rows deleted.",
+      "deleted_one": "{{count}} row deleted.",
+      "deleted_other": "{{count}} rows deleted.",
+      "blocked": "{{count}} rows were kept.",
+      "blocked_one": "{{count}} row was kept.",
+      "blocked_other": "{{count}} rows were kept.",
+      "refreshNote": "The lists show the new totals when you open them."
+    }
+  }
+}

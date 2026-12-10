@@ -7,7 +7,10 @@ import {
 } from './normalize'
 import type {
   Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
-  BackupExportPayload, BackupPreview, Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload, ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, ReportFilters,
+  BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, Category, CategoryField, CategoryFieldSavePayload,
+  CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload,
+  ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, PurgeApplyResult,
+  PurgeEntity, PurgeFilter, PurgePreview, ReportFilters,
   ReportRow, ReportSlug, ReturnResult, Room, TimelineEntry, User, UserSavePayload,
 } from './types'
 
@@ -1113,6 +1116,238 @@ export function useImportApply() {
       // The new records belong to one list (and to the reports/dashboard counts).
       qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : 'employees'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
+    },
+  })
+}
+
+/* ---------- Phase 15 FE-W2: the dashboard's "Needs attention" block (GET /attention) ---------- */
+
+/**
+ * One row the panel shows. `label` is display text the server already composed (`CODE — name`),
+ * `href` an in-app path, `meta` per-group facts the UI formats itself (a date, a condition, a holder)
+ * — dates are never baked into translated text on the server.
+ */
+export interface AttentionItem {
+  id: string
+  label: string
+  href: string
+  meta: Record<string, unknown>
+}
+
+/** One of the five groups: the whole number of offenders plus the first five rows, worst first. */
+export interface AttentionGroup {
+  count: number
+  items: AttentionItem[]
+}
+
+export interface AttentionData {
+  overdueReturns: AttentionGroup
+  staleBackups: AttentionGroup
+  unreturnedOpen: AttentionGroup
+  poorCondition: AttentionGroup
+  missingPhotos: AttentionGroup
+}
+
+export interface AttentionResult {
+  groups: AttentionData
+  generatedAt: string | null
+}
+
+/** The five group names, in the order the dashboard reads them. */
+export const ATTENTION_GROUPS = [
+  'overdueReturns', 'staleBackups', 'unreturnedOpen', 'poorCondition', 'missingPhotos',
+] as const
+
+export type AttentionGroupKey = (typeof ATTENTION_GROUPS)[number]
+
+/** Force one row into shape: a bad item must never break the dashboard, and `href` only ever navigates inside the app. */
+function normAttentionItem(x: R): AttentionItem {
+  const meta = x?.meta
+  return {
+    id: String(x?.id ?? ''),
+    label: String(x?.label ?? ''),
+    href: typeof x?.href === 'string' && x.href.startsWith('/') ? x.href : '#',
+    meta: meta && typeof meta === 'object' && !Array.isArray(meta) ? (meta as Record<string, unknown>) : {},
+  }
+}
+
+/**
+ * `GET /attention` — the whole block in one request. Every group is optional in practice: a missing or
+ * malformed group becomes a zero group (the card simply collapses) instead of taking the panel down.
+ */
+export function useAttention(enabled = true) {
+  return useQuery({
+    queryKey: ['attention'],
+    enabled,
+    staleTime: 60_000,
+    queryFn: async (): Promise<AttentionResult> => {
+      const raw = (await api.get<R>('/attention')) as R
+      const body = (raw?.data ?? raw ?? {}) as R
+      const groups = {} as AttentionData
+      for (const key of ATTENTION_GROUPS) {
+        const g = (body[key] ?? {}) as R
+        const items = Array.isArray(g.items) ? (g.items as R[]).map(normAttentionItem) : []
+        const count = Number(g.count)
+        groups[key] = { count: Number.isFinite(count) ? count : items.length, items }
+      }
+      return { groups, generatedAt: typeof raw?.generatedAt === 'string' ? raw.generatedAt : null }
+    },
+  })
+}
+
+/* ---------- Phase 15 FE-A: bulk edit of assets (PATCH /assets/bulk) ---------- */
+
+/**
+ * `PATCH /assets/bulk` — one patch over 1..200 assets.
+ *
+ * An absent key leaves a field untouched and `roomId: null` clears the room. The server judges every
+ * asset on its own: one that cannot take the patch comes back in `skipped[]` with its own sentence
+ * instead of failing the batch. Assets that already hold the values count as `unchanged`.
+ */
+export function useBulkEditAssets() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ ids, patch }: { ids: string[]; patch: BulkEditPatch }): Promise<BulkEditResult> =>
+      unwrap(await api.patch<R>('/assets/bulk', { ids, patch })) as BulkEditResult,
+    onSuccess: () => {
+      // The rows moved: the list, every open detail page and the report counts read the new values.
+      qc.invalidateQueries({ queryKey: ['assets'] })
+      qc.invalidateQueries({ queryKey: ['asset'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
+    },
+  })
+}
+
+/* ---------- Phase 15 FE-A: Settings → Clean up old data (POST /admin/purge/*, ADMIN only) ---------- */
+
+/**
+ * Force a preview answer into shape: a malformed piece must never crash the screen that decides
+ * whether rows are deleted (the same defensive normalising the attention panel does).
+ */
+function normPurgePreview(raw: unknown, entity: PurgeEntity): PurgePreview {
+  const body = (raw ?? {}) as R
+  const blocked = Array.isArray(body.blocked) ? (body.blocked as R[]) : []
+  const sample = Array.isArray(body.sample) ? (body.sample as unknown[]).map((s) => String(s)) : []
+  return {
+    entity: body.entity === 'assets' || body.entity === 'assignments' ? body.entity : entity,
+    willDelete: Number.isFinite(Number(body.willDelete)) ? Number(body.willDelete) : 0,
+    blockedTotal: Number.isFinite(Number(body.blockedTotal)) ? Number(body.blockedTotal) : blocked.length,
+    blocked: blocked.map((b) => ({
+      id: String(b?.id ?? ''),
+      label: String(b?.label ?? ''),
+      status: String(b?.status ?? ''),
+      reason: String(b?.reason ?? ''),
+    })),
+    sample,
+  }
+}
+
+/** `POST /admin/purge/preview` — counts and the blocked rows; writes nothing. */
+export function usePurgePreview() {
+  return useMutation({
+    mutationFn: async ({ entity, filter }: { entity: PurgeEntity; filter: PurgeFilter }): Promise<PurgePreview> =>
+      normPurgePreview(unwrap(await api.post<R>('/admin/purge/preview', { entity, filter })), entity),
+  })
+}
+
+/**
+ * `POST /admin/purge/apply` — the real delete, in one server transaction.
+ *
+ * `confirm` is the word the operator typed: the server refuses anything but `DELETE`, so the hook
+ * never invents it. The answer carries the real counts (re-evaluated live, not the preview's).
+ */
+export function usePurgeApply() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ entity, filter, confirm }: { entity: PurgeEntity; filter: PurgeFilter; confirm: string }): Promise<PurgeApplyResult> => {
+      const data = unwrap(await api.post<R>('/admin/purge/apply', { entity, filter, confirm })) as R
+      return {
+        entity,
+        deleted: Number.isFinite(Number(data?.deleted)) ? Number(data.deleted) : 0,
+        blocked: Number.isFinite(Number(data?.blocked)) ? Number(data.blocked) : 0,
+      }
+    },
+    onSuccess: (_result, { entity }) => {
+      // Every list that could hold a deleted row, plus the counts the dashboard/reports print.
+      qc.invalidateQueries({ queryKey: entity === 'assets' ? ['assets'] : ['assignments'] })
+      qc.invalidateQueries({ queryKey: ['asset'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
+      qc.invalidateQueries({ queryKey: ['attention'] })
+      qc.invalidateQueries({ queryKey: ['audit-logs'] })
+    },
+  })
+}
+
+/* ---------- Phase 15 FE-W1: the command palette's search (GET /search?q=) ---------- */
+
+/** The four buckets the server answers, in the order the palette prints them (spec §4). */
+export const SEARCH_GROUPS = ['assets', 'employees', 'assignments', 'accounts'] as const
+
+export type SearchGroupKey = (typeof SEARCH_GROUPS)[number]
+
+/**
+ * One result row. The server sends the same five keys for every type, so the palette can render a mixed
+ * list without knowing where a row came from: `label` is the whole display text ("PHN-000001 — iPhone 11"),
+ * `code` is null for an employee (they have none), `href` is always an in-app route.
+ */
+export interface SearchRow {
+  id: string
+  code: string | null
+  name: string
+  label: string
+  href: string
+}
+
+export type SearchResults = Record<SearchGroupKey, SearchRow[]>
+
+/** The length the server accepts (`q` 1..100); a longer box is cut rather than answered with a 400. */
+const SEARCH_MAX_LENGTH = 100
+
+/**
+ * Force one row into shape. A row without an in-app `href` cannot be navigated to, so it is dropped —
+ * the palette must never render a dead row or send the browser off-site.
+ */
+function normSearchRow(x: R): SearchRow | null {
+  const id = String(x?.id ?? '')
+  const href = typeof x?.href === 'string' && x.href.startsWith('/') ? x.href : ''
+  if (!id || !href) return null
+  const code = typeof x?.code === 'string' && x.code ? x.code : null
+  const name = typeof x?.name === 'string' ? x.name : ''
+  return {
+    id,
+    code,
+    name,
+    label: typeof x?.label === 'string' && x.label ? x.label : [code, name].filter(Boolean).join(' — '),
+    href,
+  }
+}
+
+/**
+ * `GET /search?q=` — the four buckets in one request (Phase 15 BE-W).
+ *
+ * The hook is disabled for an empty term (the server answers 400 there, and the palette shows its own
+ * idle hint instead) and for a term longer than the server accepts. Each bucket is normalised on its own,
+ * so one malformed group cannot empty the other three.
+ */
+export function useSearch(term: string) {
+  const q = term.trim().slice(0, SEARCH_MAX_LENGTH)
+  return useQuery({
+    queryKey: ['search', q],
+    enabled: q.length > 0,
+    // Typing the same thing twice within half a minute must not hit the API again.
+    staleTime: 30_000,
+    // An interactive box: one failed request means "show the short error line", not three silent retries
+    // while the user waits on a spinner.
+    retry: false,
+    queryFn: async (): Promise<SearchResults> => {
+      const raw = (await api.get<R>('/search', { q })) as R
+      const body = (raw?.data ?? raw ?? {}) as R
+      const results = {} as SearchResults
+      for (const key of SEARCH_GROUPS) {
+        const bucket = Array.isArray(body[key]) ? (body[key] as R[]) : []
+        results[key] = bucket.map(normSearchRow).filter((row): row is SearchRow => row !== null)
+      }
+      return results
     },
   })
 }

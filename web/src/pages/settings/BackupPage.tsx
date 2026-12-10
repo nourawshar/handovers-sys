@@ -10,7 +10,7 @@ import type {
   BackupAction, BackupApplyResult, BackupDecisions, BackupDecisionVerb, BackupPreview, BackupPreviewRow,
   BackupScope,
 } from '@/api/types'
-import { ApiError } from '@/api/client'
+import { ApiError, errorText, fieldErrorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { cn, fmtDate, fmtNum } from '@/lib/utils'
 import { Badge, Button, Field, Input, PageHeader, Select, TableWrap } from '@/components/ui'
@@ -168,7 +168,7 @@ function ExportPanel() {
       const file = await exportBackup.mutateAsync({ passphrase, includePhotos, includePasswords, scope })
       setResult({ filename: file.filename, size: file.size })
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : t('export.failed'))
+      setError(errorText(err, t))
     }
   }
 
@@ -361,10 +361,10 @@ function RestorePanel() {
     if (err instanceof ApiError) {
       if (err.code === 'WRONG_PASSPHRASE') return t('restore.wrongPassphrase')
       if (err.code === 'INVALID_BACKUP') return t('restore.invalidFile')
-      if (err.hasFieldErrors) return Object.values(err.fieldErrors).join(' · ')
-      return err.message
+      if (err.hasFieldErrors) return err.fieldInfos.map((f) => fieldErrorText(f, t)).join(' · ')
+      return errorText(err, t)
     }
-    return err instanceof Error && err.message ? err.message : fallback
+    return err ? errorText(err, t) : fallback
   }
 
   const items: PreviewItem[] = useMemo(() => {

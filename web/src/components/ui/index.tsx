@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useId, useMemo, useRef, useState, type ButtonHTM
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, ChevronDown, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react'
 import { cn, titleCase } from '@/lib/utils'
+import { errorText } from '@/api/client'
 
 /* ---------- Button ---------- */
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger'
@@ -295,7 +296,7 @@ export function Spinner({ label }: { label?: string }) {
 
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const { t } = useTranslation('common')
-  const msg = error instanceof Error ? error.message : t('somethingWentWrong')
+  const msg = errorText(error, t)
   return (
     <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
       <AlertCircle className="h-8 w-8 text-red-500" />

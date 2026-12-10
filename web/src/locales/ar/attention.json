@@ -1,0 +1,24 @@
+{
+  "title": "يحتاج إلى انتباه",
+  "asOf": "حتى {{time}}",
+  "loading": "جارٍ التحقق مما يحتاج إلى انتباه…",
+  "error": "تعذّر تحميل قائمة الانتباه — بقية لوحة التحكم تعمل.",
+  "allClearBody": "كل شيء على ما يرام — لا شيء يحتاج إلى انتباه الآن.",
+  "allClearSome": "لا مشكلات: {{groups}}",
+  "groups": {
+    "overdueReturns": { "title": "إرجاعات متأخرة" },
+    "staleBackups": { "title": "نسخ واتساب الاحتياطية" },
+    "unreturnedOpen": { "title": "عناصر لم تُرجَع" },
+    "poorCondition": { "title": "سيئة أو تالفة" },
+    "missingPhotos": { "title": "بلا صورة" }
+  },
+  "hint": {
+    "expected": "المتوقع {{date}}",
+    "backedUp": "نُسخ في {{date}}",
+    "neverBackedUp": "لم يُنسخ أبدًا"
+  },
+  "condition": {
+    "POOR": "سيئة",
+    "DAMAGED": "تالفة"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "title": "Dikkat gerekenler",
+  "asOf": "{{time}} itibarıyla",
+  "loading": "Dikkat gerekenler kontrol ediliyor…",
+  "error": "Dikkat listesi yüklenemedi — panelin geri kalanı çalışmaya devam ediyor.",
+  "allClearBody": "Her şey yolunda — şu anda dikkat gereken bir şey yok.",
+  "allClearSome": "Sorun yok: {{groups}}",
+  "groups": {
+    "overdueReturns": { "title": "Geciken iadeler" },
+    "staleBackups": { "title": "WhatsApp yedekleri" },
+    "unreturnedOpen": { "title": "İade edilmeyenler" },
+    "poorCondition": { "title": "Kötü veya hasarlı" },
+    "missingPhotos": { "title": "Fotoğrafı yok" }
+  },
+  "hint": {
+    "expected": "beklenen {{date}}",
+    "backedUp": "yedek {{date}}",
+    "neverBackedUp": "hiç yedeklenmedi"
+  },
+  "condition": {
+    "POOR": "Kötü",
+    "DAMAGED": "Hasarlı"
+  }
+}

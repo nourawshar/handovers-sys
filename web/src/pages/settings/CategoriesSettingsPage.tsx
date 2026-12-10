@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { useCategoriesWithFields, useDeleteCategory, useDeleteCategoryField, useSaveCategory, useSaveCategoryField } from '@/api/hooks'
-import { ApiError } from '@/api/client'
+import { ApiError, errorText } from '@/api/client'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import type { Category, CategoryField, CategoryFieldSavePayload, CategorySavePayload, FieldType } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
@@ -23,13 +23,10 @@ const slugify = (s: string) => {
   return /^[a-z]/.test(k) ? k : k ? `f_${k}`.slice(0, 50) : ''
 }
 
-/** Human-readable API error; 409 (in use) is spelled out. The message itself now comes from `ApiError`. */
+/** Human-readable API error; 409 (in use) is spelled out. The message itself comes from `errorText`. */
 function errText(t: TFunction, err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.status === 409) return t('categories.deleteBlocked', { message: err.message })
-    return err.message
-  }
-  return (err as Error)?.message ?? t('common:somethingWentWrong')
+  if (err instanceof ApiError && err.status === 409) return t('categories.deleteBlocked', { message: errorText(err, t) })
+  return errorText(err, t)
 }
 
 function Modal({ title, onClose, onSubmit, children, footer, error, onDismissError }: { title: string; onClose: () => void; onSubmit: (e: React.FormEvent) => void; children: React.ReactNode; footer: React.ReactNode; error: unknown; onDismissError?: () => void }) {

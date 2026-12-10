@@ -1,0 +1,23 @@
+{
+  "title": "Ara",
+  "openLabel": "Ara ({{shortcut}})",
+  "close": "Aramayı kapat",
+  "placeholder": "Demirbaş, çalışan, teslim veya hesap ara",
+  "idle": "Bir demirbaş kodu, IMEI numarası, çalışan adı veya teslim kodu yazın",
+  "loading": "Aranıyor…",
+  "noResults": "“{{query}}” ile eşleşen bir şey yok",
+  "error": "Arama şu anda kullanılamıyor.",
+  "results": "Arama sonuçları",
+  "shortcut": "Ctrl K",
+  "groups": {
+    "assets": "Demirbaşlar",
+    "employees": "Çalışanlar",
+    "assignments": "Teslimler",
+    "accounts": "Hesaplar"
+  },
+  "footer": {
+    "navigate": "gezinmek için",
+    "open": "açmak için",
+    "close": "kapatmak için"
+  }
+}

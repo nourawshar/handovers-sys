@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Pencil, Plus, X } from 'lucide-react'
 import { useDeleteRoom, useEmployees, useRooms, useSaveRoom } from '@/api/hooks'
 import type { Employee, Room } from '@/api/types'
-import { ApiError } from '@/api/client'
+import { ApiError, errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
@@ -94,7 +94,7 @@ function SetManagerSelect({ room, employees, onSearchEmployee }: { room: Room; e
         notFound={t('common:notFound')}
         className="text-xs"
       />
-      {err instanceof Error && <p className="mt-1 text-xs text-red-600" role="alert">{err.message}</p>}
+      {err instanceof Error && <p className="mt-1 text-xs text-red-600" role="alert">{errorText(err, t)}</p>}
     </div>
   )
 }

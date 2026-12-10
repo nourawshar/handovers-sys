@@ -25,6 +25,7 @@ import UsersSettingsPage from '@/pages/settings/UsersSettingsPage'
 import LogsPage from '@/pages/settings/LogsPage'
 import BackupPage from '@/pages/settings/BackupPage'
 import ImportPage from '@/pages/import/ImportPage'
+import PurgePage from '@/pages/settings/PurgePage'
 import ReportsPage from '@/pages/reports/ReportsPage'
 import { Forbidden, NotFound } from '@/pages/Placeholders'
 
@@ -66,6 +67,8 @@ export default function App() {
           <Route path="/settings/backup" element={<BackupPage />} />
           {/* Phase 14 FE-X — same reasoning: ADMIN only, and the page says so instead of redirecting. */}
           <Route path="/settings/import" element={<ImportPage />} />
+          {/* Phase 15 FE-A — deletes rows for good: ADMIN only, and the page explains it (no redirect). */}
+          <Route path="/settings/purge" element={<PurgePage />} />
 
           <Route path="/forbidden" element={<Forbidden />} />
           <Route path="*" element={<NotFound />} />

@@ -2,11 +2,13 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Boxes, ClipboardList, KeyRound, Plus, QrCode, Users, type LucideIcon } from 'lucide-react'
 import { useAccounts, useAssets, useEmployees } from '@/api/hooks'
+import { errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { can, type RouteKey } from '@/lib/permissions'
 import { PageHeader, ConditionBadge, StatusBadge, Spinner } from '@/components/ui'
 import { fmtNum } from '@/lib/utils'
 import ScanPanel from '@/components/ScanPanel'
+import AttentionPanel from '@/components/AttentionPanel'
 
 function Stat({ label, value, icon: Icon, to, loading, error }: { label: string; value?: number; icon: LucideIcon; to: string; loading: boolean; error: boolean }) {
   return (
@@ -45,6 +47,9 @@ export default function DashboardPage() {
         subtitle={role === 'TEAM_LEADER' && user?.room ? t('scopedSubtitle', { room: user.room.code }) : t('subtitle')}
       />
 
+      {/* Phase 15 FE-W2 — "Needs attention" sits above everything: it is the reason to open the dashboard. */}
+      <AttentionPanel />
+
       {/* Scan first: on a phone the dashboard IS the scanner (Phase 11). The /scan route still exists. */}
       <section className="card mb-6 p-4 sm:p-5" aria-label={t('scanAria')}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -70,7 +75,7 @@ export default function DashboardPage() {
             <h2 className="text-sm font-semibold text-slate-900">{t('recentAssets')}</h2>
             <Link to="/assets" className="text-xs font-medium text-brand-700 hover:underline">{t('viewAll')}</Link>
           </div>
-          {assets.isLoading ? <Spinner label={t('common:loading')} /> : assets.isError ? <p className="p-5 text-sm text-slate-500">{(assets.error as Error).message}</p> : (
+          {assets.isLoading ? <Spinner label={t('common:loading')} /> : assets.isError ? <p className="p-5 text-sm text-slate-500">{errorText(assets.error, t)}</p> : (
             <ul className="divide-y divide-slate-100">
               {assets.data?.items.map((a) => (
                 <li key={a.id}>

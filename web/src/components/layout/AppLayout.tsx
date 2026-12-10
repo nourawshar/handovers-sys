@@ -1,15 +1,19 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import {
   BarChart3, Boxes, Building2, DatabaseBackup, DoorOpen, FileSpreadsheet, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu,
-  ClipboardList, ScanBarcode, ScrollText, Users, UserCog, X, type LucideIcon,
+  ClipboardList, ScanBarcode, ScrollText, Search, Trash2, Users, UserCog, X, type LucideIcon,
 } from 'lucide-react'
 import { useAuthStore, useUiStore } from '@/store/auth'
 import { can, ROLE_LABEL, type RouteKey } from '@/lib/permissions'
 import { signOut, useResetCacheOnLogout } from '@/features/auth/auth'
 import { cn } from '@/lib/utils'
 import { LanguageSwitcher } from '@/i18n/LanguageSwitcher'
+import CommandPalette from '@/components/CommandPalette'
+
+/** The palette's chord, spelled the way the keyboard has it: ⌘ on a Mac, Ctrl elsewhere. */
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent)
 
 interface NavItem { to: string; labelKey: string; icon: LucideIcon; access?: RouteKey; adminOnly?: boolean }
 interface NavGroup { titleKey: string; items: NavItem[] }
@@ -59,6 +63,8 @@ const NAV: NavGroup[] = [
       { to: '/settings/backup', labelKey: 'backup:navLabel', icon: DatabaseBackup, adminOnly: true },
       // Phase 14 FE-X — an import writes whole records too, so it sits next to Backup behind the same gate.
       { to: '/settings/import', labelKey: 'import:navLabel', icon: FileSpreadsheet, adminOnly: true },
+      // Phase 15 FE-A — the only screen that deletes for good; ADMIN only, same gate as Backup / Import.
+      { to: '/settings/purge', labelKey: 'bulk:navLabel', icon: Trash2, adminOnly: true },
       { to: '/settings/logs', labelKey: 'items.logs', icon: ScrollText, access: 'settings.logs' },
     ],
   },
@@ -116,6 +122,12 @@ export default function AppLayout() {
   const loc = useLocation()
   useResetCacheOnLogout()
 
+  // Phase 15 FE-W1 — the palette is mounted once here and opened from the header or Ctrl/⌘+K.
+  const [searchOpen, setSearchOpen] = useState(false)
+  const openSearch = useCallback(() => setSearchOpen(true), [])
+  const closeSearch = useCallback(() => setSearchOpen(false), [])
+  const shortcut = isMac ? '⌘K' : t('search:shortcut')
+
   useEffect(() => { setSidebarOpen(false) }, [loc.pathname, setSidebarOpen])
 
   const logout = async () => {
@@ -158,6 +170,19 @@ export default function AppLayout() {
               : t('nav:header.clinicIt')}
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
+            {/* Phase 15 FE-W1 — the palette from a thumb: magnifier + "Search" on a desktop, the
+                magnifier alone on a phone (the header is already crowded at 360 px). */}
+            <button
+              type="button"
+              onClick={openSearch}
+              aria-label={t('search:openLabel', { shortcut })}
+              title={t('search:openLabel', { shortcut })}
+              className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 p-2 text-sm font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 md:px-2.5 md:py-1.5"
+            >
+              <Search className="h-4 w-4" aria-hidden />
+              <span className="hidden md:inline">{t('search:title')}</span>
+              <kbd className="hidden rounded border border-slate-200 bg-slate-50 px-1 font-sans text-[10px] font-medium leading-4 text-slate-500 md:inline-block">{shortcut}</kbd>
+            </button>
             <LanguageSwitcher />
             <div className="hidden text-end leading-tight sm:block">
               <p className="text-sm font-medium text-slate-900">{user?.fullName}</p>
@@ -174,6 +199,9 @@ export default function AppLayout() {
           <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8"><Outlet /></div>
         </main>
       </div>
+
+      {/* Phase 15 FE-W1 — one palette for the whole app (Ctrl/⌘+K or the header button). */}
+      <CommandPalette open={searchOpen} onOpen={openSearch} onClose={closeSearch} />
     </div>
   )
 }

@@ -919,3 +919,84 @@ export interface ImportApplyResult {
   skipped: number
   errors: ImportApplyRowError[]
 }
+
+/* ---------- Phase 15 FE-A: bulk edit of assets (PATCH /assets/bulk) ---------- */
+
+/**
+ * What a bulk edit sends. An ABSENT key means "leave this field untouched"; `roomId: null` clears the
+ * room. `ASSIGNED` is never sent — a handover owns that status — and the route's own status enum only
+ * accepts AVAILABLE / IN_REPAIR / DISPOSED (RETURNED is not a state a hand edit may set either).
+ */
+export interface BulkEditPatch {
+  roomId?: string | null
+  condition?: Condition
+  status?: 'AVAILABLE' | 'IN_REPAIR' | 'DISPOSED'
+  categoryId?: string
+  notes?: string | null
+}
+
+/** One asset the server refused, with its own sentence saying why. */
+export interface BulkEditSkipped {
+  id: string
+  code: string
+  name: string
+  reason: string
+}
+
+/** Answer of `PATCH /assets/bulk`: real changes, assets already holding the values, and the refused ones. */
+export interface BulkEditResult {
+  updated: number
+  unchanged: number
+  skipped: BulkEditSkipped[]
+}
+
+/* ---------- Phase 15 FE-A: Settings → Clean up old data (POST /admin/purge/*, ADMIN only) ---------- */
+
+export type PurgeEntity = 'assignments' | 'assets'
+
+/** The only statuses a purge may touch; ACTIVE / DRAFT assignments are blocked, never filtered for. */
+export type PurgeAssignmentStatus = 'RETURNED' | 'CLOSED'
+export type PurgeAssetStatus = 'AVAILABLE' | 'DISPOSED'
+
+export interface PurgeAssignmentFilter {
+  status?: PurgeAssignmentStatus[]
+  /** ISO date: a row is a candidate when its own lifecycle date is older than it. */
+  olderThan?: string
+  roomId?: string
+  departmentTeamId?: string
+}
+
+export interface PurgeAssetFilter {
+  status?: PurgeAssetStatus[]
+  categoryId?: string
+  olderThan?: string
+  neverAssigned?: boolean
+}
+
+export type PurgeFilter = PurgeAssignmentFilter | PurgeAssetFilter
+
+/** A row the purge keeps, with the server's reason. Guardrails are never overridable. */
+export interface PurgeBlockedRow {
+  id: string
+  label: string
+  status: string
+  reason: string
+}
+
+/** Answer of `POST /admin/purge/preview` — nothing is deleted yet. */
+export interface PurgePreview {
+  entity: PurgeEntity
+  willDelete: number
+  blockedTotal: number
+  /** The first 50 blocked rows; `blockedTotal` carries the real number. */
+  blocked: PurgeBlockedRow[]
+  /** Up to 10 labels of the rows that will be deleted. */
+  sample: string[]
+}
+
+/** Answer of `POST /admin/purge/apply` — here `blocked` is a COUNT (the preview carries the list). */
+export interface PurgeApplyResult {
+  entity: PurgeEntity
+  deleted: number
+  blocked: number
+}

@@ -4,6 +4,7 @@ import { Download } from 'lucide-react'
 import { useCategories, useDepartments, useExportReport, useReport, useRooms } from '@/api/hooks'
 import { CONDITIONS, REPORT_SLUGS, type ExportFormat, type ReportFilters, type ReportSlug } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
+import { errorText } from '@/api/client'
 import { isAdmin } from '@/lib/permissions'
 import { Button, EmptyState, PageHeader, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
 import { FailState, Pager, enumLabel } from '@/pages/settings/settingsUi'
@@ -110,7 +111,7 @@ export default function ReportsPage() {
       )}
       {exportError && (
         <p role="alert" className="mb-4 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-          {t('reports.exportFailed', { message: (exportMutation.error as Error)?.message ?? '' })}
+          {t('reports.exportFailed', { message: errorText(exportMutation.error, t) })}
           <button className="ms-auto text-red-500" onClick={() => exportMutation.reset()} aria-label={t('common:dismiss')}>✕</button>
         </p>
       )}

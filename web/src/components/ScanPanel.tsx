@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import jsQR from 'jsqr'
 import { Camera, CameraOff, Clock, QrCode, RotateCcw, Search, X } from 'lucide-react'
-import { ApiError } from '@/api/client'
+import { errorText as serverErrorText } from '@/api/client'
 import { useScanResolve, type ScanHit } from '@/api/hooks'
 import { Badge, Button, Input, StatusBadge } from '@/components/ui'
 import { cn, fmtDate } from '@/lib/utils'
@@ -180,8 +180,8 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
         setResult(hit)
         setRecent((prev) => [hit, ...prev.filter((p) => !(p.id === hit.id && p.type === hit.type))].slice(0, RECENT_MAX))
       } catch (err) {
-        // A 404 keeps the server's sentence ("Nothing matches "…". Try the asset code…").
-        setErrorText(err instanceof ApiError ? err.message : (err as Error)?.message || t('errorFallback'))
+        // A 404 keeps the server's sentence ("Nothing matches "…". Try the asset code…") — in the user's language.
+        setErrorText(serverErrorText(err, t) || t('errorFallback'))
       } finally {
         setBusy(false)
       }

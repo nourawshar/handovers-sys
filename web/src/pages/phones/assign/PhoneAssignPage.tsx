@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
-import { api } from '@/api/client'
+import { api, errorText } from '@/api/client'
 import { useAccounts, useAsset, useAssets, useCategories, useCreatePhoneAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
 import type { Account, PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
 import { WA_VARIANTS } from '@/api/types'
@@ -714,7 +714,7 @@ export default function PhoneAssignPage() {
             />
             {create.isError && (
               <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                {(create.error as Error).message}
+                {errorText(create.error, t)}
               </div>
             )}
           </div>

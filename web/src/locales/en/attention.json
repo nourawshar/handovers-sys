@@ -1,0 +1,24 @@
+{
+  "title": "Needs attention",
+  "asOf": "as of {{time}}",
+  "loading": "Checking what needs attention…",
+  "error": "The attention list could not be loaded — the rest of the dashboard still works.",
+  "allClearBody": "Everything is in order — nothing needs attention right now.",
+  "allClearSome": "All clear: {{groups}}",
+  "groups": {
+    "overdueReturns": { "title": "Overdue returns" },
+    "staleBackups": { "title": "WhatsApp backups" },
+    "unreturnedOpen": { "title": "Unreturned items" },
+    "poorCondition": { "title": "Poor or damaged" },
+    "missingPhotos": { "title": "No photo" }
+  },
+  "hint": {
+    "expected": "expected {{date}}",
+    "backedUp": "backed up {{date}}",
+    "neverBackedUp": "never backed up"
+  },
+  "condition": {
+    "POOR": "Poor",
+    "DAMAGED": "Damaged"
+  }
+}

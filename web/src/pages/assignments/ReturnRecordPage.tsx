@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, CheckCircle2, FileText, Printer, TriangleAlert, X } from 'lucide-react'
 import { useResolveUnreturned, useReturnRecord } from '@/api/hooks'
+import { errorText } from '@/api/client'
 import type { ComparisonField, Photo, ReturnRecord, UnreturnedEntry } from '@/api/types'
 import { CONDITIONS } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
@@ -125,7 +126,7 @@ function ResolveModal({ assignmentId, entry, resolution, onClose }: {
           <Field label={t('common:notes')}>
             <Textarea value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder={t('record.notesPlaceholder')} />
           </Field>
-          {resolve.isError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{(resolve.error as Error).message}</div>}
+          {resolve.isError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errorText(resolve.error, t)}</div>}
         </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>

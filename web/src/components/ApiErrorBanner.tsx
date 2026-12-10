@@ -1,16 +1,22 @@
 import { AlertCircle, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
-import { ApiError } from '@/api/client'
+import { ApiError, errorText, fieldErrorText } from '@/api/client'
 
-/** Pull a human message (and any field details) out of whatever a mutation threw. */
-function readError(error: unknown): { message: string; fields: [string, string][] } {
+/**
+ * Pull a human message (and any field details) out of whatever a mutation threw — through `errorText`,
+ * so a keyed server error reads in the user's language and an unkeyed one keeps its English sentence.
+ */
+function readError(error: unknown, t: (key: string, options?: Record<string, unknown>) => string): { message: string; fields: [string, string][] } {
+  const message = errorText(error, t)
   if (error instanceof ApiError) {
-    return { message: error.message, fields: Object.entries(error.fieldErrors) }
+    // `fieldInfos` keeps each entry's own key/params (Phase 15); fall back to the flat map for the old shape.
+    const fields: [string, string][] = error.fieldInfos.length
+      ? error.fieldInfos.map((f) => [f.path, fieldErrorText(f, t)])
+      : Object.entries(error.fieldErrors)
+    return { message, fields }
   }
-  if (error instanceof Error) return { message: error.message || '', fields: [] }
-  if (typeof error === 'string' && error.trim()) return { message: error, fields: [] }
-  return { message: '', fields: [] }
+  return { message, fields: [] }
 }
 
 /**
@@ -19,6 +25,9 @@ function readError(error: unknown): { message: string; fields: [string, string][
  * Rendering nothing when `error` is null keeps call sites terse:
  *
  *   <ApiErrorBanner error={save.isError ? save.error : null} onDismiss={() => save.reset()} />
+ *
+ * Both the message and the field reasons are rendered by `errorText`, so the banner is the single place
+ * that decides how a server error is worded in en / tr / ar.
  */
 export function ApiErrorBanner({ error, onDismiss, className, title }: {
   error: unknown
@@ -30,7 +39,7 @@ export function ApiErrorBanner({ error, onDismiss, className, title }: {
 }) {
   const { t } = useTranslation('common')
   if (!error) return null
-  const { message, fields } = readError(error)
+  const { message, fields } = readError(error, t)
   return (
     <div
       role="alert"

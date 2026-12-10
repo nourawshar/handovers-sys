@@ -1,0 +1,23 @@
+{
+  "title": "Search",
+  "openLabel": "Search ({{shortcut}})",
+  "close": "Close search",
+  "placeholder": "Search assets, employees, assignments, accounts",
+  "idle": "Type an asset code, an IMEI, an employee or an assignment code",
+  "loading": "Searching…",
+  "noResults": "Nothing matches “{{query}}”",
+  "error": "Search is not available right now.",
+  "results": "Search results",
+  "shortcut": "Ctrl K",
+  "groups": {
+    "assets": "Assets",
+    "employees": "Employees",
+    "assignments": "Assignments",
+    "accounts": "Accounts"
+  },
+  "footer": {
+    "navigate": "to move",
+    "open": "to open",
+    "close": "to close"
+  }
+}

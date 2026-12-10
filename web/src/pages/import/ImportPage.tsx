@@ -10,7 +10,7 @@ import {
 import type {
   CategoryField, ImportApplyResult, ImportPreview, ImportPreviewRow, ImportRowError, ImportType,
 } from '@/api/types'
-import { ApiError } from '@/api/client'
+import { ApiError, errorText, fieldErrorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { cn, fmtDate, fmtNum } from '@/lib/utils'
 import { Badge, Button, Field, PageHeader, Select, TableWrap, Tabs } from '@/components/ui'
@@ -173,7 +173,7 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
                       {show(value)}
                     </span>
                     {cellErrors.map((error, i) => (
-                      <span key={i} className="mt-0.5 block text-xs font-medium text-red-700">{error.message}</span>
+                      <span key={i} className="mt-0.5 block text-xs font-medium text-red-700">{errorText(error, t)}</span>
                     ))}
                   </td>
                 )
@@ -182,7 +182,7 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
                 <td className={cn('td align-top', errors.other.length > 0 && 'bg-red-50')}>
                   {errors.other.map((error, i) => (
                     <span key={i} className="mt-0.5 block text-xs font-medium text-red-700">
-                      <span className="font-semibold" dir="auto">{error.column}: </span>{error.message}
+                      <span className="font-semibold" dir="auto">{error.column}: </span>{errorText(error, t)}
                     </span>
                   ))}
                 </td>
@@ -237,10 +237,10 @@ function ImportSection({ type }: { type: ImportType }) {
 
   const describe = (err: unknown, fallback: string): string => {
     if (err instanceof ApiError) {
-      if (err.hasFieldErrors) return Object.values(err.fieldErrors).join(' · ')
-      return err.message
+      if (err.hasFieldErrors) return err.fieldInfos.map((f) => fieldErrorText(f, t)).join(' · ')
+      return errorText(err, t)
     }
-    return err instanceof Error && err.message ? err.message : fallback
+    return err ? errorText(err, t) : fallback
   }
 
   const downloadTemplate = async () => {
@@ -495,7 +495,7 @@ function ImportSection({ type }: { type: ImportType }) {
                           {rowError.errors.map((e) => <div key={e.column} dir="auto">{e.column}</div>)}
                         </td>
                         <td className="td text-xs text-red-700">
-                          {rowError.errors.map((e) => <div key={`${e.column}:${e.message}`}>{e.message}</div>)}
+                          {rowError.errors.map((e) => <div key={`${e.column}:${e.message}`}>{errorText(e, t)}</div>)}
                         </td>
                       </tr>
                     ))}

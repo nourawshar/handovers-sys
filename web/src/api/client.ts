@@ -1,11 +1,34 @@
+import i18n from '@/i18n'
 import { useAuthStore } from '@/store/auth'
 
 export const API_BASE = '/api/v1'
 
-/** One entry of the server's `error.details` array (`{ path, message }`). */
+/** One entry of the server's `error.details` array (`{ path, message }`, plus `key`/`params` when the field's reason is translatable). */
 export interface FieldErrorDetail {
   path: string
   message: string
+  key?: string
+  params?: Record<string, unknown>
+}
+
+/** What a component's `t` looks like — only the part `errorText` needs (any `useTranslation()` `t` fits). */
+// `options` is deliberately loose: i18next's `TFunction` and a plain `(key, params) => string` must both fit.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type ErrorTranslator = (key: string, options?: any) => string
+
+/**
+ * A translatable error identity: the `key`/`params` pair the server sends (Phase 15 BE-E) plus the
+ * English `message` it sent alongside. Rendered by `errorText`.
+ */
+export interface ErrorIdentity {
+  key?: string
+  params?: Record<string, unknown>
+  message?: string
+}
+
+/** One `details[]` entry as the banner lists it: the dotted `path` plus its translatable identity. */
+export interface FieldErrorInfo extends ErrorIdentity {
+  path: string
 }
 
 /**
@@ -13,22 +36,43 @@ export interface FieldErrorDetail {
  *  - `status`      — HTTP status (0 when the request never reached the server),
  *  - `code`        — the server envelope's `error.code` (VALIDATION_ERROR, CONFLICT, NOT_FOUND, FORBIDDEN, …),
  *  - `message`     — a human sentence, already translated by code (see `humanMessage`),
+ *  - `key`/`params`— the translatable identity (Phase 15): `error.key` + `error.params`. Absent on a
+ *                    message the server did not convert, which then falls back to its English text,
+ *  - `serverMessage` — the sentence the server itself sent (kept even when `message` replaced it),
  *  - `fieldErrors` — `details` keyed by their dotted `path`, so a form can `setError(pathOnForm, …)`,
+ *  - `fieldInfos`  — the same `details` in order, with each entry's own `key`/`params` for `errorText`,
  *  - `details`     — the raw parsed body (kept for callers that need more than the mapped fields).
+ *
+ * Show one with `errorText(err, t)` — never `err.message` directly, or a Turkish/Arabic user reads English.
  */
 export class ApiError extends Error {
   status: number
   code?: string
   details?: unknown
   fieldErrors: Record<string, string>
+  key?: string
+  params?: Record<string, unknown>
+  serverMessage?: string
+  fieldInfos: FieldErrorInfo[]
 
-  constructor(status: number, message: string, details?: unknown, code?: string, fieldErrors: Record<string, string> = {}) {
+  constructor(
+    status: number,
+    message: string,
+    details?: unknown,
+    code?: string,
+    fieldErrors: Record<string, string> = {},
+    extra: { key?: string; params?: Record<string, unknown>; serverMessage?: string; fieldInfos?: FieldErrorInfo[] } = {},
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.details = details
     this.fieldErrors = fieldErrors
+    this.key = extra.key
+    this.params = extra.params
+    this.serverMessage = extra.serverMessage
+    this.fieldInfos = extra.fieldInfos ?? []
   }
 
   /** True when the server told us which fields are wrong (VALIDATION_ERROR / CONFLICT with details). */
@@ -36,6 +80,86 @@ export class ApiError extends Error {
     return Object.keys(this.fieldErrors).length > 0
   }
 }
+
+/* ───────────────────────────── translated errors (Phase 15 FE-E) ───────────────────────────── */
+
+/** The namespace that mirrors `server/src/utils/errorKeys.js`: one entry per server key, in en/tr/ar. */
+const ERRORS_NS = 'errors'
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v)
+}
+
+/**
+ * Is `key` in the catalogue? A key the server knows but the client catalogue does not (yet) is shown as
+ * its English server `message` instead, so a new backend error never renders as a dotted path.
+ */
+export function hasErrorKey(key: string | undefined | null): boolean {
+  if (!key) return false
+  try {
+    return i18n.exists(`${ERRORS_NS}:${key}`)
+  } catch {
+    return false
+  }
+}
+
+/** `t('errors.<key>', params)`, or null when the key is unknown / rendering fails — never throws. */
+function translated(key: string, params: Record<string, unknown> | undefined, t?: ErrorTranslator): string | null {
+  if (!hasErrorKey(key)) return null
+  try {
+    const tf: ErrorTranslator = t ?? ((k, o) => i18n.t(k, o) as string)
+    const text = tf(`${ERRORS_NS}:${key}`, isRecord(params) ? params : {})
+    // A missing key renders as its dotted path (or ⟦ns:key⟧ in dev) — never show that to a user.
+    if (typeof text !== 'string' || !text.trim() || text.includes(`⟦${ERRORS_NS}:`)) return null
+    return text
+  } catch {
+    return null
+  }
+}
+
+const asIdentity = (v: unknown): ErrorIdentity | null => (isRecord(v) ? (v as ErrorIdentity) : null)
+
+function genericText(t?: ErrorTranslator): string {
+  return translated('generic', undefined, t) ?? translated('generic', undefined, undefined) ?? 'Something went wrong'
+}
+
+/**
+ * The ONE way to turn a thrown error into text for the user (Phase 15 FE-E):
+ *
+ *   key exists in `errors.json`  →  that sentence, in the user's language, with `params` interpolated
+ *   else the English message     →  what the server sent (an unconverted message shows as English, never blank)
+ *   else                         →  a generic translated line
+ *
+ * Never throws: an unknown key, a missing param or a broken translation falls through to the next step.
+ * Pass the component's own `t` so the string re-renders when the language changes.
+ */
+export function errorText(error: unknown, t?: ErrorTranslator): string {
+  const identity = error instanceof ApiError ? error : asIdentity(error)
+  if (identity) {
+    const key = typeof identity.key === 'string' ? identity.key : undefined
+    const params = isRecord(identity.params) ? identity.params : undefined
+    const byKey = key ? translated(key, params, t) : null
+    if (byKey) return byKey
+    const server = error instanceof ApiError ? error.serverMessage : undefined
+    const message = typeof identity.message === 'string' ? identity.message : undefined
+    if (error instanceof ApiError && error.status === 0) {
+      const offline = translated('networkError', undefined, t)
+      if (offline) return offline
+    }
+    if (message?.trim()) return message
+    if (server?.trim() && server !== message) return server
+    return genericText(t)
+  }
+  if (error instanceof Error) return error.message?.trim() || genericText(t)
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  return genericText(t)
+}
+
+/** The localized reason of one `details[]` entry (`path` + its own key or English message). */
+export function fieldErrorText(detail: ErrorIdentity, t?: ErrorTranslator): string {
+  return errorText(detail, t)
+}
+
 
 type Query = Record<string, string | number | boolean | null | undefined>
 
@@ -88,8 +212,8 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 
 /**
  * Turn a parsed error body into an `ApiError`. Understands the standard envelope
- * `{ error: { code, message, details: [{ path, message }] } }` and keeps working with the older
- * shapes (`{ message }`, `{ error: 'text' }`, a bare string) so nothing regresses.
+ * `{ error: { code, message, key?, params?, details: [{ path, message, key?, params? }] } }` and keeps
+ * working with the older shapes (`{ message }`, `{ error: 'text' }`, a bare string) so nothing regresses.
  */
 export function toApiError(status: number, body: unknown): ApiError {
   const root = asRecord(body)
@@ -102,19 +226,32 @@ export function toApiError(status: number, body: unknown): ApiError {
     (typeof root?.error === 'string' ? root.error : undefined) ??
     (typeof body === 'string' && body.trim() ? body.trim().slice(0, 300) : undefined)
 
+  // Phase 15: the translatable identity of the failure (`errorKeys.js`), when the server converted it.
+  const key = typeof envelope?.key === 'string' ? envelope.key : undefined
+  const params = isRecord(envelope?.params) ? envelope.params : undefined
+
   const fieldErrors: Record<string, string> = {}
+  const fieldInfos: FieldErrorInfo[] = []
   if (Array.isArray(rawDetails)) {
     for (const d of rawDetails) {
       const item = asRecord(d) as Partial<FieldErrorDetail> | null
       const path = typeof item?.path === 'string' ? item.path : undefined
       const message = typeof item?.message === 'string' ? item.message : undefined
       if (!path || !message) continue
+      const itemKey = typeof item?.key === 'string' ? item.key : undefined
+      const itemParams = isRecord(item?.params) ? item.params : undefined
+      fieldInfos.push({ path, message, key: itemKey, params: itemParams })
       // Keep a dotted path as-is; a field reported twice keeps both messages.
       fieldErrors[path] = fieldErrors[path] ? `${fieldErrors[path]}; ${message}` : message
     }
   }
 
-  return new ApiError(status, humanMessage(status, code, serverMessage), body, code, fieldErrors)
+  return new ApiError(status, humanMessage(status, code, serverMessage), body, code, fieldErrors, {
+    key,
+    params,
+    serverMessage,
+    fieldInfos,
+  })
 }
 
 // Single-flight refresh so parallel 401s trigger only one rotation of the refresh cookie.
