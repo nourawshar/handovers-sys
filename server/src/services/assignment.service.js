@@ -1,7 +1,8 @@
 'use strict';
 
 const prisma = require('../db');
-const { conflict, badRequest, notFound } = require('../utils/errors');
+const { conflict, badRequest, keyed, fieldError } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 
 /** BE-1 — Assignment creation + listing + detail (phone wizard persistence layer).
  * Owns the create-and-activate transaction, the dual-active guard, the handover
@@ -67,13 +68,17 @@ async function assertAssetsFree(assetIds, tx = prisma, excludeAssignmentId) {
     const why = [`status ${asset.status}`];
     if (asset.currentHolder) why.push(`held by ${asset.currentHolder.fullName}`);
     if (assignmentCode) why.push(`in active assignment ${assignmentCode}`);
-    throw conflict(`Asset "${asset.code}" (${asset.name}) is not available for handover: ${why.join(', ')}`, {
-      assetId: asset.id,
-      assetCode: asset.code,
-      status: asset.status,
-      heldBy: asset.currentHolder ?? null,
-      assignmentCode,
-    });
+    throw conflict(
+      errorText(K.assetUnavailable, { assetCode: asset.code, name: asset.name, why: why.join(', ') }),
+      {
+        assetId: asset.id,
+        assetCode: asset.code,
+        status: asset.status,
+        heldBy: asset.currentHolder ?? null,
+        assignmentCode,
+      },
+      { key: K.assetUnavailable, params: { assetCode: asset.code, name: asset.name, why: why.join(', ') } },
+    );
   }
 }
 
@@ -128,9 +133,9 @@ async function assertPhonePartsValid(body, tx = prisma) {
     const id = body[field];
     if (!id) continue;
     const asset = found.get(id);
-    if (!asset) throw badRequest(`${field} does not exist`);
+    if (!asset) throw keyed.badRequest(K.fieldDoesNotExist, { field });
     if (!inCategory(asset, categoryName)) {
-      throw badRequest(`${field} must be an asset of the "${categoryName}" category ("${asset.code}" is in "${asset.category?.name}")`);
+      throw keyed.badRequest(K.assetCategoryMismatch, { field, category: categoryName, assetCode: asset.code, assetCategory: asset.category?.name });
     }
   }
 }
@@ -154,8 +159,10 @@ async function assertAccountsFree(accountIds, tx = prisma, path = 'bitrixAccount
   });
   if (used) {
     const assignmentCode = used.currentAssignment?.assignmentCode ?? null;
-    const message = `Account "${used.identifier}" is already in use by assignment ${assignmentCode ?? '(unknown)'}`;
-    throw conflict(message, [{ path, message, assignmentCode }]);
+    const params = { identifier: used.identifier, assignmentCode: assignmentCode ?? '(unknown)' };
+    throw conflict(errorText(K.accountInUseByAssignment, params), [
+      fieldError(path, K.accountInUseByAssignment, params, { assignmentCode }),
+    ], { key: K.accountInUseByAssignment, params });
   }
 }
 
@@ -196,8 +203,10 @@ async function assertBackupEmailFree(body, tx = prisma) {
     const hit = details.find((d) => [d.wa1BackupEmail, d.wa2BackupEmail].some((v) => typeof v === 'string' && v.trim().toLowerCase() === email.toLowerCase()));
     if (hit) {
       const assignmentCode = hit.assignment.assignmentCode;
-      const message = `Backup email "${email}" is already used by assignment ${assignmentCode}`;
-      throw conflict(message, [{ path, message, assignmentCode }]);
+      const params = { email, assignmentCode };
+      throw conflict(errorText(K.backupEmailInUse, params), [
+        fieldError(path, K.backupEmailInUse, params, { assignmentCode }),
+      ], { key: K.backupEmailInUse, params });
     }
   }
 
@@ -210,8 +219,10 @@ async function assertBackupEmailFree(body, tx = prisma) {
   if (account) {
     const assignmentCode = account.currentAssignment?.assignmentCode ?? null;
     const slot = wanted.find(({ email }) => email.toLowerCase() === account.identifier.trim().toLowerCase()) ?? wanted[0];
-    const message = `Backup email "${slot.email}" is the identifier of a WhatsApp account already in use by assignment ${assignmentCode ?? '(unknown)'}`;
-    throw conflict(message, [{ path: slot.path, message, assignmentCode }]);
+    const params = { email: slot.email, assignmentCode: assignmentCode ?? '(unknown)' };
+    throw conflict(errorText(K.backupEmailIsWhatsappAccount, params), [
+      fieldError(slot.path, K.backupEmailIsWhatsappAccount, params, { assignmentCode }),
+    ], { key: K.backupEmailIsWhatsappAccount, params });
   }
 }
 
@@ -248,17 +259,20 @@ async function assertSeatNameAvailable(body, tx = prisma) {
     where: { id: body.employeeId },
     select: { fullName: true, departmentTeam: { select: { id: true, name: true, type: true } } },
   });
-  if (!employee) throw badRequest('employeeId does not exist');
+  if (!employee) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'employeeId' });
 
   let department = employee.departmentTeam;
   if (body.departmentTeamId && body.departmentTeamId !== department?.id) {
     department = await tx.departmentTeam.findUnique({ where: { id: body.departmentTeamId }, select: { id: true, name: true, type: true } });
-    if (!department) throw badRequest('departmentTeamId does not exist');
+    if (!department) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'departmentTeamId' });
   }
   if (department?.type !== CALL_CENTER_DEPARTMENT) return; // a non-call-center department (the override) needs no seat
 
-  const message = `This employee is in the Call Center — a seat name is required (${employee.fullName})`;
-  throw badRequest(message, [{ path: 'workIdentity.name', message }]);
+  const params = { employee: employee.fullName };
+  throw badRequest(errorText(K.seatNameRequired, params), [fieldError('workIdentity.name', K.seatNameRequired, params)], {
+    key: K.seatNameRequired,
+    params,
+  });
 }
 
 /** Assert that the given IMEI is not already assigned to an ACTIVE phone assignment.
@@ -272,7 +286,7 @@ async function assertImeiFree(imei, tx = prisma) {
   const phone = await tx.phoneDetail.findUnique({ where: { imei }, select: { assetId: true } });
   if (!phone) return;
   const active = await tx.assignmentItem.findFirst({ where: { assetId: phone.assetId, isActive: true }, select: { id: true } });
-  if (active) throw conflict(`IMEI ${imei} is already assigned to an active assignment`);
+  if (active) throw keyed.conflict(K.imeiAssignedToActive, { imei });
 }
 
 /** Digits only: "+90 536 970 08 89" and "905369700889" are the same phone number. */
@@ -309,7 +323,11 @@ async function assertNumbersFree(numbers, tx = prisma, excludeAssignmentId) {
   for (const a of accounts) {
     if (!wanted.includes(digitsOf(a.identifier))) continue;
     const assignmentCode = a.currentAssignment.assignmentCode;
-    throw conflict(`WhatsApp account "${a.identifier}" is already in use by active assignment ${assignmentCode}`, { number: a.identifier, assignmentCode });
+    throw conflict(
+      errorText(K.whatsappAccountInUse, { identifier: a.identifier, assignmentCode }),
+      { number: a.identifier, assignmentCode },
+      { key: K.whatsappAccountInUse, params: { identifier: a.identifier, assignmentCode } },
+    );
   }
 
   const details = await tx.phoneAssignmentDetail.findMany({
@@ -320,7 +338,11 @@ async function assertNumbersFree(numbers, tx = prisma, excludeAssignmentId) {
     for (const [field, label] of NUMBER_SLOTS) {
       if (!d[field] || !wanted.includes(digitsOf(d[field]))) continue;
       const assignmentCode = d.assignment.assignmentCode;
-      throw conflict(`Phone number "${d[field]}" is already in use (${label}) by active assignment ${assignmentCode}`, { number: d[field], slot: label, assignmentCode });
+      throw conflict(
+        errorText(K.phoneNumberInUse, { number: d[field], slot: label, assignmentCode }),
+        { number: d[field], slot: label, assignmentCode },
+        { key: K.phoneNumberInUse, params: { number: d[field], slot: label, assignmentCode } },
+      );
     }
   }
 }
@@ -451,11 +473,11 @@ function assignmentScopeWhere(scope) {
  */
 async function resolveWorkIdentity({ name, departmentTeamId, roomId }, tx = prisma) {
   const n = String(name ?? '').trim();
-  if (!n) throw badRequest('workIdentity.name is required');
+  if (!n) throw keyed.badRequest(K.workIdentityNameRequired);
   if (roomId) {
     // Phase 10 C1: an unknown room would otherwise surface as a raw foreign-key 409 from the upsert.
     if (!(await tx.room.findUnique({ where: { id: roomId }, select: { id: true } }))) {
-      throw badRequest('Room not found', [{ path: 'roomId', message: 'Room not found' }]);
+      throw keyed.badRequest(K.roomNotFound, undefined, [{ path: 'roomId', message: errorText(K.roomNotFound) }]);
     }
     // Call-center seat: unique index @unique([name, roomId]) matches exactly.
     return tx.workIdentity.upsert({
@@ -540,7 +562,7 @@ async function createPhoneAssignment(body, userId) {
       where: { id: phoneAssetId },
       include: { category: { select: { name: true } }, phoneDetail: { select: { imei: true } } },
     });
-    if (!phoneAsset) throw badRequest('phoneAssetId does not exist');
+    if (!phoneAsset) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'phoneAssetId' });
     if (phoneAsset.category.name !== 'Phones') throw badRequest('phoneAssetId must be a Phones-category asset');
 
     // A request IMEI is only a cross-check of the selected phone (the IMEI lives on the asset): it must match (QA F-08).
@@ -800,7 +822,7 @@ async function createGenericAssignment(body, userId) {
       where: { id: assetId },
       include: { category: { select: { name: true } } },
     });
-    if (!asset) throw badRequest('assetId does not exist');
+    if (!asset) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'assetId' });
     if (asset.category.name === 'Phones') throw badRequest('phone assets must be assigned via /assignments/phone');
 
     // Accessories must exist: say so with a 400 instead of letting the FK error surface as a 409 (QA F-22).

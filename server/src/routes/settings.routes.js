@@ -15,6 +15,7 @@ const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
 const { AppError, asyncHandler } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability } = require('../middleware/rbac');
 const { audit } = require('../services/audit.service');
@@ -132,12 +133,18 @@ async function assertCustomKeysExist(keys) {
   const known = new Set(rows.map((r) => r.key));
   const unknown = keys.filter((k) => !known.has(k));
   if (unknown.length) {
+    // One key per cardinality, so the English sentence (and its translation) is never assembled in code.
+    const single = unknown.length === 1;
+    const key = single ? K.labelCustomFieldUnknown : K.labelCustomFieldsUnknown;
+    const params = single
+      ? { field: unknown[0] }
+      : { fields: unknown.map((k) => `"${k}"`).join(', ') };
     throw new AppError(
       400,
       'VALIDATION_ERROR',
-      `Unknown custom field${unknown.length > 1 ? 's' : ''}: ${unknown.map((k) => `"${k}"`).join(', ')}. ` +
-        'Define the column on the Categories page first.',
-      unknown.map((key) => ({ path: 'fields.customKeys', message: `No category defines the custom field "${key}"` })),
+      errorText(key, params),
+      unknown.map((field) => ({ path: 'fields.customKeys', message: errorText(K.labelCustomFieldUnknown, { field }), key: K.labelCustomFieldUnknown, params: { field } })),
+      { key, params },
     );
   }
 }

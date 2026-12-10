@@ -2,7 +2,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest, conflict } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, conflict, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability, roomScope } = require('../middleware/rbac');
 const { paginationQuery, paginate, pageMeta } = require('../utils/pagination');
@@ -68,6 +69,24 @@ const patchBody = z
   })
   .partial()
   .strict();
+
+/**
+ * Phase 15 BE-A — bulk edit (docs/PHASE_15_OPERATIONS.md §2). `patch` carries only the fields the operator chose:
+ * an absent key means "leave untouched" and `roomId: null` clears the room. ASSIGNED is accepted by the schema so the
+ * route can refuse it with a sentence of its own (the enum would only say "invalid option").
+ */
+const BULK_MAX_IDS = 200;
+const bulkPatch = z
+  .object({
+    roomId: z.uuid().nullable(),
+    condition,
+    status: z.enum(['AVAILABLE', 'ASSIGNED', 'IN_REPAIR', 'DISPOSED']),
+    categoryId: z.uuid(),
+    notes: z.string().trim().max(5000).nullable(),
+  })
+  .partial()
+  .strict();
+const bulkBody = z.object({ ids: z.array(z.uuid()).min(1).max(BULK_MAX_IDS), patch: bulkPatch }).strict();
 
 /**
  * Phase 9 / P2 — `sort` + `order` on the list. The key is whitelisted (an unknown one is a 400 VALIDATION_ERROR that
@@ -153,7 +172,7 @@ function scopeWhere(user) {
 
 async function loadScoped(req, id, include) {
   const asset = await prisma.asset.findFirst({ where: { AND: [{ id }, scopeWhere(req.user)] }, include });
-  if (!asset) throw notFound('Asset');
+  if (!asset) throw keyed.notFound(K.assetNotFound);
   return asset;
 }
 
@@ -427,11 +446,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const b = req.body;
     const defs = await svc.fieldDefsFor(b.categoryId);
-    if (!defs) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
-    if (!defs.category.isActive) throw badRequest('Category is deactivated', [{ path: 'categoryId', message: 'Category is deactivated' }]);
+    if (!defs) throw keyed.badRequest(K.categoryNotFound, undefined, [{ path: 'categoryId', message: errorText(K.categoryNotFound) }]);
+    if (!defs.category.isActive) throw keyed.badRequest(K.categoryDeactivated, undefined, [{ path: 'categoryId', message: errorText(K.categoryDeactivated) }]);
     // Phase 10 C1: an unknown room must not reach the foreign key (raw uuid / FK 409) — name it.
     if (b.roomId && !(await prisma.room.findUnique({ where: { id: b.roomId }, select: { id: true } })))
-      throw badRequest('Room not found', [{ path: 'roomId', message: 'Room not found' }]);
+      throw keyed.badRequest(K.roomNotFound, undefined, [{ path: 'roomId', message: errorText(K.roomNotFound) }]);
     const entries = svc.resolveCustomFields(defs.fields, b.customFields, { partial: false });
 
     const asset = await prisma.$transaction(async (tx) => {
@@ -459,6 +478,184 @@ router.post(
   }),
 );
 
+/**
+ * PATCH /api/v1/assets/bulk — Phase 15 BE-A (docs/PHASE_15_OPERATIONS.md §2).
+ *
+ * Registered before PATCH /:id so `bulk` is never read as an asset id. Every asset is judged on its own: one that
+ * cannot take the patch is reported in `skipped[]` with a sentence and does not stop the others.
+ *
+ * Rules, as the spec fixes them:
+ *   - a key absent from `patch` means "leave untouched"; `roomId: null` clears the room, `notes: null` clears the notes
+ *   - status ASSIGNED is refused for the whole request — the assignment flow owns that status
+ *   - a category change is refused (per asset) when the asset holds a custom value the new category does not define;
+ *     the reason names the field keys and `skipped[]` carries the asset code/name
+ *   - an asset in an ACTIVE assignment keeps the PATCH /:id guardrail (no status / category / DISPOSED)
+ *   - every asset that really changes gets the usual UPDATED timeline entry (attached to its newest assignment —
+ *     the only owner a timeline row can have) and, when its condition changed, the `asset.condition.update` record
+ *     `lastConditionCheck` reads; ONE audit row carries the ids of the whole batch.
+ * Assets whose values already match the patch are neither updated nor reported as skipped: `unchanged` counts them.
+ */
+router.patch(
+  '/bulk',
+  write,
+  validate({ body: bulkBody }),
+  asyncHandler(async (req, res) => {
+    const { patch } = req.body;
+    const ids = [...new Set(req.body.ids)];
+    if (patch.status === 'ASSIGNED')
+      throw badRequest('Assets cannot be set to ASSIGNED by hand — an assignment owns that status', [
+        { path: 'patch.status', message: 'ASSIGNED is set by the handover flow, never by a bulk edit' },
+      ]);
+    if (!Object.keys(patch).length)
+      throw badRequest('patch is empty — nothing to change', [
+        { path: 'patch', message: 'Send at least one of roomId, condition, status, categoryId, notes' },
+      ]);
+    if (patch.roomId && !(await prisma.room.findUnique({ where: { id: patch.roomId }, select: { id: true } })))
+      throw keyed.badRequest(K.roomNotFound, undefined, [{ path: 'patch.roomId', message: errorText(K.roomNotFound) }]);
+
+    // The new category is a request-level parameter: a missing / deactivated one refuses the whole call.
+    let target = null;
+    if (patch.categoryId) {
+      target = await svc.fieldDefsFor(patch.categoryId);
+      if (!target) throw keyed.badRequest(K.categoryNotFound, undefined, [{ path: 'patch.categoryId', message: errorText(K.categoryNotFound) }]);
+      if (!target.category.isActive)
+        throw keyed.badRequest(K.categoryDeactivated, undefined, [{ path: 'patch.categoryId', message: errorText(K.categoryDeactivated) }]);
+    }
+    const targetKeys = target ? new Set(target.fields.map((f) => f.key)) : null;
+
+    const [assets, activeItems, customValues, assignments] = await Promise.all([
+      prisma.asset.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, code: true, name: true, roomId: true, condition: true, status: true, categoryId: true, notes: true },
+      }),
+      prisma.assignmentItem.findMany({
+        where: { assetId: { in: ids }, isActive: true },
+        select: { assetId: true, assignment: { select: { assignmentCode: true } } },
+      }),
+      prisma.assetCustomFieldValue.findMany({ where: { assetId: { in: ids } }, select: { assetId: true, field: { select: { key: true } } } }),
+      prisma.assignment.findMany({
+        where: { OR: [{ assetId: { in: ids } }, { items: { some: { assetId: { in: ids } } } }] },
+        select: {
+          id: true, assetId: true, employeeId: true, workIdentityId: true, assignedAt: true, createdAt: true,
+          items: { select: { assetId: true } },
+        },
+      }),
+    ]);
+    const byId = new Map(assets.map((a) => [a.id, a]));
+    const activeByAsset = new Map(activeItems.map((i) => [i.assetId, i]));
+    const keysByAsset = new Map();
+    for (const v of customValues) {
+      if (!keysByAsset.has(v.assetId)) keysByAsset.set(v.assetId, new Set());
+      keysByAsset.get(v.assetId).add(v.field.key);
+    }
+
+    // Newest assignment per asset (assignedAt, else createdAt — sorted in JS so a NULL assignedAt cannot win).
+    const latestAssignment = new Map();
+    const wanted = new Set(ids);
+    for (const a of [...assignments].sort((x, y) => (y.assignedAt ?? y.createdAt) - (x.assignedAt ?? x.createdAt))) {
+      for (const assetId of new Set([a.assetId, ...a.items.map((i) => i.assetId)])) {
+        if (wanted.has(assetId) && !latestAssignment.has(assetId)) latestAssignment.set(assetId, a);
+      }
+    }
+
+    const skipped = [];
+    const changesByAsset = new Map();
+    let unchanged = 0;
+    for (const id of ids) {
+      const asset = byId.get(id);
+      if (!asset) {
+        skipped.push({ id, reason: 'Asset not found' });
+        continue;
+      }
+      const changes = {};
+      if ('roomId' in patch && patch.roomId !== asset.roomId) changes.roomId = patch.roomId;
+      if ('condition' in patch && patch.condition !== asset.condition) changes.condition = patch.condition;
+      if ('status' in patch && patch.status !== asset.status) changes.status = patch.status;
+      if ('notes' in patch && (patch.notes ?? null) !== (asset.notes ?? null)) changes.notes = patch.notes ?? null;
+
+      if ('categoryId' in patch && patch.categoryId !== asset.categoryId) {
+        const undefinedKeys = [...(keysByAsset.get(id) ?? [])].filter((k) => !targetKeys.has(k));
+        if (undefinedKeys.length) {
+          skipped.push({
+            id,
+            code: asset.code,
+            name: asset.name,
+            reason: `The new category does not define custom field(s): ${undefinedKeys.sort().join(', ')}`,
+          });
+          continue;
+        }
+        changes.categoryId = patch.categoryId;
+      }
+
+      const active = activeByAsset.get(id);
+      if (active && ('status' in changes || changes.condition === 'DISPOSED' || 'categoryId' in changes)) {
+        skipped.push({
+          id,
+          code: asset.code,
+          name: asset.name,
+          reason: `Asset is part of active assignment ${active.assignment.assignmentCode}; return it before changing status, category or disposing it`,
+        });
+        continue;
+      }
+      // A DISPOSED condition disposes the asset, exactly like PATCH /assets/:id.
+      if (changes.condition === 'DISPOSED' && !('status' in changes) && asset.status !== 'DISPOSED') changes.status = 'DISPOSED';
+      if (!Object.keys(changes).length) {
+        unchanged += 1;
+        continue;
+      }
+      changesByAsset.set(id, changes);
+    }
+
+    if (changesByAsset.size) {
+      await prisma.$transaction(async (tx) => {
+        for (const [id, changes] of changesByAsset) {
+          const before = byId.get(id);
+          await tx.asset.update({ where: { id }, data: changes });
+          // Same cleanup as PATCH /:id: values whose field definition does not apply to the new category are dropped.
+          // (A value the new category does not define at all was refused above, so this only touches stale field rows.)
+          if ('categoryId' in changes) {
+            await tx.assetCustomFieldValue.deleteMany({
+              where: { assetId: id, fieldId: { notIn: target.fields.map((f) => f.id) } },
+            });
+          }
+          const owner = latestAssignment.get(id);
+          if (owner) {
+            const snapshot = { reason: 'bulk-edit', changes: {} };
+            for (const [field, value] of Object.entries(changes)) snapshot.changes[field] = { from: before[field] ?? null, to: value ?? null };
+            // The shape the conditions tab reads: `field: 'condition'` marks the entry as a condition edit ('manual').
+            if ('condition' in changes) Object.assign(snapshot, { field: 'condition', from: before.condition, to: changes.condition });
+            await tx.assignmentTimelineEntry.create({
+              data: {
+                assignmentId: owner.id,
+                assetId: id,
+                employeeId: owner.employeeId,
+                workIdentityId: owner.workIdentityId ?? null,
+                eventType: 'UPDATED',
+                snapshot,
+                createdById: req.user.id,
+              },
+            });
+          }
+          // Same record a single PATCH writes, so GET /assets/:id reports source 'manual' for the new condition.
+          if ('condition' in changes) await recordConditionEdit(tx, req, id, before.condition, changes.condition);
+        }
+        // One audit row for the batch (ids + the fields that were touched).
+        await tx.auditLog.create({
+          data: {
+            actorId: req.user?.id ?? null,
+            action: 'asset.bulk_update',
+            targetType: 'Asset',
+            targetId: null,
+            meta: { ids: [...changesByAsset.keys()], count: changesByAsset.size, fields: Object.keys(patch) },
+            ip: req.ip,
+          },
+        });
+      });
+    }
+    res.json({ data: { updated: changesByAsset.size, skipped, unchanged } });
+  }),
+);
+
 router.patch(
   '/:id',
   write,
@@ -467,19 +664,19 @@ router.patch(
     const id = req.params.id;
     const { customFields: cf, phone, ...scalar } = req.body;
     const existing = await prisma.asset.findUnique({ where: { id }, include: { phoneDetail: true } });
-    if (!existing) throw notFound('Asset');
+    if (!existing) throw keyed.notFound(K.assetNotFound);
 
     const activeItem = await prisma.assignmentItem.findFirst({ where: { assetId: id, isActive: true }, select: { id: true } });
     if (activeItem && (scalar.status || scalar.condition === 'DISPOSED' || scalar.categoryId))
-      throw conflict('Asset is part of an active assignment; return it before changing status, category or disposing it');
+      throw keyed.conflict(K.assetAssignedForChange);
     if (scalar.roomId && !(await prisma.room.findUnique({ where: { id: scalar.roomId }, select: { id: true } })))
-      throw badRequest('Room not found', [{ path: 'roomId', message: 'Room not found' }]);
+      throw keyed.badRequest(K.roomNotFound, undefined, [{ path: 'roomId', message: errorText(K.roomNotFound) }]);
 
     const targetCategory = scalar.categoryId ?? existing.categoryId;
     if (scalar.categoryId && scalar.categoryId !== existing.categoryId) {
       const nc = await prisma.assetCategory.findUnique({ where: { id: scalar.categoryId } });
-      if (!nc) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
-      if (!nc.isActive) throw badRequest('Category is deactivated', [{ path: 'categoryId', message: 'Category is deactivated' }]);
+      if (!nc) throw keyed.badRequest(K.categoryNotFound, undefined, [{ path: 'categoryId', message: errorText(K.categoryNotFound) }]);
+      if (!nc.isActive) throw keyed.badRequest(K.categoryDeactivated, undefined, [{ path: 'categoryId', message: errorText(K.categoryDeactivated) }]);
     }
     const defs = await svc.fieldDefsFor(targetCategory);
     let entries = [];
@@ -525,9 +722,9 @@ router.delete(
       where: { id },
       include: { photos: true, _count: { select: { assignmentItems: true, timelineEntries: true, assignmentsAsPrimary: true } }, account: true },
     });
-    if (!asset) throw notFound('Asset');
+    if (!asset) throw keyed.notFound(K.assetNotFound);
     const activeItem = await prisma.assignmentItem.findFirst({ where: { assetId: id, isActive: true } });
-    if (activeItem) throw conflict('Asset is part of an active assignment; return it first');
+    if (activeItem) throw keyed.conflict(K.assetAssignedReturnFirst);
 
     const hasHistory = asset._count.assignmentItems || asset._count.timelineEntries || asset._count.assignmentsAsPrimary || asset.account;
     if (hasHistory) {
@@ -552,7 +749,7 @@ router.post(
   upload.array('photos', 10),
   asyncHandler(async (req, res) => {
     const asset = await prisma.asset.findUnique({ where: { id: req.params.id }, select: { id: true } });
-    if (!asset) throw notFound('Asset');
+    if (!asset) throw keyed.notFound(K.assetNotFound);
     if (!req.files?.length) throw badRequest('No images uploaded (multipart field name: "photos")');
     const type = z.enum(['FRONT', 'BACK', 'CONDITION', 'GENERAL']).default('GENERAL').parse(req.body?.type || undefined);
     const saved = await persistImages(req.files, 'assets');

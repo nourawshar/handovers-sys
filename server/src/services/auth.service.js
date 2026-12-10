@@ -3,7 +3,8 @@ const crypto = require('node:crypto');
 const argon2 = require('argon2');
 const prisma = require('../db');
 const config = require('../config');
-const { unauthorized } = require('../utils/errors');
+const { keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { sha256 } = require('../utils/crypto');
 const { signAccessToken, newRefreshToken } = require('../utils/tokens');
 
@@ -41,7 +42,7 @@ async function issueSession(user, { familyId, ip, userAgent } = {}) {
 async function login(username, password, meta) {
   const user = await prisma.user.findUnique({ where: { username }, include: { room: true } });
   const ok = await argon2.verify(user?.passwordHash ?? (await dummyHash()), password).catch(() => false);
-  if (!user || !ok || !user.isActive) throw unauthorized('Invalid username or password', 'INVALID_CREDENTIALS');
+  if (!user || !ok || !user.isActive) throw keyed.unauthorized(K.invalidCredentials, undefined, 'INVALID_CREDENTIALS');
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   const session = await issueSession(user, meta);
@@ -50,22 +51,22 @@ async function login(username, password, meta) {
 
 /** Rotating refresh with reuse detection: a revoked token being replayed kills the whole family. */
 async function refresh(rawToken, meta) {
-  if (!rawToken) throw unauthorized('Missing refresh token', 'NO_REFRESH_TOKEN');
+  if (!rawToken) throw keyed.unauthorized(K.noRefreshToken, undefined, 'NO_REFRESH_TOKEN');
   const row = await prisma.refreshToken.findUnique({
     where: { tokenHash: sha256(rawToken) },
     include: { user: { include: { room: true } } },
   });
-  if (!row) throw unauthorized('Invalid refresh token', 'INVALID_REFRESH_TOKEN');
+  if (!row) throw keyed.unauthorized(K.invalidRefreshToken, undefined, 'INVALID_REFRESH_TOKEN');
 
   if (row.revokedAt) {
     await prisma.refreshToken.updateMany({ where: { familyId: row.familyId, revokedAt: null }, data: { revokedAt: new Date() } });
-    throw unauthorized('Refresh token reuse detected; please log in again', 'REFRESH_REUSE');
+    throw keyed.unauthorized(K.refreshReuse, undefined, 'REFRESH_REUSE');
   }
-  if (row.expiresAt <= new Date() || !row.user.isActive) throw unauthorized('Refresh token expired', 'INVALID_REFRESH_TOKEN');
+  if (row.expiresAt <= new Date() || !row.user.isActive) throw keyed.unauthorized(K.refreshTokenExpired, undefined, 'INVALID_REFRESH_TOKEN');
 
   // Atomic claim: only one concurrent request may rotate this token.
   const claimed = await prisma.refreshToken.updateMany({ where: { id: row.id, revokedAt: null }, data: { revokedAt: new Date() } });
-  if (claimed.count !== 1) throw unauthorized('Refresh token already used', 'REFRESH_REUSE');
+  if (claimed.count !== 1) throw keyed.unauthorized(K.refreshTokenUsed, undefined, 'REFRESH_REUSE');
 
   const session = await issueSession(row.user, { ...meta, familyId: row.familyId });
   await prisma.refreshToken.update({ where: { id: row.id }, data: { replacedBy: session.refreshRowId } });

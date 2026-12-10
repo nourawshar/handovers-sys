@@ -55,6 +55,9 @@ function createApp() {
   api.use('/settings', require('./routes/settings.routes')); // Phase 12 BE-L — label designer settings (no /settings mount existed before)
   api.use('/backup', require('./routes/backup.routes')); // Phase 14 BE-B1 — encrypted .hvsbackup export (/preview + /apply land here too)
   api.use('/import', require('./routes/import.routes')); // Phase 14 BE-X — Excel templates + import (assets, employees)
+  api.use('/admin', require('./routes/admin.routes')); // Phase 15 BE-A — safe purge (preview + apply, ADMIN only)
+  api.use('/search', require('./routes/search.routes')); // Phase 15 BE-W — global search for the command palette
+  api.use('/attention', require('./routes/attention.routes')); // Phase 15 BE-W — dashboard "Needs attention" panel
   api.use('/', require('./routes/lookups.routes')); // /work-identities (read-only)
   app.use('/api/v1', api);
 

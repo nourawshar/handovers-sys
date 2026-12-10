@@ -12,7 +12,8 @@
  */
 const ExcelJS = require('exceljs');
 const prisma = require('../db');
-const { badRequest } = require('../utils/errors');
+const { badRequest, keyed, fieldError } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const assetSvc = require('./asset.service');
 
 const LANGS = ['en', 'tr', 'ar'];
@@ -420,7 +421,7 @@ async function buildTemplate({ type, categoryId, lang = 'en' }) {
   let defs = null;
   if (type === 'assets' && categoryId) {
     defs = await assetSvc.fieldDefsFor(categoryId);
-    if (!defs) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
+    if (!defs) throw keyed.badRequest(K.categoryNotFound, undefined, [{ path: 'categoryId', message: errorText(K.categoryNotFound) }]);
   }
   const fields = defs?.fields ?? [];
   const cols = columnsFor({ type, fields, lang, forTemplate: true });
@@ -475,15 +476,15 @@ async function buildTemplate({ type, categoryId, lang = 'en' }) {
 
 async function loadSheet(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer.readUInt32BE(0) !== XLSX_MAGIC)
-    throw badRequest('The uploaded file is not an .xlsx workbook (Excel 2007+ format)');
+    throw keyed.badRequest(K.importNotXlsx);
   const wb = new ExcelJS.Workbook();
   try {
     await wb.xlsx.load(buffer);
   } catch {
-    throw badRequest('The uploaded file could not be read as an .xlsx workbook');
+    throw keyed.badRequest(K.importUnreadable);
   }
   const sheet = wb.getWorksheet('Data') ?? wb.worksheets[0];
-  if (!sheet) throw badRequest('The workbook has no worksheet');
+  if (!sheet) throw keyed.badRequest(K.importNoWorksheet);
   return sheet;
 }
 
@@ -506,9 +507,9 @@ function mapHeaders(sheet, cols) {
       continue;
     }
     if (seen.has(key))
-      throw badRequest(`Column "${raw}" appears more than once in the header row`, [
-        { path: 'headers', message: `Duplicate column: ${raw}` },
-      ]);
+      throw badRequest(errorText(K.importDuplicateColumn, { column: raw }), [
+        fieldError('headers', K.importDuplicateColumnDetail, { column: raw }),
+      ], { key: K.importDuplicateColumn, params: { column: raw } });
     seen.add(key);
     byCol.set(i, key);
     headerByKey.set(key, raw);
@@ -516,10 +517,13 @@ function mapHeaders(sheet, cols) {
   }
 
   const missing = cols.filter((c) => c.required && !seen.has(c.key));
-  if (missing.length)
-    throw badRequest(`Missing required column(s): ${missing.map(headerText).join(', ')}`, [
-      { path: 'headers', message: `Missing required column(s): ${missing.map(headerText).join(', ')}` },
-    ]);
+  if (missing.length) {
+    const params = { columns: missing.map(headerText).join(', ') };
+    throw badRequest(errorText(K.importMissingColumns, params), [fieldError('headers', K.importMissingColumns, params)], {
+      key: K.importMissingColumns,
+      params,
+    });
+  }
   return { byCol, headerByKey, matched, unknown };
 }
 
@@ -538,11 +542,11 @@ async function loadContext({ type, categoryId }) {
   }
 
   if (!categoryId)
-    throw badRequest('categoryId is required for an assets import — download the template with a category selected', [
-      { path: 'categoryId', message: 'categoryId is required for an assets import' },
-    ]);
+    throw badRequest(errorText(K.importCategoryRequired), [
+      fieldError('categoryId', K.importCategoryRequiredDetail),
+    ], { key: K.importCategoryRequired });
   const defs = await assetSvc.fieldDefsFor(categoryId);
-  if (!defs) throw badRequest('Category not found', [{ path: 'categoryId', message: 'Category not found' }]);
+  if (!defs) throw keyed.badRequest(K.categoryNotFound, undefined, [{ path: 'categoryId', message: errorText(K.categoryNotFound) }]);
   const [assets, phones] = await Promise.all([
     prisma.asset.findMany({ select: { code: true } }),
     prisma.phoneDetail.findMany({ select: { imei: true, asset: { select: { code: true } } } }),
@@ -575,24 +579,26 @@ function validateAssetRow(cells, ctx, rowNumber) {
   const values = {};
   const custom = {};
   const text = (key) => cells.get(key)?.text ?? '';
-  const err = (key, message) => errors.push({ column: ctx.header(key), message });
+  /** A row error carries its own translatable identity: `{ column, message, key, params }` (Phase 15). */
+  const err = (column, key, params) => errors.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
+  const errRaw = (column, message) => errors.push({ column: ctx.header(column), message });
 
   const name = text('name');
-  if (!name) err('name', 'Name is required');
-  else if (name.length > 200) err('name', 'Name must be at most 200 characters');
+  if (!name) err('name', K.importNameRequired);
+  else if (name.length > 200) err('name', K.importNameTooLong);
   else values.name = name;
 
   const serialNumber = text('serialNumber');
-  if (serialNumber.length > 100) err('serialNumber', 'Serial number must be at most 100 characters');
+  if (serialNumber.length > 100) err('serialNumber', K.importSerialTooLong);
   else values.serialNumber = serialNumber || null;
 
   // Optional user-supplied code column — the template does not print it, but a sheet that adds it is accepted.
   const code = text('code');
   if (code) {
-    if (code.length > 50) err('code', 'Code must be at most 50 characters');
-    else if (!CODE_RE.test(code)) err('code', 'Code may only contain letters, digits, dot, dash and underscore');
-    else if (ctx.codesSeen.has(code)) err('code', `Code "${code}" appears twice in this file (row ${ctx.codesSeen.get(code)})`);
-    else if (ctx.existingCodes.has(code)) err('code', `Code "${code}" already exists in the system`);
+    if (code.length > 50) err('code', K.importCodeTooLong);
+    else if (!CODE_RE.test(code)) err('code', K.importCodeCharset);
+    else if (ctx.codesSeen.has(code)) err('code', K.importCodeDuplicateInFile, { code, row: ctx.codesSeen.get(code) });
+    else if (ctx.existingCodes.has(code)) err('code', K.importCodeExists, { code });
     else {
       ctx.codesSeen.set(code, rowNumber);
       values.code = code;
@@ -603,9 +609,9 @@ function validateAssetRow(cells, ctx, rowNumber) {
   const imeiText = text('imei');
   if (imeiText) {
     const imei = imeiText.replace(/[\s-]/g, '');
-    if (!/^\d{14,17}$/.test(imei)) err('imei', 'IMEI must be 14-17 digits');
-    else if (ctx.imeisSeen.has(imei)) err('imei', `IMEI ${imei} appears twice in this file (row ${ctx.imeisSeen.get(imei)})`);
-    else if (ctx.existingImeis.has(imei)) err('imei', `This IMEI already belongs to asset ${ctx.existingImeis.get(imei)}`);
+    if (!/^\d{14,17}$/.test(imei)) err('imei', K.importImeiDigits);
+    else if (ctx.imeisSeen.has(imei)) err('imei', K.importImeiDuplicateInFile, { imei, row: ctx.imeisSeen.get(imei) });
+    else if (ctx.existingImeis.has(imei)) err('imei', K.importImeiExists, { assetCode: ctx.existingImeis.get(imei) });
     else {
       ctx.imeisSeen.set(imei, rowNumber);
       values.imei = imei;
@@ -614,21 +620,21 @@ function validateAssetRow(cells, ctx, rowNumber) {
 
   const condition = text('condition').toUpperCase();
   if (!condition) values.condition = 'GOOD';
-  else if (!CONDITIONS.includes(condition)) err('condition', `Condition must be one of: ${CONDITIONS.join(', ')}`);
+  else if (!CONDITIONS.includes(condition)) err('condition', K.importConditionInvalid, { options: CONDITIONS.join(', ') });
   else values.condition = condition;
 
   const qtyCell = cells.get('quantity');
   if (!qtyCell || qtyCell.text === '') values.quantity = 1;
   else {
     const qty = typeof qtyCell.raw === 'number' ? qtyCell.raw : Number(qtyCell.text.replace(',', '.'));
-    if (!Number.isInteger(qty) || qty < 0 || qty > 100000) err('quantity', 'Quantity must be a whole number between 0 and 100000');
+    if (!Number.isInteger(qty) || qty < 0 || qty > 100000) err('quantity', K.importQuantityInvalid);
     else values.quantity = qty;
   }
 
   const roomCode = text('room');
   if (roomCode) {
     const room = ctx.roomByCode.get(norm(roomCode));
-    if (!room) err('room', `Unknown room code "${roomCode}"`);
+    if (!room) err('room', K.importRoomUnknown, { code: roomCode });
     else {
       values.room = room.code;
       values.roomId = room.id;
@@ -639,19 +645,20 @@ function validateAssetRow(cells, ctx, rowNumber) {
   }
 
   const notes = text('notes');
-  if (notes.length > 5000) err('notes', 'Notes must be at most 5000 characters');
+  if (notes.length > 5000) err('notes', K.importNotesTooLong);
   else values.notes = notes || null;
 
   for (const field of ctx.fields) {
     const raw = cells.get(`cf:${field.id}`)?.text ?? '';
     if (!raw) {
-      if (field.required) err(`cf:${field.id}`, `${field.label} is required`);
+      if (field.required) err(`cf:${field.id}`, K.importFieldRequired, { field: field.label });
       continue;
     }
     try {
       custom[field.key] = assetSvc.coerceFieldValue(field, prepareFieldValue(field, raw));
     } catch (e) {
-      err(`cf:${field.id}`, e.message || String(e));
+      // The coercion message is asset.service's own (a custom-field rule, not a registry sentence).
+      errRaw(`cf:${field.id}`, e.message || String(e));
     }
   }
   values.customFields = custom;
@@ -662,17 +669,17 @@ function validateEmployeeRow(cells, ctx, rowNumber) {
   const errors = [];
   const values = {};
   const text = (key) => cells.get(key)?.text ?? '';
-  const err = (key, message) => errors.push({ column: ctx.header(key), message });
+  const err = (column, key, params) => errors.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
 
   const fullName = text('fullName');
-  if (!fullName) err('fullName', 'Full name is required');
-  else if (fullName.length > 150) err('fullName', 'Full name must be at most 150 characters');
+  if (!fullName) err('fullName', K.importFullNameRequired);
+  else if (fullName.length > 150) err('fullName', K.importFullNameTooLong);
   else values.fullName = fullName;
 
   const deptName = text('department');
   const dept = deptName ? ctx.deptByName.get(norm(deptName)) : null;
-  if (!deptName) err('department', 'Department is required');
-  else if (!dept) err('department', `Unknown department "${deptName}"`);
+  if (!deptName) err('department', K.importDepartmentRequired);
+  else if (!dept) err('department', K.importDepartmentUnknown, { name: deptName });
   else {
     values.department = dept.name;
     values.departmentTeamId = dept.id;
@@ -681,7 +688,7 @@ function validateEmployeeRow(cells, ctx, rowNumber) {
   const roomCode = text('room');
   if (roomCode) {
     const room = ctx.roomByCode.get(norm(roomCode));
-    if (!room) err('room', `Unknown room code "${roomCode}"`);
+    if (!room) err('room', K.importRoomUnknown, { code: roomCode });
     else {
       values.room = room.code;
       values.roomId = room.id;
@@ -689,31 +696,31 @@ function validateEmployeeRow(cells, ctx, rowNumber) {
   } else values.roomId = null;
 
   const phoneContact = text('phoneContact');
-  if (phoneContact.length > 50) err('phoneContact', 'Phone must be at most 50 characters');
+  if (phoneContact.length > 50) err('phoneContact', K.importPhoneTooLong);
   else values.phoneContact = phoneContact || null;
 
   const email = text('internalEmail');
-  if (email && (email.length > 200 || !EMAIL_RE.test(email))) err('internalEmail', 'Internal email is not a valid e-mail address');
+  if (email && (email.length > 200 || !EMAIL_RE.test(email))) err('internalEmail', K.importEmailInvalid);
   else values.internalEmail = email || null;
 
   const status = text('status').toUpperCase();
   if (!status) values.status = 'ACTIVE';
   else if (status === 'INACTIVE') values.status = 'LEFT';
   else if (EMPLOYEE_STATUSES.includes(status)) values.status = status;
-  else err('status', `Status must be one of: ${EMPLOYEE_STATUSES.join(', ')} (INACTIVE is accepted as LEFT)`);
+  else err('status', K.importStatusInvalid, { options: EMPLOYEE_STATUSES.join(', ') });
 
   const notes = text('notes');
-  if (notes.length > 5000) err('notes', 'Notes must be at most 5000 characters');
+  if (notes.length > 5000) err('notes', K.importNotesTooLong);
   else values.notes = notes || null;
 
   if (values.fullName) {
     // Duplicates inside the file: the same person in the same room twice is a copy/paste slip.
     const key = `${norm(values.fullName)}|${norm(values.room ?? '')}`;
-    if (ctx.fileEmployeeKeys.has(key)) err('fullName', `This employee (${values.fullName}) already appears on row ${ctx.fileEmployeeKeys.get(key)}`);
+    if (ctx.fileEmployeeKeys.has(key)) err('fullName', K.importEmployeeDuplicateInFile, { name: values.fullName, row: ctx.fileEmployeeKeys.get(key) });
     else ctx.fileEmployeeKeys.set(key, rowNumber);
     // The database's own unique key is (fullName, departmentTeamId) — surface it as a row error, not a 409 later.
     if (values.departmentTeamId && ctx.existingEmployees.has(`${norm(values.fullName)}|${values.departmentTeamId}`))
-      err('fullName', `An employee with this name already exists in ${values.department}`);
+      err('fullName', K.importEmployeeExists, { department: values.department });
   }
   return { values, errors };
 }

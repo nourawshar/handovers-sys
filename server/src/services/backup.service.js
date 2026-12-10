@@ -36,7 +36,8 @@ const crypto = require('node:crypto');
 const { Readable } = require('node:stream');
 const prisma = require('../db');
 const { resolveStored } = require('./upload.service');
-const { AppError } = require('../utils/errors');
+const { AppError, keyed, fieldError } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 
 /* ───────────────────────────── AES-256-GCM envelope ───────────────────────────── */
 
@@ -91,9 +92,9 @@ function encryptBackup(plain, passphrase) {
  */
 function decryptBackup(file, passphrase) {
   const buf = Buffer.isBuffer(file) ? file : Buffer.from(file);
-  if (buf.length < PREFIX_BYTES + TAG_BYTES) throw new AppError(400, 'INVALID_BACKUP', 'This is not a handovers backup file');
+  if (buf.length < PREFIX_BYTES + TAG_BYTES) throw keyed.error(400, 'INVALID_BACKUP', K.backupNotHandovers);
   if (!buf.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new AppError(400, 'INVALID_BACKUP', 'This is not a handovers backup file (wrong file header)');
+    throw keyed.error(400, 'INVALID_BACKUP', K.backupHeaderWrong);
   }
   const salt = buf.subarray(MAGIC.length, MAGIC.length + SALT_BYTES);
   const iv = buf.subarray(MAGIC.length + SALT_BYTES, PREFIX_BYTES);
@@ -104,7 +105,7 @@ function decryptBackup(file, passphrase) {
   try {
     return Buffer.concat([decipher.update(body), decipher.final()]);
   } catch {
-    throw new AppError(400, 'WRONG_PASSPHRASE', 'Wrong passphrase — the file could not be decrypted');
+    throw keyed.error(400, 'WRONG_PASSPHRASE', K.backupWrongPassphrase);
   }
 }
 
@@ -212,12 +213,12 @@ function readZip(buf) {
       break;
     }
   }
-  if (end < 0) throw new AppError(400, 'INVALID_BACKUP', 'The backup payload is not a ZIP archive');
+  if (end < 0) throw keyed.error(400, 'INVALID_BACKUP', K.backupNotZip);
   const count = buf.readUInt16LE(end + 10);
   let ptr = buf.readUInt32LE(end + 16);
   const entries = [];
   for (let i = 0; i < count; i += 1) {
-    if (buf.readUInt32LE(ptr) !== 0x02014b50) throw new AppError(400, 'INVALID_BACKUP', 'The backup ZIP directory is corrupt');
+    if (buf.readUInt32LE(ptr) !== 0x02014b50) throw keyed.error(400, 'INVALID_BACKUP', K.backupZipDirectoryCorrupt);
     const method = buf.readUInt16LE(ptr + 10);
     const crc = buf.readUInt32LE(ptr + 16);
     const compressedSize = buf.readUInt32LE(ptr + 20);
@@ -227,14 +228,14 @@ function readZip(buf) {
     const commentLen = buf.readUInt16LE(ptr + 32);
     const localOffset = buf.readUInt32LE(ptr + 42);
     const name = buf.subarray(ptr + 46, ptr + 46 + nameLen).toString('utf8');
-    if (buf.readUInt32LE(localOffset) !== 0x04034b50) throw new AppError(400, 'INVALID_BACKUP', `The backup ZIP entry ${name} is corrupt`);
+    if (buf.readUInt32LE(localOffset) !== 0x04034b50) throw keyed.error(400, 'INVALID_BACKUP', K.backupZipEntryCorrupt, { name });
     const dataStart = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);
     const raw = buf.subarray(dataStart, dataStart + compressedSize);
     let data;
     if (method === 0) data = Buffer.from(raw);
     else if (method === 8) data = zlib.inflateRawSync(raw);
-    else throw new AppError(400, 'INVALID_BACKUP', `The backup ZIP entry ${name} uses an unsupported compression method`);
-    if (data.length !== size || crc32(data) !== crc) throw new AppError(400, 'INVALID_BACKUP', `The backup ZIP entry ${name} failed its checksum`);
+    else throw keyed.error(400, 'INVALID_BACKUP', K.backupZipEntryCompression, { name });
+    if (data.length !== size || crc32(data) !== crc) throw keyed.error(400, 'INVALID_BACKUP', K.backupZipEntryChecksum, { name });
     entries.push({ name, data });
     ptr += 46 + nameLen + extraLen + commentLen;
   }
@@ -287,11 +288,11 @@ function assertScopeIdsExist(db, scope) {
   const details = [];
   for (const [key, set] of Object.entries(byList)) {
     for (const id of scope[key] ?? []) {
-      if (!set.has(id)) details.push({ path: `scope.${key}`, message: `No record with id ${id}` });
+      if (!set.has(id)) details.push(fieldError(`scope.${key}`, K.backupScopeRecordMissingDetail, { id }));
     }
   }
   if (details.length) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'The scope names a record that does not exist', details);
+    throw new AppError(400, 'VALIDATION_ERROR', errorText(K.backupScopeRecordMissing), details, { key: K.backupScopeRecordMissing });
   }
 }
 

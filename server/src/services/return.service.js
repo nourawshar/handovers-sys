@@ -1,7 +1,8 @@
 'use strict';
 const { AssetStatus } = require('@prisma/client');
 const prisma = require('../db');
-const { badRequest, conflict, notFound } = require('../utils/errors');
+const { badRequest, conflict, notFound, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 
 /** AssetCondition values (mirrors the Prisma enum), ordered best → worst: NEW > GOOD > FAIR > POOR > DAMAGED > DISPOSED.
  *  classifyCondition() relies on that order to tell a worsening from an improvement. */
@@ -280,7 +281,7 @@ function resolveReturnedConditions(assignment, { returnCondition, returnState, i
 
   const byAsset = new Map();
   for (const { assetId, condition } of itemConditions ?? []) {
-    if (!involved.has(assetId)) throw badRequest(`itemConditions: asset ${assetId} is not part of this assignment`);
+    if (!involved.has(assetId)) throw keyed.badRequest(K.itemConditionNotInAssignment, { assetId });
     byAsset.set(assetId, condition);
   }
   const primary = asCondition(returnCondition) ?? byAsset.get(assignment.assetId) ?? asCondition(returnState?.condition);
@@ -389,7 +390,7 @@ async function applyReturn(assignment, { returnCondition, returnNotes, returnSta
     });
     if (count === 0) {
       const current = await tx.assignment.findUnique({ where: { id: assignment.id }, select: { status: true } });
-      throw conflict(`Assignment is not ACTIVE (status: ${current?.status ?? 'unknown'}) — only ACTIVE assignments can be returned`);
+      throw keyed.conflict(K.assignmentNotActive, { status: current?.status ?? 'unknown' });
     }
 
     const record = await tx.returnRecord.create({
@@ -598,8 +599,8 @@ async function describeUnreturned(tx, assignment, returnItems, bitrixUnreturned)
 
 /** Guard: an assignment must exist and be ACTIVE to return / pre-fill a return form. */
 function assertReturnable(assignment) {
-  if (!assignment) throw notFound('Assignment');
-  if (assignment.status !== 'ACTIVE') throw conflict(`Assignment is not ACTIVE (status: ${assignment.status}) — only ACTIVE assignments can be returned`);
+  if (!assignment) throw keyed.notFound(K.assignmentNotFound);
+  if (assignment.status !== 'ACTIVE') throw keyed.conflict(K.assignmentNotActive, { status: assignment.status });
   return assignment;
 }
 
@@ -914,20 +915,20 @@ function appendAssetNote(notes, line) {
  *   lists it now), the assignment's full unreturned list, and what was changed (for the audit trail)
  */
 async function resolveUnreturned(assignment, { assetId = null, accountId = null, resolution, condition = null, notes = null }, user) {
-  if (!RESOLUTIONS.includes(resolution)) throw badRequest(`resolution must be one of: ${RESOLUTIONS.join(', ')}`);
-  if (Boolean(assetId) === Boolean(accountId)) throw badRequest('Give exactly one of assetId or accountId');
-  if (condition != null && !CONDITIONS.includes(condition)) throw badRequest(`condition must be one of: ${CONDITIONS.join(', ')}`);
+  if (!RESOLUTIONS.includes(resolution)) throw keyed.badRequest(K.resolutionInvalid, { options: RESOLUTIONS.join(', ') });
+  if (Boolean(assetId) === Boolean(accountId)) throw keyed.badRequest(K.resolveTargetExclusive);
+  if (condition != null && !CONDITIONS.includes(condition)) throw keyed.badRequest(K.conditionInvalid, { options: CONDITIONS.join(', ') });
   const note = typeof notes === 'string' && notes.trim() ? notes.trim() : null;
 
   // 400 — the item has to belong to this assignment.
   let label; // what the item is called in messages
   if (assetId) {
-    if (!involvedAssets(assignment).has(assetId)) throw badRequest('assetId is not an item of this assignment');
+    if (!involvedAssets(assignment).has(assetId)) throw keyed.badRequest(K.assetNotInAssignment);
     label = (assignment.items ?? []).find((i) => i.assetId === assetId)?.asset?.code ?? assetId;
   } else {
     const account = await prisma.account.findUnique({ where: { id: accountId }, select: { identifier: true, currentAssignmentId: true } });
     if (!account || (account.currentAssignmentId !== assignment.id && assignment.phoneDetail?.bitrixAccountId !== accountId)) {
-      throw badRequest('accountId is not an account of this assignment');
+      throw keyed.badRequest(K.accountNotInAssignment);
     }
     label = account.identifier;
   }
@@ -938,8 +939,13 @@ async function resolveUnreturned(assignment, { assetId = null, accountId = null,
 
     // 409 — it has to be owed right now.
     const entry = ((await getUnreturned([assignment.id], tx)).get(assignment.id) ?? []).find(isTarget);
-    if (!entry) throw conflict(`"${label}" is not an open unreturned item of assignment ${assignment.assignmentCode}`);
-    if (entry.status !== 'OPEN') throw conflict(`"${label}" of assignment ${assignment.assignmentCode} was already resolved (${entry.resolution.kind})`);
+    if (!entry) throw keyed.conflict(K.unreturnedItemNotOpen, { label, assignmentCode: assignment.assignmentCode });
+    if (entry.status !== 'OPEN')
+      throw keyed.conflict(K.unreturnedItemResolved, {
+        label,
+        assignmentCode: assignment.assignmentCode,
+        resolution: entry.resolution.kind,
+      });
 
     const base = { assignmentId: assignment.id, employeeId: assignment.employeeId, workIdentityId: assignment.workIdentityId ?? null, createdById: user.id };
     const changed = {};
@@ -962,7 +968,7 @@ async function resolveUnreturned(assignment, { assetId = null, accountId = null,
       }
       // compare-and-swap on the state the derivation saw: nothing else may have released or moved the asset meanwhile
       const { count } = await tx.asset.updateMany({ where: { id: assetId, status: 'ASSIGNED', currentHolderEmployeeId: assignment.employeeId }, data });
-      if (count !== 1) throw conflict(`"${label}" changed while it was being resolved — reload and try again`);
+      if (count !== 1) throw keyed.conflict(K.unreturnedItemChanged, { label });
       if (data.condition) {
         await tx.assignmentTimelineEntry.create({
           data: { ...base, assetId, eventType: 'UPDATED', snapshot: { field: 'condition', from: asset.condition, to: data.condition, assignmentCode: assignment.assignmentCode, reason: 'return-resolved' } },
@@ -973,7 +979,7 @@ async function resolveUnreturned(assignment, { assetId = null, accountId = null,
     } else {
       const data = { currentAssignmentId: null, ...(resolution === 'LOST' ? { isActive: false } : {}) };
       const { count } = await tx.account.updateMany({ where: { id: accountId, currentAssignmentId: assignment.id }, data });
-      if (count !== 1) throw conflict(`"${label}" changed while it was being resolved — reload and try again`);
+      if (count !== 1) throw keyed.conflict(K.unreturnedItemChanged, { label });
       changed.accountActive = data.isActive ?? true;
     }
 

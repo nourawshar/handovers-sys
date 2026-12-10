@@ -4,7 +4,8 @@ const rateLimit = require('express-rate-limit');
 const prisma = require('../db');
 const config = require('../config');
 const { z } = require('zod');
-const { asyncHandler, notFound } = require('../utils/errors');
+const { asyncHandler, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { authenticate } = require('../middleware/auth');
 const { REFRESH_COOKIE, setAuthCookies, clearAuthCookies } = require('../utils/tokens');
@@ -63,7 +64,7 @@ router.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.user.id }, include: { room: true } });
-    if (!user) throw notFound('User');
+    if (!user) throw keyed.notFound(K.userNotFound);
     res.json({
       user: authService.publicUser(user),
       scope: { allRooms: user.role !== 'TEAM_LEADER', roomId: user.role === 'TEAM_LEADER' ? user.roomId : null },

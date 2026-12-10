@@ -39,7 +39,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const prisma = require('../db');
-const { AppError } = require('../utils/errors');
+const { keyed, fieldError } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const backup = require('./backup.service');
 const { resolveStored } = require('./upload.service');
 const assetSvc = require('./asset.service');
@@ -528,23 +529,23 @@ function parseBackup(buffer, passphrase) {
   const entries = backup.readZip(zipBytes);
   const manifestEntry = entries.find((e) => e.name === 'manifest.json');
   const dataEntry = entries.find((e) => e.name === 'data.json');
-  if (!manifestEntry || !dataEntry) throw new AppError(400, 'INVALID_BACKUP', 'The backup has no manifest.json / data.json');
+  if (!manifestEntry || !dataEntry) throw keyed.error(400, 'INVALID_BACKUP', K.backupMissingManifest);
   let manifest;
   let data;
   try {
     manifest = JSON.parse(manifestEntry.data.toString('utf8'));
     data = JSON.parse(dataEntry.data.toString('utf8'));
   } catch {
-    throw new AppError(400, 'INVALID_BACKUP', 'The backup manifest or data is not valid JSON');
+    throw keyed.error(400, 'INVALID_BACKUP', K.backupManifestInvalidJson);
   }
   if (manifest?.format !== 1) {
-    throw new AppError(400, 'UNSUPPORTED_BACKUP', `This backup is format ${manifest?.format ?? '?'}; this server restores format 1`);
+    throw keyed.error(400, 'UNSUPPORTED_BACKUP', K.backupUnsupportedFormat, { format: manifest?.format ?? '?' });
   }
-  if (manifest?.app !== 'handovers-sys') throw new AppError(400, 'INVALID_BACKUP', 'This file is not a handovers-sys backup');
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError(400, 'INVALID_BACKUP', 'The backup data.json is not an object');
+  if (manifest?.app !== 'handovers-sys') throw keyed.error(400, 'INVALID_BACKUP', K.backupWrongApp);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw keyed.error(400, 'INVALID_BACKUP', K.backupDataNotObject);
   for (const ent of ENTITIES) {
     if (data[ent.key] !== undefined && !Array.isArray(data[ent.key])) {
-      throw new AppError(400, 'INVALID_BACKUP', `The backup data.json field "${ent.key}" is not a list`);
+      throw keyed.error(400, 'INVALID_BACKUP', K.backupEntityNotList, { entity: ent.key });
     }
   }
   return { manifest, data, entries };
@@ -739,32 +740,32 @@ async function preview({ buffer, passphrase }) {
 function normalizeDecisions(raw, data) {
   if (raw === undefined || raw === null || raw === '') return {};
   if (typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new AppError(400, 'VALIDATION_ERROR', 'decisions must be an object: { "<entity>": { "<id>": "skip|update|new" } }');
+    throw keyed.error(400, 'VALIDATION_ERROR', K.decisionsNotObject);
   }
   const fileIds = new Map(ENTITIES.map((ent) => [ent.key, new Set((data[ent.key] ?? []).map((r) => r.id))]));
   const details = [];
   const out = {};
   for (const [key, value] of Object.entries(raw)) {
     if (!BY_KEY.has(key)) {
-      details.push({ path: `decisions.${key}`, message: `Unknown entity type "${key}" (allowed: ${ENTITIES.map((e) => e.key).join(', ')})` });
+      details.push(fieldError(`decisions.${key}`, K.decisionsUnknownEntity, { entity: key, allowed: ENTITIES.map((e) => e.key).join(', ') }));
       continue;
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      details.push({ path: `decisions.${key}`, message: 'Must be an object mapping record id → skip | update | new' });
+      details.push(fieldError(`decisions.${key}`, K.decisionsMustBeObject));
       continue;
     }
     out[key] = {};
     for (const [id, verb] of Object.entries(value)) {
       if (!DECISION_VERBS.includes(verb)) {
-        details.push({ path: `decisions.${key}.${id}`, message: `Unknown decision "${verb}" (allowed: ${DECISION_VERBS.join(', ')})` });
+        details.push(fieldError(`decisions.${key}.${id}`, K.decisionsUnknownVerb, { verb, allowed: DECISION_VERBS.join(', ') }));
       } else if (!fileIds.get(key).has(id)) {
-        details.push({ path: `decisions.${key}.${id}`, message: 'No record with this id in the backup' });
+        details.push(fieldError(`decisions.${key}.${id}`, K.decisionsNoRecord));
       } else {
         out[key][id] = verb;
       }
     }
   }
-  if (details.length) throw new AppError(400, 'VALIDATION_ERROR', 'The decisions do not match this backup', details);
+  if (details.length) throw keyed.error(400, 'VALIDATION_ERROR', K.decisionsMismatch, undefined, details);
   return out;
 }
 

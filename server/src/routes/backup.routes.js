@@ -19,7 +19,8 @@
 const express = require('express');
 const multer = require('multer');
 const { z } = require('zod');
-const { asyncHandler, forbidden, badRequest, AppError } = require('../utils/errors');
+const { asyncHandler, forbidden, badRequest, AppError, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { audit } = require('../services/audit.service');
 const backup = require('../services/backup.service');
@@ -128,9 +129,9 @@ const readDecisions = (raw) => {
   try {
     return JSON.parse(raw);
   } catch {
-    throw new AppError(400, 'VALIDATION_ERROR', 'The decisions field is not valid JSON', [
+    throw new AppError(400, 'VALIDATION_ERROR', errorText(K.decisionsNotJson), [
       { path: 'decisions', message: 'Expected {"<entity>":{"<record id>":"skip|update|new"}}' },
-    ]);
+    ], { key: K.decisionsNotJson });
   }
 };
 
@@ -140,7 +141,7 @@ router.post(
   uploadBackup.single('file'),
   validate({ body: previewBody }),
   asyncHandler(async (req, res) => {
-    if (!req.file) throw badRequest('No backup uploaded (multipart field name: "file")');
+    if (!req.file) throw keyed.badRequest(K.backupNoFile);
     const data = await restore.preview({ buffer: req.file.buffer, passphrase: req.body.passphrase });
     res.json({ data });
   }),
@@ -152,7 +153,7 @@ router.post(
   uploadBackup.single('file'),
   validate({ body: applyBody }),
   asyncHandler(async (req, res) => {
-    if (!req.file) throw badRequest('No backup uploaded (multipart field name: "file")');
+    if (!req.file) throw keyed.badRequest(K.backupNoFile);
     const result = await restore.apply({
       buffer: req.file.buffer,
       passphrase: req.body.passphrase,

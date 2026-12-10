@@ -1,6 +1,7 @@
 'use strict';
 const prisma = require('../db');
-const { unauthorized } = require('../utils/errors');
+const { unauthorized, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { ACCESS_COOKIE, verifyAccessToken } = require('../utils/tokens');
 
 /**
@@ -17,15 +18,15 @@ async function authenticate(req, res, next) {
     try {
       payload = verifyAccessToken(token);
     } catch (e) {
-      throw unauthorized(e.name === 'TokenExpiredError' ? 'Access token expired' : 'Invalid access token',
-        e.name === 'TokenExpiredError' ? 'TOKEN_EXPIRED' : 'UNAUTHORIZED');
+      const expired = e.name === 'TokenExpiredError';
+      throw keyed.unauthorized(expired ? K.sessionExpired : K.invalidToken, undefined, expired ? 'TOKEN_EXPIRED' : 'UNAUTHORIZED');
     }
 
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
       select: { id: true, username: true, fullName: true, role: true, roomId: true, scope: true, isActive: true },
     });
-    if (!user || !user.isActive) throw unauthorized('Account disabled or not found');
+    if (!user || !user.isActive) throw keyed.unauthorized(K.accountDisabled);
     req.user = user;
     next();
   } catch (e) {

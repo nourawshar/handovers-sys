@@ -2,7 +2,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest, conflict } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, conflict, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability } = require('../middleware/rbac');
 const { boolQuery } = require('../utils/pagination');
@@ -57,11 +58,11 @@ async function assertCategoryUnique({ id, name, parentId, codePrefix }) {
       where: { parentId: parentId ?? null, name: { equals: name, mode: 'insensitive' }, ...other },
       select: { id: true, name: true },
     });
-    if (dup) throw conflict(`A category named "${dup.name}" already exists at this level`, { field: 'name', categoryId: dup.id });
+    if (dup) throw conflict(errorText(K.categoryNameTaken, { name: dup.name }), { field: 'name', categoryId: dup.id }, { key: K.categoryNameTaken, params: { name: dup.name } });
   }
   if (codePrefix !== undefined) {
     const dup = await prisma.assetCategory.findFirst({ where: { codePrefix, ...other }, select: { id: true, name: true } });
-    if (dup) throw conflict(`Code prefix "${codePrefix}" is already used by category "${dup.name}"`, { field: 'codePrefix', categoryId: dup.id });
+    if (dup) throw conflict(errorText(K.categoryPrefixTaken, { prefix: codePrefix, category: dup.name }), { field: 'codePrefix', categoryId: dup.id }, { key: K.categoryPrefixTaken, params: { prefix: codePrefix, category: dup.name } });
   }
 }
 
@@ -114,7 +115,7 @@ router.patch(
   asyncHandler(async (req, res) => {
     const id = req.params.id;
     const existing = await prisma.assetCategory.findUnique({ where: { id }, include: { _count: { select: { children: true } } } });
-    if (!existing) throw notFound('Category');
+    if (!existing) throw keyed.notFound(K.categoryNotFound);
     if (req.body.parentId !== undefined && req.body.parentId !== null) {
       if (req.body.parentId === id) throw badRequest('A category cannot be its own parent');
       if (existing._count.children) throw badRequest('A category with subcategories cannot become a subcategory');
@@ -145,11 +146,12 @@ router.delete(
   asyncHandler(async (req, res) => {
     const id = req.params.id;
     const existing = await prisma.assetCategory.findUnique({ where: { id }, include: { _count: { select: { assets: true, children: true } } } });
-    if (!existing) throw notFound('Category');
+    if (!existing) throw keyed.notFound(K.categoryNotFound);
     if (existing._count.assets || existing._count.children) {
       throw conflict(
-        `Category is in use (${existing._count.assets} asset(s), ${existing._count.children} subcategorie(s)); deactivate it instead (PATCH isActive=false)`,
+        errorText(K.categoryInUse, { assets: existing._count.assets, children: existing._count.children }),
         { assets: existing._count.assets, children: existing._count.children },
+        { key: K.categoryInUse, params: { assets: existing._count.assets, children: existing._count.children } },
       );
     }
     await prisma.assetCategory.delete({ where: { id } });

@@ -2,7 +2,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest, conflict } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, conflict, AppError, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability } = require('../middleware/rbac');
 const { paginationQuery, paginate, pageMeta, boolQuery } = require('../utils/pagination');
@@ -50,9 +51,9 @@ const patchBody = createBody.partial().extend({ email: z.email().max(200).nullab
 
 async function assertAssetFree(assetId, exceptAccountId) {
   if (!assetId) return;
-  if (!(await prisma.asset.findUnique({ where: { id: assetId }, select: { id: true } }))) throw badRequest('assetId does not exist');
+  if (!(await prisma.asset.findUnique({ where: { id: assetId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'assetId' });
   const used = await prisma.account.findUnique({ where: { assetId }, select: { id: true } });
-  if (used && used.id !== exceptAccountId) throw conflict('That asset is already linked to another account');
+  if (used && used.id !== exceptAccountId) throw keyed.conflict(K.assetLinkedToAccount);
 }
 
 /**
@@ -140,7 +141,7 @@ router.get(
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
     const a = await prisma.account.findUnique({ where: { id: req.params.id }, select: { ...publicSelect, photos: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true } } } });
-    if (!a) throw notFound('Account');
+    if (!a) throw keyed.notFound(K.accountNotFound);
     res.json({ data: { ...shape(a), photos: a.photos.map((p) => ({ ...p, url: `/api/v1/photos/${p.id}/file` })) } });
   }),
 );
@@ -183,8 +184,8 @@ router.delete(
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
     const a = await prisma.account.findUnique({ where: { id: req.params.id }, include: { photos: true, _count: { select: { phoneAssignmentDetails: true } } } });
-    if (!a) throw notFound('Account');
-    if (a.currentAssignmentId) throw conflict('Account is in use by an active assignment');
+    if (!a) throw keyed.notFound(K.accountNotFound);
+    if (a.currentAssignmentId) throw keyed.conflict(K.accountInUse);
     if (a._count.phoneAssignmentDetails) {
       await prisma.account.update({ where: { id: a.id }, data: { isActive: false } }); // history must not break
       await audit(req, 'account.deactivate', 'Account', a.id);
@@ -204,12 +205,12 @@ router.get(
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
     const a = await prisma.account.findUnique({ where: { id: req.params.id }, select: { id: true, kind: true, identifier: true, email: true, passwordEnc: true } });
-    if (!a) throw notFound('Account');
+    if (!a) throw keyed.notFound(K.accountNotFound);
     let password;
     try {
       password = decrypt(a.passwordEnc);
     } catch {
-      throw new (require('../utils/errors').AppError)(500, 'DECRYPT_FAILED', 'Stored credential could not be decrypted (wrong CREDENTIALS_ENC_KEY?)');
+      throw new AppError(500, 'DECRYPT_FAILED', errorText(K.decryptFailed), undefined, { key: K.decryptFailed });
     }
     await audit(req, 'account.decrypt', 'Account', a.id, { identifier: a.identifier });
     res.set('Cache-Control', 'no-store');
@@ -224,8 +225,8 @@ router.post(
   upload.array('photos', 10),
   asyncHandler(async (req, res) => {
     const a = await prisma.account.findUnique({ where: { id: req.params.id }, select: { id: true } });
-    if (!a) throw notFound('Account');
-    if (!req.files?.length) throw badRequest('No images uploaded (multipart field name: "photos")');
+    if (!a) throw keyed.notFound(K.accountNotFound);
+    if (!req.files?.length) throw keyed.badRequest(K.noImagesUploaded);
     const saved = await persistImages(req.files, 'accounts');
     const photos = await prisma.$transaction(
       saved.map((s) => prisma.photo.create({ data: { ...s, type: 'GENERAL', accountId: a.id, uploadedById: req.user.id }, select: { id: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true } })),

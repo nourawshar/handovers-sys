@@ -14,7 +14,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { AppError, asyncHandler } = require('../utils/errors');
+const { keyed, asyncHandler } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability, roomScope } = require('../middleware/rbac');
 const { assignmentScopeWhere } = require('../services/assignment.service');
@@ -178,12 +179,7 @@ async function resolve(q, user) {
   return bySerial ? assetHit(bySerial) : null;
 }
 
-const nothingMatches = (q) =>
-  new AppError(
-    404,
-    'NOT_FOUND',
-    `Nothing matches "${q}". Try the asset code (e.g. PHN-000005) or the assignment code (e.g. A-000001).`,
-  );
+const nothingMatches = (q) => keyed.notFound(K.scanNothingMatches, { query: q });
 
 // GET /api/v1/scan/resolve?q=<anything the reader can produce>
 router.get(

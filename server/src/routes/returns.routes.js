@@ -2,7 +2,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability, roomScope } = require('../middleware/rbac');
 const { paginationQuery, paginate, pageMeta } = require('../utils/pagination');
@@ -49,12 +50,12 @@ function assignmentRoom(assignment) {
 /** Full hydrated assignment for return flow + TEAM_LEADER / CALL_CENTER_MANAGER room guard (404 outside the scope). */
 async function loadScoped(id, req) {
   const assignment = await loadAssignment(id);
-  if (!assignment) throw notFound('Assignment');
+  if (!assignment) throw keyed.notFound(K.assignmentNotFound);
   const scope = roomScope(req.user);
   if (scope) {
     const room = assignmentRoom(assignment);
     const inScope = room && (scope.allCallCenter ? room.teamType === 'CALLCENTER' : room.id === scope.roomId);
-    if (!inScope) throw notFound('Assignment');
+    if (!inScope) throw keyed.notFound(K.assignmentNotFound);
   }
   return assignment;
 }
@@ -63,7 +64,7 @@ async function loadScoped(id, req) {
  *  form, as the timeline uses it) — for the read endpoints that load their own, much smaller payload. */
 async function assertInScope(id, req) {
   const found = await prisma.assignment.findFirst({ where: { id, ...scoped(roomScope(req.user)) }, select: { id: true } });
-  if (!found) throw notFound('Assignment');
+  if (!found) throw keyed.notFound(K.assignmentNotFound);
 }
 
 // GET /api/v1/assignments/:id/return-form — pre-filled out-state snapshot (contract §8.1)
@@ -175,7 +176,7 @@ router.post(
   asyncHandler(async (req, res) => {
     const assignment = await loadScoped(req.params.id, req);
     assertReturnable(assignment); // 404 / 409 (not ACTIVE)
-    if (!req.files?.length) throw badRequest('No images uploaded (multipart field name: "photos")');
+    if (!req.files?.length) throw keyed.badRequest(K.noImagesUploaded);
     const type = z.enum(['FRONT', 'BACK', 'CONDITION', 'GENERAL']).default('GENERAL').parse(req.body?.type || undefined);
     const saved = await persistImages(req.files, 'assignments');
     const photos = await prisma.$transaction(
@@ -204,7 +205,7 @@ router.get(
   }),
   asyncHandler(async (req, res) => {
     const a = await prisma.assignment.findUnique({ where: { id: req.params.id }, select: { id: true } });
-    if (!a) throw notFound('Assignment');
+    if (!a) throw keyed.notFound(K.assignmentNotFound);
     const scope = roomScope(req.user);
     const inRoom = await prisma.assignment.findFirst({
       where: { id: req.params.id, ...scoped(scope) },
@@ -247,7 +248,7 @@ router.get(
   asyncHandler(async (req, res) => {
     await assertInScope(req.params.id, req); // 404 outside the TEAM_LEADER / CALL_CENTER_MANAGER room scope
     const record = await buildReturnRecord(req.params.id);
-    if (!record) throw notFound('Return record'); // never returned (ACTIVE / DRAFT assignment)
+    if (!record) throw keyed.notFound(K.returnRecordNotFound); // never returned (ACTIVE / DRAFT assignment)
     res.json({ data: record });
   }),
 );

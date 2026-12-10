@@ -2,7 +2,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest, conflict } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, conflict, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability, roomScope } = require('../middleware/rbac');
 const { audit } = require('../services/audit.service');
@@ -49,7 +50,7 @@ async function run(promise) {
   try {
     return await promise;
   } catch (e) {
-    if (e?.code === 'P2002') throw conflict('A room with that code already exists');
+    if (e?.code === 'P2002') throw keyed.conflict(K.roomCodeTaken);
     throw e;
   }
 }
@@ -75,10 +76,10 @@ router.get(
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
     const room = await prisma.room.findUnique({ where: { id: req.params.id }, include: roomInclude });
-    if (!room) throw notFound('Room');
+    if (!room) throw keyed.notFound(K.roomNotFound);
     // TEAM_LEADER may only see their own room; CALL_CENTER_MANAGER only CALLCENTER rooms (fail closed).
     const s = roomScope(req.user);
-    if (s && (s.allCallCenter ? room.teamType !== 'CALLCENTER' : s.roomId !== room.id)) throw notFound('Room');
+    if (s && (s.allCallCenter ? room.teamType !== 'CALLCENTER' : s.roomId !== room.id)) throw keyed.notFound(K.roomNotFound);
     res.json({ data: room });
   }),
 );
@@ -110,7 +111,7 @@ router.patch(
   validate({ params: idParams, body: patchBody }),
   asyncHandler(async (req, res) => {
     const existing = await prisma.room.findUnique({ where: { id: req.params.id }, select: { id: true } });
-    if (!existing) throw notFound('Room');
+    if (!existing) throw keyed.notFound(K.roomNotFound);
     await assertManagerExists(req.body.managerEmployeeId);
     const room = await run(prisma.room.update({ where: { id: req.params.id }, data: req.body, include: roomInclude }));
     await audit(req, 'room.update', 'Room', room.id, { changes: Object.keys(req.body) });
@@ -127,9 +128,9 @@ router.delete(
       where: { id: req.params.id },
       include: { _count: { select: { employees: true, workIdentities: true, users: true, assets: true } } },
     });
-    if (!room) throw notFound('Room');
+    if (!room) throw keyed.notFound(K.roomNotFound);
     if (room._count.employees || room._count.workIdentities || room._count.users || room._count.assets) {
-      throw conflict('Room is still referenced by an employee, work identity, user, or asset and cannot be deleted');
+      throw keyed.conflict(K.roomInUse);
     }
     await prisma.room.delete({ where: { id: room.id } });
     await audit(req, 'room.delete', 'Room', room.id, { code: room.code });

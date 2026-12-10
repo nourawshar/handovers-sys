@@ -12,7 +12,8 @@ const express = require('express');
 const multer = require('multer');
 const { z } = require('zod');
 const config = require('../config');
-const { asyncHandler, badRequest, forbidden } = require('../utils/errors');
+const { asyncHandler, badRequest, forbidden, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { audit } = require('../services/audit.service');
 const svc = require('../services/import.service');
@@ -35,7 +36,7 @@ const uploadXlsx = multer({
   limits: { fileSize: config.maxUploadBytes, files: 1 },
   fileFilter: (req, file, cb) => {
     if (XLSX_MIME.includes(file.mimetype) || /\.xlsx$/i.test(file.originalname || '')) return cb(null, true);
-    cb(badRequest('Upload an .xlsx workbook (Excel 2007+) in the "file" field'));
+    cb(badRequest(errorText(K.importUploadExpected), undefined, { key: K.importUploadExpected }));
   },
 });
 
@@ -73,7 +74,7 @@ router.post(
   uploadXlsx.single('file'),
   validate({ body: uploadBody }),
   asyncHandler(async (req, res) => {
-    if (!req.file) throw badRequest('No workbook uploaded (multipart field name: "file")');
+    if (!req.file) throw keyed.badRequest(K.importNoWorkbook);
     const data = await svc.preview({
       type: req.body.type,
       categoryId: req.body.categoryId,
@@ -89,7 +90,7 @@ router.post(
   uploadXlsx.single('file'),
   validate({ body: uploadBody }),
   asyncHandler(async (req, res) => {
-    if (!req.file) throw badRequest('No workbook uploaded (multipart field name: "file")');
+    if (!req.file) throw keyed.badRequest(K.importNoWorkbook);
     const result = await svc.apply({
       type: req.body.type,
       categoryId: req.body.categoryId,

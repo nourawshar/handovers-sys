@@ -2,7 +2,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest, conflict } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, conflict, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability, roomScope } = require('../middleware/rbac');
 const { paginationQuery, paginate, pageMeta } = require('../utils/pagination');
@@ -40,7 +41,7 @@ const scoped = svc.assignmentScopeWhere;
  *  The guard is part of the query (same `scoped()` as the list), so a list row is always openable. */
 async function loadScoped(id, req, include) {
   const assignment = await prisma.assignment.findFirst({ where: { AND: [{ id }, scoped(roomScope(req.user))] }, include });
-  if (!assignment) throw notFound('Assignment');
+  if (!assignment) throw keyed.notFound(K.assignmentNotFound);
   return assignment;
 }
 
@@ -360,9 +361,9 @@ router.post(
   validate({ body: createBody }),
   asyncHandler(async (req, res) => {
     const b = req.body;
-    if (!(await prisma.employee.findUnique({ where: { id: b.employeeId }, select: { id: true } }))) throw badRequest('employeeId does not exist');
-    if (b.workIdentityId && !(await prisma.workIdentity.findUnique({ where: { id: b.workIdentityId }, select: { id: true } }))) throw badRequest('workIdentityId does not exist');
-    if (!(await prisma.asset.findUnique({ where: { id: b.assetId }, select: { id: true } }))) throw badRequest('assetId does not exist');
+    if (!(await prisma.employee.findUnique({ where: { id: b.employeeId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'employeeId' });
+    if (b.workIdentityId && !(await prisma.workIdentity.findUnique({ where: { id: b.workIdentityId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'workIdentityId' });
+    if (!(await prisma.asset.findUnique({ where: { id: b.assetId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'assetId' });
 
     const assignment = await svc.createDraft(b, req.user.id);
     await audit(req, 'assignment.create', 'Assignment', assignment.id, { assignmentCode: assignment.assignmentCode, status: 'DRAFT' });
@@ -419,9 +420,9 @@ router.post(
   validate({ body: phoneBody }),
   asyncHandler(async (req, res) => {
     const b = req.body;
-    if (!(await prisma.employee.findUnique({ where: { id: b.employeeId }, select: { id: true } }))) throw badRequest('employeeId does not exist');
-    if (b.workIdentityId && !(await prisma.workIdentity.findUnique({ where: { id: b.workIdentityId }, select: { id: true } }))) throw badRequest('workIdentityId does not exist');
-    if (b.bitrixAccountId && !(await prisma.account.findUnique({ where: { id: b.bitrixAccountId }, select: { id: true } }))) throw badRequest('bitrixAccountId does not exist');
+    if (!(await prisma.employee.findUnique({ where: { id: b.employeeId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'employeeId' });
+    if (b.workIdentityId && !(await prisma.workIdentity.findUnique({ where: { id: b.workIdentityId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'workIdentityId' });
+    if (b.bitrixAccountId && !(await prisma.account.findUnique({ where: { id: b.bitrixAccountId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'bitrixAccountId' });
 
     const { assignment, phoneDetail, items } = await svc.createPhoneAssignment(b, req.user.id);
     await audit(req, 'assignment.create', 'Assignment', assignment.id, { assignmentCode: assignment.assignmentCode, status: 'ACTIVE', type: 'PHONE' });
@@ -455,9 +456,9 @@ router.post(
   validate({ body: genericBody }),
   asyncHandler(async (req, res) => {
     const b = req.body;
-    if (!(await prisma.employee.findUnique({ where: { id: b.employeeId }, select: { id: true } }))) throw badRequest('employeeId does not exist');
-    if (b.workIdentityId && !(await prisma.workIdentity.findUnique({ where: { id: b.workIdentityId }, select: { id: true } }))) throw badRequest('workIdentityId does not exist');
-    if (!(await prisma.asset.findUnique({ where: { id: b.assetId }, select: { id: true } }))) throw badRequest('assetId does not exist');
+    if (!(await prisma.employee.findUnique({ where: { id: b.employeeId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'employeeId' });
+    if (b.workIdentityId && !(await prisma.workIdentity.findUnique({ where: { id: b.workIdentityId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'workIdentityId' });
+    if (!(await prisma.asset.findUnique({ where: { id: b.assetId }, select: { id: true } }))) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'assetId' });
 
     const { assignment } = await svc.createGenericAssignment(b, req.user.id);
     await audit(req, 'assignment.create', 'Assignment', assignment.id, { assignmentCode: assignment.assignmentCode, status: 'ACTIVE', type: assignment.type });
@@ -476,7 +477,7 @@ router.post(
       items: { include: { asset: { select: { id: true, code: true, name: true } } } },
       phoneDetail: true,
     });
-    if (assignment.status !== 'DRAFT') throw conflict(`Assignment is not DRAFT (status: ${assignment.status})`);
+    if (assignment.status !== 'DRAFT') throw keyed.conflict(K.assignmentNotDraft, { status: assignment.status });
 
     const assetIds = assignment.items.map((i) => i.assetId);
     const accountIds = [];
@@ -512,8 +513,8 @@ router.post(
   upload.array('photos', 10),
   asyncHandler(async (req, res) => {
     const assignment = await prisma.assignment.findUnique({ where: { id: req.params.id }, select: { id: true, assetId: true } });
-    if (!assignment) throw notFound('Assignment');
-    if (!req.files?.length) throw badRequest('No images uploaded (multipart field name: "photos")');
+    if (!assignment) throw keyed.notFound(K.assignmentNotFound);
+    if (!req.files?.length) throw keyed.badRequest(K.noImagesUploaded);
     // Multipart text fields are strings; an empty one means "not given". Everything is validated before a file is written.
     const { type, context, assetId } = photoFields.parse({
       type: req.body?.type || undefined,
@@ -522,7 +523,7 @@ router.post(
     });
     if (assetId && assetId !== assignment.assetId) {
       const item = await prisma.assignmentItem.findFirst({ where: { assignmentId: assignment.id, assetId }, select: { id: true } });
-      if (!item) throw badRequest('assetId must be an item of this assignment');
+      if (!item) throw keyed.badRequest(K.assetNotItemOfAssignment);
     }
     const saved = await persistImages(req.files, 'assignments');
     const photos = await prisma.$transaction(
