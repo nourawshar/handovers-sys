@@ -7,10 +7,10 @@ import {
 } from './normalize'
 import type {
   Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
-  BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, Category, CategoryField, CategoryFieldSavePayload,
+  BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, BulkReturnResult, Category, CategoryField, CategoryFieldSavePayload,
   CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload,
   ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, PurgeApplyResult,
-  PurgeEntity, PurgeFilter, PurgePreview, ReportFilters,
+  PurgeEntity, PurgeFilter, PurgeKeepList, PurgePreview, ReportFilters,
   ReportRow, ReportSlug, ReturnResult, Room, TimelineEntry, User, UserSavePayload,
 } from './types'
 
@@ -482,7 +482,7 @@ export function useWorkIdentities(filters: { q?: string; roomId?: string } = {})
 }
 
 /** Phase 2 endpoint — not implemented on the server yet; callers handle the 404. */
-export function useAssignments(filters: { status?: string; type?: string; q?: string; employeeId?: string; assignedFrom?: string; assignedTo?: string; sort?: string; order?: string; page?: number; pageSize?: number } = {}) {
+export function useAssignments(filters: { status?: string; type?: string; q?: string; employeeId?: string; roomId?: string; departmentTeamId?: string; assignedFrom?: string; assignedTo?: string; sort?: string; order?: string; page?: number; pageSize?: number } = {}) {
   return useQuery({
     queryKey: ['assignments', filters],
     placeholderData: keepPreviousData,
@@ -545,6 +545,47 @@ export function useCreateGenericAssignment() {
       return normAssignmentDetail(unwrap(raw) as R)
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['assignments'] }),
+  })
+}
+
+/**
+ * `POST /assignments/bulk/return` — Phase 16 FE-16A (docs/PHASE_16_CLEANUP.md §2).
+ *
+ * Closes 1..100 ACTIVE handovers at once. The server judges every id on its own: a returned one, an id
+ * outside the caller's room and an unknown id come back in `skipped[]` with their own reason instead of
+ * failing the batch, so the caller always gets a full account of what happened.
+ *
+ * `returnCondition` is optional on purpose: leaving it out means "every asset keeps its current
+ * condition", which is the dialog's default. The call is a real return through the existing engine, so
+ * the assets go back to AVAILABLE and the records stay — the lists below are invalidated to show it.
+ */
+export function useBulkReturnAssignments() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ ids, returnCondition }: { ids: string[]; returnCondition?: string | null }): Promise<BulkReturnResult> => {
+      const body = { ids, ...(returnCondition ? { returnCondition } : {}) }
+      const data = unwrap(await api.post<R>('/assignments/bulk/return', body)) as R
+      return {
+        returned: Array.isArray(data?.returned) ? (data.returned as unknown[]).map((c) => String(c)) : [],
+        skipped: Array.isArray(data?.skipped)
+          ? (data.skipped as R[]).map((s) => ({
+              id: String(s?.id ?? ''),
+              code: typeof s?.code === 'string' && s.code ? s.code : null,
+              reason: String(s?.reason ?? ''),
+            }))
+          : [],
+      }
+    },
+    onSuccess: () => {
+      // Handovers closed, assets freed, accounts unbound: every screen that prints one of those is stale.
+      qc.invalidateQueries({ queryKey: ['assignments'] })
+      qc.invalidateQueries({ queryKey: ['assignment'] })
+      qc.invalidateQueries({ queryKey: ['assets'] })
+      qc.invalidateQueries({ queryKey: ['asset'] })
+      qc.invalidateQueries({ queryKey: ['attention'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
+      qc.invalidateQueries({ queryKey: ['audit-logs'] })
+    },
   })
 }
 
@@ -1227,11 +1268,14 @@ export function useBulkEditAssets() {
 function normPurgePreview(raw: unknown, entity: PurgeEntity): PurgePreview {
   const body = (raw ?? {}) as R
   const blocked = Array.isArray(body.blocked) ? (body.blocked as R[]) : []
+  const kept = Array.isArray(body.kept) ? (body.kept as R[]) : []
   const sample = Array.isArray(body.sample) ? (body.sample as unknown[]).map((s) => String(s)) : []
+  const count = (v: unknown, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
+  const hint = (body.activeHint ?? null) as R | null
   return {
     entity: body.entity === 'assets' || body.entity === 'assignments' ? body.entity : entity,
-    willDelete: Number.isFinite(Number(body.willDelete)) ? Number(body.willDelete) : 0,
-    blockedTotal: Number.isFinite(Number(body.blockedTotal)) ? Number(body.blockedTotal) : blocked.length,
+    willDelete: count(body.willDelete),
+    blockedTotal: count(body.blockedTotal, blocked.length),
     blocked: blocked.map((b) => ({
       id: String(b?.id ?? ''),
       label: String(b?.label ?? ''),
@@ -1239,14 +1283,30 @@ function normPurgePreview(raw: unknown, entity: PurgeEntity): PurgePreview {
       reason: String(b?.reason ?? ''),
     })),
     sample,
+    // Phase 16 (keep-list): the same defensive shape — a screen that decides about deletions never crashes
+    // on a missing field, it reports "nothing kept / no active rows" instead.
+    keptTotal: count(body.keptTotal, kept.length),
+    kept: kept.map((k) => ({
+      id: String(k?.id ?? ''),
+      label: String(k?.label ?? ''),
+      status: String(k?.status ?? ''),
+      reason: String(k?.reason ?? ''),
+    })),
+    activeCandidates: count(body.activeCandidates),
+    activeHint: hint && typeof hint.key === 'string' && hint.key
+      ? { key: hint.key, params: { count: count((hint.params as R | undefined)?.count, count(body.activeCandidates)) } }
+      : null,
   }
 }
 
-/** `POST /admin/purge/preview` — counts and the blocked rows; writes nothing. */
+/**
+ * `POST /admin/purge/preview` — counts, the blocked rows and (Phase 16) the kept rows; writes nothing.
+ * `keep` is the optional keep-list of "keep only what I pick" and is only meaningful for assignments.
+ */
 export function usePurgePreview() {
   return useMutation({
-    mutationFn: async ({ entity, filter }: { entity: PurgeEntity; filter: PurgeFilter }): Promise<PurgePreview> =>
-      normPurgePreview(unwrap(await api.post<R>('/admin/purge/preview', { entity, filter })), entity),
+    mutationFn: async ({ entity, filter, keep }: { entity: PurgeEntity; filter: PurgeFilter; keep?: PurgeKeepList }): Promise<PurgePreview> =>
+      normPurgePreview(unwrap(await api.post<R>('/admin/purge/preview', { entity, filter, ...(keep ? { keep } : {}) })), entity),
   })
 }
 
@@ -1255,16 +1315,19 @@ export function usePurgePreview() {
  *
  * `confirm` is the word the operator typed: the server refuses anything but `DELETE`, so the hook
  * never invents it. The answer carries the real counts (re-evaluated live, not the preview's).
+ * `keep` must be the same block the preview ran with — that is what makes the plan the operator saw
+ * and the rows that disappear the same set.
  */
 export function usePurgeApply() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ entity, filter, confirm }: { entity: PurgeEntity; filter: PurgeFilter; confirm: string }): Promise<PurgeApplyResult> => {
-      const data = unwrap(await api.post<R>('/admin/purge/apply', { entity, filter, confirm })) as R
+    mutationFn: async ({ entity, filter, keep, confirm }: { entity: PurgeEntity; filter: PurgeFilter; keep?: PurgeKeepList; confirm: string }): Promise<PurgeApplyResult> => {
+      const data = unwrap(await api.post<R>('/admin/purge/apply', { entity, filter, ...(keep ? { keep } : {}), confirm })) as R
       return {
         entity,
         deleted: Number.isFinite(Number(data?.deleted)) ? Number(data.deleted) : 0,
         blocked: Number.isFinite(Number(data?.blocked)) ? Number(data.blocked) : 0,
+        kept: Number.isFinite(Number(data?.kept)) ? Number(data.kept) : 0,
       }
     },
     onSuccess: (_result, { entity }) => {

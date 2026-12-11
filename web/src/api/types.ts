@@ -258,6 +258,21 @@ export interface Assignment {
   returnRecord?: ReturnRecordSummary | null
 }
 
+/** Phase 16 FE-16A — one row `POST /assignments/bulk/return` refused. `reason` is the server's own word
+ *  (`not active` / `forbidden` / `not found`) or the sentence of the failure; the dialog translates the three
+ *  known ones and shows anything else as sent. */
+export interface BulkReturnSkipped {
+  id: string
+  code: string | null
+  reason: string
+}
+
+/** Answer of `POST /assignments/bulk/return`: the assignment codes that were closed, and the rows that were not. */
+export interface BulkReturnResult {
+  returned: string[]
+  skipped: BulkReturnSkipped[]
+}
+
 export interface Department {
   id: string
   name: string
@@ -983,6 +998,33 @@ export interface PurgeBlockedRow {
   reason: string
 }
 
+/**
+ * Phase 16 FE-16B — the keep-list of "keep only what I pick" (docs/PHASE_16_CLEANUP.md §3 / §5).
+ *
+ * Ids only: the server loads the labels its `kept` reasons print, so a stale id is refused with a 400
+ * instead of silently protecting nothing. Only `entity: 'assignments'` has a keep-list — departments,
+ * rooms and employees name people, and an asset has none of its own.
+ */
+export interface PurgeKeepList {
+  departmentTeamIds?: string[]
+  roomIds?: string[]
+  employeeIds?: string[]
+}
+
+/** A row the keep-list protects, with the server's own human reason (`kept by department "HR"`). */
+export interface PurgeKeptRow {
+  id: string
+  label: string
+  status: string
+  reason: string
+}
+
+/** The server's translate-me contract: a key in the `bulk` namespace plus the values it interpolates. */
+export interface PurgeHint {
+  key: string
+  params: { count: number }
+}
+
 /** Answer of `POST /admin/purge/preview` — nothing is deleted yet. */
 export interface PurgePreview {
   entity: PurgeEntity
@@ -992,11 +1034,21 @@ export interface PurgePreview {
   blocked: PurgeBlockedRow[]
   /** Up to 10 labels of the rows that will be deleted. */
   sample: string[]
+  /** Phase 16: rows the keep-list protects — never deleted, never reported as blocked. */
+  keptTotal: number
+  /** The first 50 kept rows; `keptTotal` carries the real number. */
+  kept: PurgeKeptRow[]
+  /** ACTIVE assignments matching the filters (whatever the status filter says) — they can only be returned. */
+  activeCandidates: number
+  /** The key the UI prints for the hint, e.g. `{ key: 'purge.activeHint', params: { count: 3 } }`. */
+  activeHint: PurgeHint | null
 }
 
-/** Answer of `POST /admin/purge/apply` — here `blocked` is a COUNT (the preview carries the list). */
+/** Answer of `POST /admin/purge/apply` — here `blocked` / `kept` are COUNTS (the preview carries the lists). */
 export interface PurgeApplyResult {
   entity: PurgeEntity
   deleted: number
   blocked: number
+  /** Phase 16: rows the keep-list protected at apply time (0 without a keep-list). */
+  kept: number
 }

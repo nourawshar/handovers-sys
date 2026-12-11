@@ -48,6 +48,17 @@
       "assignments": "Assignments",
       "assets": "Assets"
     },
+    "mode": {
+      "label": "What this screen does",
+      "delete": "Delete what matches the filters",
+      "keep": "Keep only what I pick",
+      "deleteHint": "Every old handover that matches the filters below is deleted.",
+      "keepHint": "Pick the departments, rooms or people to protect. Everything else that matches the filters below is deleted."
+    },
+    "columns": {
+      "willDelete": "Will be deleted",
+      "kept": "Kept"
+    },
     "filters": {
       "title": "What to look at",
       "olderThan": "Older than",
@@ -64,6 +75,37 @@
       "preview": "Preview",
       "openList": "Open the list instead"
     },
+    "keep": {
+      "title": "Keep-list",
+      "sentence": "Only what you pick here is kept — everything else in the chosen statuses and date range will be deleted.",
+      "note": "The filters above choose which handovers this screen looks at. A handover is kept when its employee is in a kept department, sits in a kept room, or is one of the kept people.",
+      "departments": "Departments to keep",
+      "rooms": "Rooms to keep",
+      "employees": "Employees to keep",
+      "addDepartment": "Add a department",
+      "addRoom": "Add a room",
+      "addEmployee": "Add an employee",
+      "noDepartments": "No department picked.",
+      "noRooms": "No room picked.",
+      "noEmployees": "No employee picked.",
+      "remove": "Remove {{name}}",
+      "warnEmpty": "Nothing is on the keep-list yet. The preview still works, but every old handover that matches the filters would be deleted."
+    },
+    "kept": {
+      "title": "{{count}} handovers will be kept",
+      "title_one": "{{count}} handover will be kept",
+      "title_other": "{{count}} handovers will be kept",
+      "noneTitle": "Nothing is kept by the keep-list",
+      "hint": "Protected by the keep-list — never deleted, whatever the filters say.",
+      "none": "No matching handover is protected yet.",
+      "reasonsTitle": "Why they are kept",
+      "moreRows": "Showing the first {{shown}} of {{total}}."
+    },
+    "activeHint": "{{count}} active handovers match these filters — return them first.",
+    "activeHint_one": "{{count}} active handover matches these filters — return it first.",
+    "activeHint_other": "{{count}} active handovers match these filters — return them first.",
+    "activeHintLink": "Open the active handovers",
+    "activeHintLinkScoped": "Open the active handovers in {{scope}}",
     "preview": {
       "failed": "The preview failed. Try again.",
       "deletesAssignments": "This deletes {{count}} handovers — permanently.",
@@ -92,6 +134,7 @@
       "typedWrong": "Type DELETE in capitals to unlock the button.",
       "deleteButton": "Delete permanently",
       "nothing": "Nothing to delete with these filters.",
+      "nothingKept": "Everything that matches is on your keep-list — nothing would be deleted.",
       "failed": "The purge failed. Try again."
     },
     "done": {
@@ -102,6 +145,9 @@
       "blocked": "{{count}} rows were kept.",
       "blocked_one": "{{count}} row was kept.",
       "blocked_other": "{{count}} rows were kept.",
+      "kept": "{{count}} rows were kept by the keep-list.",
+      "kept_one": "{{count}} row was kept by the keep-list.",
+      "kept_other": "{{count}} rows were kept by the keep-list.",
       "refreshNote": "The lists show the new totals when you open them."
     }
   }

@@ -34,6 +34,17 @@
       "assignments": "Zimmetler",
       "assets": "Demirbaşlar"
     },
+    "mode": {
+      "label": "Bu ekran ne yapar",
+      "delete": "Filtreye uyanları sil",
+      "keep": "Yalnızca seçtiklerimi koru",
+      "deleteHint": "Aşağıdaki filtrelere uyan tüm eski zimmetler silinir.",
+      "keepHint": "Korumak istediğin departmanları, odaları veya kişileri seç. Aşağıdaki filtrelere uyan diğer her şey silinir."
+    },
+    "columns": {
+      "willDelete": "Silinecekler",
+      "kept": "Korunacaklar"
+    },
     "filters": {
       "title": "Neye bakılacak",
       "olderThan": "Şu tarihten eski",
@@ -50,6 +61,33 @@
       "preview": "Önizle",
       "openList": "Bunun yerine listeyi aç"
     },
+    "keep": {
+      "title": "Koruma listesi",
+      "sentence": "Yalnızca burada seçtiklerin korunur — seçilen durumlar ve tarih aralığındaki diğer her şey silinir.",
+      "note": "Yukarıdaki filtreler bu ekranın hangi zimmetlere baktığını belirler. Bir zimmet; çalışanı korunan bir departmandaysa, korunan bir odadaysa ya da korunan kişilerden biriyse korunur.",
+      "departments": "Korunacak departmanlar",
+      "rooms": "Korunacak odalar",
+      "employees": "Korunacak çalışanlar",
+      "addDepartment": "Departman ekle",
+      "addRoom": "Oda ekle",
+      "addEmployee": "Çalışan ekle",
+      "noDepartments": "Departman seçilmedi.",
+      "noRooms": "Oda seçilmedi.",
+      "noEmployees": "Çalışan seçilmedi.",
+      "remove": "{{name}} kaydını çıkar",
+      "warnEmpty": "Koruma listesi henüz boş. Önizleme çalışır ama filtreye uyan tüm eski zimmetler silinir."
+    },
+    "kept": {
+      "title": "{{count}} kayıt korunacak",
+      "noneTitle": "Koruma listesi hiçbir kaydı korumuyor",
+      "hint": "Koruma listesi bunları korur — filtreler ne olursa olsun asla silinmez.",
+      "none": "Bu filtrelerle korunan kayıt yok.",
+      "reasonsTitle": "Neden korunuyor",
+      "moreRows": "{{total}} kayıttan ilk {{shown}} tanesi gösteriliyor."
+    },
+    "activeHint": "Bu filtrelerle {{count}} aktif zimmet eşleşiyor — önce onları iade et.",
+    "activeHintLink": "Aktif zimmetleri aç",
+    "activeHintLinkScoped": "{{scope}} içindeki aktif zimmetleri aç",
     "preview": {
       "failed": "Önizleme yapılamadı. Tekrar dene.",
       "deletesAssignments": "Bu işlem {{count}} zimmeti kalıcı olarak siler.",
@@ -72,12 +110,14 @@
       "typedWrong": "Butonu açmak için DELETE kelimesini büyük harflerle yaz.",
       "deleteButton": "Kalıcı olarak sil",
       "nothing": "Bu filtrelerle silinecek kayıt yok.",
+      "nothingKept": "Eşleşen her kayıt koruma listende — silinecek bir şey yok.",
       "failed": "Silme işlemi başarısız. Tekrar dene."
     },
     "done": {
       "title": "Temizlik tamamlandı",
       "deleted": "{{count}} kayıt silindi.",
       "blocked": "{{count}} kayıt korundu.",
+      "kept": "{{count}} kayıt koruma listesi sayesinde korundu.",
       "refreshNote": "Listeleri açtığında yeni toplamları görürsün."
     }
   }
