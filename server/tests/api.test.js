@@ -142,8 +142,24 @@ test('categories + custom column designer + asset EAV round trip', async () => {
   const big = new FormData(); big.append('photos', new Blob([Buffer.concat([PNG, Buffer.alloc(6 * 1024 * 1024)])], { type: 'image/png' }), 'big.png');
   assert.equal((await a.req('POST', `/assets/${id}/photos`, { form: big })).status, 413);
 
-  // cleanup: delete asset (no history -> hard delete), then category
-  assert.equal((await a.req('DELETE', `/assets/${id}`)).status, 204);
+  // cleanup: DELETE now ARCHIVES (Phase 17 §1) — 200, never 204, and the row survives as DISPOSED with its photos and
+  // history. An archived asset still belongs to its category, so the category is only free once Settings → "Clean up
+  // old data" purges the archived fixture (an archived asset without history is a purge candidate).
+  const archived = await a.req('DELETE', `/assets/${id}`);
+  assert.equal(archived.status, 200);
+  assert.equal(archived.body.data.id, id);
+  assert.equal(archived.body.data.archived, true);
+  assert.equal(archived.body.data.softDeleted, true);
+  assert.equal(archived.body.data.status, 'DISPOSED');
+  const kept = await a.req('GET', `/assets/${id}`);
+  assert.equal(kept.status, 200); // the row is still there — archived, not deleted
+  assert.equal(kept.body.data.status, 'DISPOSED');
+  assert.equal((await a.req('DELETE', `/asset-categories/${cat.id}`)).status, 409); // the archived row still counts
+  const purged = await a.req('POST', '/admin/purge/apply', {
+    body: { entity: 'assets', filter: { status: ['DISPOSED'], categoryId: cat.id }, confirm: 'DELETE' },
+  });
+  assert.equal(purged.status, 200);
+  assert.equal(purged.body.data.deleted, 1);
   assert.equal((await a.req('DELETE', `/asset-categories/${cat.id}`)).status, 204);
 });
 

@@ -122,8 +122,15 @@ after(async () => {
   for (const id of made.assignments) await a.req('POST', `/assignments/${id}/return`, { body: { returnCondition: 'GOOD' } }); // 409 once returned — fine
   for (const id of made.accounts) await a.req('DELETE', `/accounts/${id}`);
   for (const id of made.employees) await a.req('DELETE', `/employees/${id}`);
-  for (const id of made.assets) await a.req('DELETE', `/assets/${id}`);
-  for (const id of made.categories) await a.req('DELETE', `/asset-categories/${id}`); // empty by then
+  for (const id of made.assets) await a.req('DELETE', `/assets/${id}`); // Phase 17: archives (200); 409 while still held — fine
+  // …and the archived rows keep their category in use, so the cleanup screen has to purge them before the category
+  // can go. Best effort: an asset with handover history is blocked from a purge and its category simply stays.
+  for (const id of made.categories) {
+    if ((await a.req('DELETE', `/asset-categories/${id}`)).status === 409) {
+      await a.req('POST', '/admin/purge/apply', { body: { entity: 'assets', filter: { categoryId: id }, confirm: 'DELETE' } });
+      await a.req('DELETE', `/asset-categories/${id}`);
+    }
+  }
 });
 
 let worldPromise;
@@ -270,8 +277,27 @@ test('assets: not found, room not found, duplicate IMEI and category in use carr
     message: 'Category is in use (1 asset(s), 0 subcategorie(s)); deactivate it instead (PATCH isActive=false)',
   });
 
-  // …and it goes away once the category is empty (no history on that asset, so it is hard-deleted).
-  assert.equal((await a.req('DELETE', `/assets/${inCat.body.data.id}`)).status, 204);
+  // Phase 17: DELETE /assets/:id archives — the row survives as DISPOSED, so the category is STILL in use and the
+  // refusal keeps naming it. `assets: 1` still holds because the count includes archived rows.
+  const archived = await a.req('DELETE', `/assets/${inCat.body.data.id}`);
+  assert.equal(archived.status, 200, JSON.stringify(archived.body));
+  assert.equal(archived.body.data.archived, true);
+  assert.equal(archived.body.data.status, 'DISPOSED');
+  assertConverted(await a.req('DELETE', `/asset-categories/${category.body.data.id}`), {
+    status: 409,
+    code: 'CONFLICT',
+    key: 'categoryInUse',
+    params: { assets: 1, children: 0 },
+    message: 'Category is in use (1 asset(s), 0 subcategorie(s)); deactivate it instead (PATCH isActive=false)',
+  });
+
+  // …and it goes away once the category is empty again. Only Settings → "Clean up old data" destroys the archived
+  // row (no history on that asset, so it is a purge candidate); after that the same DELETE answers 204.
+  const purged = await a.req('POST', '/admin/purge/apply', {
+    body: { entity: 'assets', filter: { status: ['DISPOSED'], categoryId: category.body.data.id }, confirm: 'DELETE' },
+  });
+  assert.equal(purged.status, 200, JSON.stringify(purged.body));
+  assert.equal(purged.body.data.deleted, 1, JSON.stringify(purged.body.data));
   made.assets = made.assets.filter((id) => id !== inCat.body.data.id);
   assert.equal((await a.req('DELETE', `/asset-categories/${category.body.data.id}`)).status, 204);
   made.categories = made.categories.filter((id) => id !== category.body.data.id);
