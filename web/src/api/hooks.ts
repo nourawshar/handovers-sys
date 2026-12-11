@@ -7,7 +7,7 @@ import {
 } from './normalize'
 import type {
   Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
-  BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, BulkReturnResult, Category, CategoryField, CategoryFieldSavePayload,
+  BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, BulkEmployeeDeleteResult, BulkEmployeeSkipped, BulkEmployeeStatusResult, BulkReturnResult, Category, CategoryField, CategoryFieldSavePayload,
   CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload,
   ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, PurgeApplyResult,
   PurgeEntity, PurgeFilter, PurgeKeepList, PurgePreview, ReportFilters,
@@ -106,6 +106,7 @@ export interface AssetFilters {
   categoryId?: string
   condition?: string
   status?: string
+  hideDisposed?: boolean
   holderId?: string
   roomId?: string
   sort?: string
@@ -386,6 +387,69 @@ export function useDeleteEmployee(id: string) {
       qc.invalidateQueries({ queryKey: ['employees'] })
       qc.removeQueries({ queryKey: ['employee', id] })
       if (typeof id === 'string') qc.invalidateQueries({ queryKey: ['rooms'] })
+    },
+  })
+}
+
+/**
+ * Phase 17 FE-17A — `POST /employees/bulk/status` / `POST /employees/bulk/delete` answer one row per id, so a
+ * batch can never fail as a whole: an unknown id, an already-current status, and an employee who may not be
+ * deleted all come back as a `skipped` row with the server's reason. `fullName` is null when there is no row
+ * left to name.
+ */
+function normBulkEmployeeSkipped(raw: unknown): BulkEmployeeSkipped[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((s) => {
+    const row = (s ?? {}) as R
+    return {
+      id: String(row.id ?? ''),
+      fullName: typeof row.fullName === 'string' && row.fullName ? row.fullName : null,
+      reason: String(row.reason ?? ''),
+    }
+  })
+}
+
+/**
+ * Set the status of up to 100 employees in one call (ADMIN/MANAGER). Only the status column changes — no
+ * handover is closed and no asset is freed — so just the people lists (and the reports that count them) go stale.
+ */
+export function useBulkSetEmployeeStatus() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ ids, status }: { ids: string[]; status: 'ACTIVE' | 'LEFT' | 'ON_LEAVE' }): Promise<BulkEmployeeStatusResult> => {
+      const data = unwrap(await api.post<R>('/employees/bulk/status', { ids, status })) as R
+      return {
+        updated: Array.isArray(data?.updated) ? (data.updated as unknown[]).map((n) => String(n)) : [],
+        skipped: normBulkEmployeeSkipped(data?.skipped),
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['employees'] })
+      qc.invalidateQueries({ queryKey: ['employee'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
+    },
+  })
+}
+
+/**
+ * Delete up to 100 employees in one call (ADMIN/MANAGER). An employee with any handover history is refused by
+ * the server with a reason instead of being removed — that is what "Left" is for, and the dialog says so.
+ */
+export function useBulkDeleteEmployees() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ ids }: { ids: string[] }): Promise<BulkEmployeeDeleteResult> => {
+      const data = unwrap(await api.post<R>('/employees/bulk/delete', { ids })) as R
+      return {
+        deleted: Array.isArray(data?.deleted) ? (data.deleted as unknown[]).map((n) => String(n)) : [],
+        skipped: normBulkEmployeeSkipped(data?.skipped),
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['employees'] })
+      qc.invalidateQueries({ queryKey: ['employee'] })
+      qc.invalidateQueries({ queryKey: ['rooms'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
     },
   })
 }

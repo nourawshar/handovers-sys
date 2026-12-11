@@ -92,6 +92,8 @@ export default function AssetListPage() {
       categoryId: categoryId || undefined,
       condition: condition || undefined,
       status: status || undefined,
+      // Archived assets stay out of the inventory list unless the viewer asks for Disposed.
+      hideDisposed: status === 'DISPOSED' ? undefined : true,
       holderId: holderId || undefined,
       ...sortParams(sort, order),
       page,

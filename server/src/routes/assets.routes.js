@@ -126,6 +126,7 @@ const listQuery = z.object({
   categoryId: z.uuid().optional(),
   condition: condition.optional(),
   status: status.optional(),
+  hideDisposed: z.coerce.boolean().optional(),
   roomId: z.uuid().optional(),
   holderId: z.uuid().optional(),
   ...sortQuery,
@@ -363,6 +364,9 @@ router.get(
     if (f.categoryId) and.push({ categoryId: { in: await categoryIdsWithChildren(f.categoryId) } });
     if (f.condition) and.push({ condition: f.condition });
     if (f.status) and.push({ status: f.status });
+    // Archived (DISPOSED) rows are hidden only when the caller opts in (the inventory screens do);
+    // an explicit status filter always wins, so "Disposed" stays reachable.
+    else if (f.hideDisposed) and.push({ status: { not: 'DISPOSED' } });
     if (f.roomId) and.push({ roomId: f.roomId });
     if (f.holderId) and.push({ currentHolderEmployeeId: f.holderId });
     if (f.imei) and.push({ phoneDetail: { imei: { contains: f.imei } } });
@@ -711,34 +715,36 @@ router.patch(
   }),
 );
 
-/** Hard delete only when the asset has no history; otherwise soft-dispose (history must never break, README §5.2). */
+/**
+ * Phase 17 BE-17A — the page's destructive button archives; it never deletes (docs/PHASE_17_SAFETY.md §1).
+ *
+ * An item that is still actively assigned is refused with the usual sentence (assetAssignedReturnFirst): return
+ * it first. Otherwise the row stays in the database as an archived asset — status and condition DISPOSED, the
+ * holder cleared — and its photos / timeline / account rows are untouched, so the history keeps reading. The old
+ * two branches (hard delete when the asset had no history, `removeFile` on its photos) are gone on purpose: only
+ * Settings → Clean up old data may destroy an asset. Always 200, never 204.
+ *
+ * No `prisma.asset.delete` and no `removeFile` on this route. The audit action is `asset.archive` (nothing in web/
+ * or docs/ read the old `asset.dispose` name). `softDeleted` stays in the answer for clients written before
+ * Phase 17 — they read it to tell "kept" from a hard delete; `archived` is the new flag.
+ */
 router.delete(
   '/:id',
   write,
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
     const id = req.params.id;
-    const asset = await prisma.asset.findUnique({
-      where: { id },
-      include: { photos: true, _count: { select: { assignmentItems: true, timelineEntries: true, assignmentsAsPrimary: true } }, account: true },
-    });
+    const asset = await prisma.asset.findUnique({ where: { id }, select: { id: true, code: true, condition: true } });
     if (!asset) throw keyed.notFound(K.assetNotFound);
-    const activeItem = await prisma.assignmentItem.findFirst({ where: { assetId: id, isActive: true } });
+    const activeItem = await prisma.assignmentItem.findFirst({ where: { assetId: id, isActive: true }, select: { id: true } });
     if (activeItem) throw keyed.conflict(K.assetAssignedReturnFirst);
 
-    const hasHistory = asset._count.assignmentItems || asset._count.timelineEntries || asset._count.assignmentsAsPrimary || asset.account;
-    if (hasHistory) {
-      await prisma.$transaction(async (tx) => {
-        await tx.asset.update({ where: { id }, data: { status: 'DISPOSED', condition: 'DISPOSED', currentHolderEmployeeId: null } });
-        if (asset.condition !== 'DISPOSED') await recordConditionEdit(tx, req, id, asset.condition, 'DISPOSED'); // same rule as PATCH condition
-      });
-      await audit(req, 'asset.dispose', 'Asset', id, { code: asset.code });
-      return res.json({ data: { id, softDeleted: true, status: 'DISPOSED' } });
-    }
-    await prisma.asset.delete({ where: { id } });
-    await Promise.all(asset.photos.map((p) => removeFile(p.path)));
-    await audit(req, 'asset.delete', 'Asset', id, { code: asset.code });
-    res.status(204).end();
+    await prisma.$transaction(async (tx) => {
+      await tx.asset.update({ where: { id }, data: { status: 'DISPOSED', condition: 'DISPOSED', currentHolderEmployeeId: null } });
+      if (asset.condition !== 'DISPOSED') await recordConditionEdit(tx, req, id, asset.condition, 'DISPOSED'); // same rule as PATCH condition
+    });
+    await audit(req, 'asset.archive', 'Asset', id, { code: asset.code });
+    res.json({ data: { id, archived: true, softDeleted: true, status: 'DISPOSED' } });
   }),
 );
 
