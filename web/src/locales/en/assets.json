@@ -27,7 +27,8 @@
     "colHolder": "Holder",
     "colCreated": "Created",
     "colView": "View",
-    "colImeiSerial": "IMEI / Serial"
+    "colImeiSerial": "IMEI / Serial",
+    "clearFilters": "Clear filters"
   },
   "delete": {
     "action": "Archive",

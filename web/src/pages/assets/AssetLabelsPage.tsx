@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, CheckSquare, ChevronLeft, ChevronRight, Printer, Square, TriangleAlert, X } from 'lucide-react'
 import { useAssets, useAssetsByIds, useCategories, useLabelSettings, useRooms } from '@/api/hooks'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import type { Asset } from '@/api/types'
 import QrLabel, { LabelPrintModeSwitch, QrLabelSheet, assetLabelLines, labelColumnsPerSheet, labelRowsPerSheet, stickersPerSheet, useLabelPrintMode } from '@/components/QrLabel'
 import { assetToken } from '@/lib/qr'
@@ -51,6 +52,7 @@ const PICKER_STATUSES = ['AVAILABLE', 'ASSIGNED', 'RETURNED', 'DISPOSED'] as con
 
 export default function AssetLabelsPage() {
   const { t } = useTranslation(['assets', 'common'])
+  const location = useLocation()
   const [sp, setSp] = useSearchParams()
   const ids = useMemo(() => parseIds(sp.get('ids')), [sp])
 
@@ -60,17 +62,36 @@ export default function AssetLabelsPage() {
   const [picked, setPicked] = useState<Map<string, Asset>>(new Map())
   const [copies, setCopies] = useState(1)
 
-  // Filters for the picker
-  const [q, setQ] = useState('')
-  const [search, setSearch] = useState('')
-  const [categoryId, setCategoryId] = useState('')
-  const [roomId, setRoomId] = useState('')
-  const [status, setStatus] = useState('AVAILABLE')
-  const [page, setPage] = useState(1)
+  /* ---------- Phase 18: the picker's filters live in the URL ---------- */
+  // Same rule as the assets list: the URL is the only source of truth, so leaving this page and
+  // coming back (Back, or a shared link) keeps the same filters, order and page.
+  const f = useListUrlState(['q', 'categoryId', 'roomId', 'status', 'page'])
+  useScrollRestore(location.pathname)
+
+  const search = f.get('q')
+  // The box keeps its own state (no lost caret); typing reaches the URL through a debounce.
+  const [q, setQ] = useState(search)
+  const dq = useDebouncedValue(q, 350)
+  useEffect(() => setQ(search), [search])
+  useEffect(() => {
+    if (dq !== search) f.set({ q: dq, page: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dq])
+
+  const categoryId = f.get('categoryId')
+  const roomId = f.get('roomId')
+  // `status` absent = the picker's usual "Available"; `ALL` = any status (the API then gets no status).
+  const statusParam = f.get('status')
+  const status = statusParam || 'AVAILABLE'
+  const apiStatus = statusParam === 'ALL' ? undefined : status
+  const page = Math.max(1, Number(f.get('page')) || 1)
+
+  /** Any filter change goes back to page 1 in the SAME set() call; empty values leave the URL. */
+  const setFilter = (patch: Record<string, string>) => f.set({ ...patch, page: null })
 
   const categories = useCategories()
   const rooms = useRooms()
-  const list = useAssets({ q: search || undefined, categoryId: categoryId || undefined, roomId: roomId || undefined, status: status || undefined, page, pageSize: PAGE_SIZE })
+  const list = useAssets({ q: search || undefined, categoryId: categoryId || undefined, roomId: roomId || undefined, status: apiStatus, page, pageSize: PAGE_SIZE })
 
   // The ids path stays as it was: one fetch per id, only for the ids the URL names.
   const idQueries = useAssetsByIds(ids)
@@ -128,8 +149,14 @@ export default function AssetLabelsPage() {
   }
 
   const goToSheet = () => {
-    // Keep the URL shareable / refresh-safe: the sheet state names exactly what is on it.
-    setSp(chosen.length ? { ids: chosen.map((a) => a.id).join(','), ...(copies > 1 ? { copies: String(copies) } : {}) } : {}, { replace: true })
+    // Keep the URL shareable / refresh-safe: the sheet state names exactly what is on it, and the
+    // picker's filters ride along so "Change selection" comes back to the same list.
+    const next = new URLSearchParams(sp)
+    if (chosen.length) next.set('ids', chosen.map((a) => a.id).join(','))
+    else next.delete('ids')
+    if (copies > 1) next.set('copies', String(copies))
+    else next.delete('copies')
+    setSp(next, { replace: true })
     setMode('sheet')
   }
 
@@ -180,33 +207,34 @@ export default function AssetLabelsPage() {
                 onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
-                    setSearch(q.trim())
-                    setPage(1)
+                    setQ(q.trim())
+                    setFilter({ q: q.trim() })
                   }
                 }}
               />
             </Field>
             <Field label={t('common:category')}>
-              <Select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setPage(1) }} aria-label={t('common:category')}>
+              <Select value={categoryId} onChange={(e) => setFilter({ categoryId: e.target.value })} aria-label={t('common:category')}>
                 <option value="">{t('labels.anyCategory')}</option>
                 {(categories.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
             </Field>
             <Field label={t('common:room')}>
-              <Select value={roomId} onChange={(e) => { setRoomId(e.target.value); setPage(1) }} aria-label={t('common:room')}>
+              <Select value={roomId} onChange={(e) => setFilter({ roomId: e.target.value })} aria-label={t('common:room')}>
                 <option value="">{t('labels.anyRoom')}</option>
                 {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id} dir="ltr">{r.code}</option>)}
               </Select>
             </Field>
             <Field label={t('common:status')}>
-              <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} aria-label={t('common:status')}>
+              {/* '' = any status (kept as `status=ALL` in the URL, never sent to the API). */}
+              <Select value={statusParam === 'ALL' ? '' : status} onChange={(e) => setFilter({ status: e.target.value || 'ALL' })} aria-label={t('common:status')}>
                 <option value="">{t('labels.anyStatus')}</option>
                 {PICKER_STATUSES.map((s) => <option key={s} value={s}>{enumLabel(t, 'status', s)}</option>)}
               </Select>
             </Field>
             <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
-              <Button variant="secondary" size="sm" onClick={() => setSearch(q.trim())}>{t('labels.applySearch')}</Button>
-              <Button variant="secondary" size="sm" onClick={() => { setQ(''); setSearch(''); setCategoryId(''); setRoomId(''); setStatus('AVAILABLE'); setPage(1) }}>{t('labels.reset')}</Button>
+              <Button variant="secondary" size="sm" onClick={() => { setQ(q.trim()); setFilter({ q: q.trim() }) }}>{t('labels.applySearch')}</Button>
+              <Button variant="secondary" size="sm" onClick={() => { setQ(''); f.clear() }}>{t('labels.reset')}</Button>
               <span className="ms-auto text-xs text-slate-500">{t('labels.match', { count: list.data?.total ?? 0 })}</span>
             </div>
           </div>
@@ -251,9 +279,9 @@ export default function AssetLabelsPage() {
                 </ul>
                 {totalPages > 1 && (
                   <div className="flex items-center justify-between border-t border-slate-200 px-4 py-2 text-sm">
-                    <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}><ChevronLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:previous')}</Button>
+                    <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => f.set({ page: page - 1 > 1 ? page - 1 : null })}><ChevronLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:previous')}</Button>
                     <span className="text-slate-500">{t('common:pageOf', { page, pages: totalPages })}</span>
-                    <Button variant="secondary" size="sm" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)}>{t('common:next')} <ChevronRight className="h-4 w-4 rtl:rotate-180" /></Button>
+                    <Button variant="secondary" size="sm" disabled={page >= totalPages} onClick={() => f.set({ page: page + 1 })}>{t('common:next')} <ChevronRight className="h-4 w-4 rtl:rotate-180" /></Button>
                   </div>
                 )}
               </>

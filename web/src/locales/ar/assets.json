@@ -31,7 +31,8 @@
     "colHolder": "الحائز",
     "colCreated": "تاريخ الإنشاء",
     "colView": "عرض",
-    "colImeiSerial": "IMEI / الرقم التسلسلي"
+    "colImeiSerial": "IMEI / الرقم التسلسلي",
+    "clearFilters": "مسح عوامل التصفية"
   },
   "delete": {
     "action": "أرشفة",

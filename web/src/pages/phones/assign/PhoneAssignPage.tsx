@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
@@ -7,7 +7,7 @@ import { api, errorText } from '@/api/client'
 import { useAccounts, useAsset, useAssets, useCategories, useCreatePhoneAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
 import type { Account, PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
 import { WA_VARIANTS } from '@/api/types'
-import { useDebounce } from '@/lib/useDebounce'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { conditionLabel, photoTypeLabel, waVariantLabel, type TFn } from '@/components/AssignmentLabels'
@@ -305,12 +305,22 @@ function PhonePicker({ draft, setDraft, errors }: {
   const { t } = useTranslation(['assignments', 'common'])
   const categories = useCategories()
   const phoneCat = categories.data?.find((c) => !c.parentId && /^phones$/i.test(c.name))
-  const [q, setQ] = useState('')
-  const dq = useDebounce(q)
+  /* Phase 18: the picker's search lives in the URL, so stepping away (e.g. to create an asset) and
+     coming back lands on the same list instead of resetting it. */
+  const f = useListUrlState(['q'])
+  const search = f.get('q')
+  const [q, setQ] = useState(search)
+  const dq = useDebouncedValue(q, 350)
+  useEffect(() => setQ(search), [search])
+  useEffect(() => {
+    if (dq !== search) f.set({ q: dq })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dq])
   const list = useAssets(
-    { q: dq || undefined, categoryId: phoneCat?.id, status: 'AVAILABLE', pageSize: 100 },
+    { q: search || undefined, categoryId: phoneCat?.id, status: 'AVAILABLE', pageSize: 100 },
     !!phoneCat,
   )
+
   const phones = list.data?.items ?? []
   const selected = phones.find((p) => p.id === draft.phoneAssetId)
 
@@ -422,7 +432,10 @@ function PhotoStep({ photos, setPhotos }: {
 /** FRONT/BACK/CONDITION → "Front" / "Arka" / "أمامي" (the photo type labels). */
 export default function PhoneAssignPage() {
   const { t } = useTranslation(['assignments', 'common'])
+  const location = useLocation()
   const nav = useNavigate()
+  // Same scroll position when the operator comes back to the phone picker.
+  useScrollRestore(location.pathname)
   const [step, setStep] = useState(0)
   const [draft, setDraft] = useState<WizardDraft>(emptyDraft)
   const [photos, setPhotos] = useState<PhotoPick[]>([])

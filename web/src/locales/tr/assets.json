@@ -27,7 +27,8 @@
     "colHolder": "Zimmetli kişi",
     "colCreated": "Kayıt tarihi",
     "colView": "Görüntüle",
-    "colImeiSerial": "IMEI / Seri no"
+    "colImeiSerial": "IMEI / Seri no",
+    "clearFilters": "Filtreleri temizle"
   },
   "delete": {
     "action": "Arşivle",

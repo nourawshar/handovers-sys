@@ -1,12 +1,12 @@
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Pencil, Printer, Search, Archive } from 'lucide-react'
+import { Plus, Pencil, Printer, Search, Archive, X } from 'lucide-react'
 import { useAssets, useCategories, useDeleteAsset, useEmployees } from '@/api/hooks'
 import { CONDITIONS, type Asset, type BulkEditResult } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
-import { useDebounce } from '@/lib/useDebounce'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import {
   Button, EmptyState, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap,
@@ -61,29 +61,39 @@ export default function AssetListPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const [sp, setSp] = useSearchParams()
+  /* ---------- Phase 18: one source of truth = the URL ---------- */
+  // Every filter, the sort key, the order and the page live in the URL, so opening an asset and
+  // pressing Back lands on the SAME filtered rows — and a filtered list can be bookmarked or shared.
+  const f = useListUrlState(['q', 'categoryId', 'condition', 'status', 'holderId', 'sort', 'order', 'page'])
+  useScrollRestore(location.pathname)
   const { sort, order, toggle } = useSort('createdAt', 'desc')
   const categories = useCategories()
   const employees = useEmployees({ pageSize: 100 })
 
-  const [q, setQ] = useState(sp.get('q') ?? '')
-  const dq = useDebounce(q)
-  const categoryId = sp.get('categoryId') ?? ''
-  const condition = sp.get('condition') ?? ''
-  const status = sp.get('status') ?? ''
-  const holderId = sp.get('holderId') ?? ''
-  const page = Number(sp.get('page') ?? 1)
-
-  const set = (patch: Record<string, string>) => {
-    const next = new URLSearchParams(sp)
-    for (const [k, v] of Object.entries(patch)) (v ? next.set(k, v) : next.delete(k))
-    if (!('page' in patch)) next.delete('page')
-    setSp(next, { replace: true })
-  }
+  const q = f.get('q')
+  // The search box keeps its own state so typing never loses the caret or a character; the URL is
+  // written through a 350 ms debounce.
+  const [qInput, setQInput] = useState(q)
+  const dq = useDebouncedValue(qInput, 350)
+  // Back, a shared link or "Clear filters" changes the URL → the box follows it.
+  useEffect(() => setQInput(q), [q])
   useEffect(() => {
-    if (dq !== (sp.get('q') ?? '')) set({ q: dq })
+    if (dq !== q) f.set({ q: dq, page: null })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dq])
+
+  const categoryId = f.get('categoryId')
+  const condition = f.get('condition')
+  const status = f.get('status')
+  const holderId = f.get('holderId')
+  const page = Math.max(1, Number(f.get('page')) || 1)
+
+  /** Any filter change goes back to page 1 in the SAME set() call; empty values leave the URL. */
+  const setFilter = (patch: Record<string, string>) => f.set({ ...patch, page: null })
+  const clearFilters = () => {
+    setQInput('')
+    f.clear()
+  }
 
   const isImei = /^\d{6,17}$/.test(dq)
   const list = useAssets(
@@ -205,32 +215,39 @@ export default function AssetListPage() {
       <div className="card mb-4 grid items-start gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative sm:col-span-2 lg:col-span-1">
           <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('list.searchPlaceholder')} className="ps-9" aria-label={t('list.searchAria')} />
+          <Input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={t('list.searchPlaceholder')} className="ps-9" aria-label={t('list.searchAria')} />
         </div>
         <SearchableSelect
           options={(categories.data ?? []).map((c) => ({ value: c.id, label: `${c.parentId ? '— ' : ''}${c.name}` }))}
           value={categoryId}
-          onChange={(v) => set({ categoryId: v })}
+          onChange={(v) => setFilter({ categoryId: v })}
           placeholder={t('list.categoriesPlaceholder')}
           selectPlaceholder={t('list.anyCategory')}
           notFound={t('common:notFound')}
         />
-        <Select value={condition} onChange={(e) => set({ condition: e.target.value })} aria-label={t('common:condition')}>
+        <Select value={condition} onChange={(e) => setFilter({ condition: e.target.value })} aria-label={t('common:condition')}>
           <option value="">{t('list.anyCondition')}</option>
           {CONDITIONS.map((c) => <option key={c} value={c}>{enumLabel(t, 'condition', c)}</option>)}
         </Select>
-        <Select value={status} onChange={(e) => set({ status: e.target.value })} aria-label={t('common:status')}>
+        <Select value={status} onChange={(e) => setFilter({ status: e.target.value })} aria-label={t('common:status')}>
           <option value="">{t('list.anyStatus')}</option>
           {ASSET_STATUSES.map((c) => <option key={c} value={c}>{enumLabel(t, 'status', c)}</option>)}
         </Select>
         <SearchableSelect
           options={(employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))}
           value={holderId}
-          onChange={(v) => set({ holderId: v })}
+          onChange={(v) => setFilter({ holderId: v })}
           placeholder={t('list.holdersPlaceholder')}
           selectPlaceholder={t('list.anyHolder')}
           notFound={t('common:notFound')}
         />
+        {f.dirty && (
+          <div className="sm:col-span-2 lg:col-span-5">
+            <Button variant="ghost" size="sm" onClick={clearFilters} className="text-slate-600">
+              <X className="h-4 w-4" /> {t('list.clearFilters')}
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="card overflow-hidden">
@@ -295,7 +312,7 @@ export default function AssetListPage() {
                 ))}
               </tbody>
             </TableWrap>
-            <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={(p) => set({ page: String(p) })} />
+            <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={(p) => f.set({ page: p > 1 ? p : null })} />
           </>
         )}
       </div>
