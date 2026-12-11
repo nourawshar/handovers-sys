@@ -2,7 +2,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, notFound, badRequest, conflict, keyed } = require('../utils/errors');
+const { asyncHandler, notFound, badRequest, conflict, forbidden, keyed } = require('../utils/errors');
 const { ERROR_KEYS: K } = require('../utils/errorKeys');
 const { validate } = require('../middleware/validate');
 const { requireCapability, roomScope } = require('../middleware/rbac');
@@ -10,7 +10,7 @@ const { paginationQuery, paginate, pageMeta } = require('../utils/pagination');
 const { audit } = require('../services/audit.service');
 const { upload, persistImages, removeFile } = require('../services/upload.service');
 const svc = require('../services/assignment.service');
-const { getUnreturned } = require('../services/return.service');
+const { getUnreturned, loadAssignment, applyReturn, assertReturnable } = require('../services/return.service');
 
 const router = express.Router();
 const read = requireCapability('assignments:read');
@@ -236,6 +236,12 @@ function assignedAtRange({ assignedFrom, assignedTo }) {
   return Object.keys(range).length ? { assignedAt: range } : null;
 }
 
+/** `assignedBefore` — strictly before that instant (exclusive, unlike assignedTo's inclusive end-of-day). Date-only
+ *  "2026-11-21" means before that day began (00:00 UTC). A DRAFT (no assignedAt) is in no range, as above. */
+function assignedBeforeWhere(value) {
+  return { assignedAt: { lt: new Date(value) } };
+}
+
 const listQuery = z.object({
   ...paginationQuery,
   type: assignmentType.optional(),
@@ -243,10 +249,15 @@ const listQuery = z.object({
   employeeId: z.uuid().optional(),
   workIdentityId: z.uuid().optional(),
   roomId: z.uuid().optional(),
+  /** Phase 16 — the employee's OWN department (the seat's department is not consulted: the filter answers
+   *  "what does this department hold", and the department on a row is the employee's). */
+  departmentTeamId: z.uuid().optional(),
   q: z.string().trim().max(100).optional(),
   /** Handed over on or after this date / through the end of this date (YYYY-MM-DD, or a full ISO timestamp). */
   assignedFrom: dateFilter.optional(),
   assignedTo: dateFilter.optional(),
+  /** Handed over strictly before this date (YYYY-MM-DD = before that day, UTC) — the exclusive twin of assignedTo. */
+  assignedBefore: dateFilter.optional(),
   ...sortQuery,
 });
 
@@ -279,6 +290,15 @@ async function withReturnRecord(rows) {
   }));
 }
 
+/** Phase 16 — a list row's employee carries `department {id,name}` (the employee's own department), the same shape the
+ *  detail returns (`presentAssignment`), so the UI can show / filter it without a second request. */
+function withDepartment(row) {
+  const { employee, ...rest } = row;
+  if (!employee) return row;
+  const { departmentTeam, ...who } = employee;
+  return { ...rest, employee: { ...who, department: departmentTeam ?? null } };
+}
+
 // GET /api/v1/assignments — list/filter (paginated, contract §7.1)
 router.get(
   '/',
@@ -293,8 +313,10 @@ router.get(
     if (f.employeeId) and.push({ employeeId: f.employeeId });
     if (f.workIdentityId) and.push({ workIdentityId: f.workIdentityId });
     if (f.roomId) and.push(svc.assignmentRoomWhere({ id: f.roomId })); // same seat-else-employee rule as the scope
+    if (f.departmentTeamId) and.push({ employee: { departmentTeamId: f.departmentTeamId } }); // the employee's OWN department
     const assignedAt = assignedAtRange(f);
     if (assignedAt) and.push(assignedAt);
+    if (f.assignedBefore) and.push(assignedBeforeWhere(f.assignedBefore));
     if (f.q)
       and.push({
         OR: [
@@ -318,7 +340,7 @@ router.get(
           id: true, assignmentCode: true, type: true, status: true,
           employeeId: true, workIdentityId: true, assetId: true,
           assignedAt: true, expectedReturnAt: true, returnedAt: true, createdById: true,
-          employee: { select: { id: true, fullName: true } },
+          employee: { select: { id: true, fullName: true, departmentTeam: { select: { id: true, name: true } } } },
           workIdentity: { select: { id: true, name: true } },
           asset: { select: { id: true, code: true, name: true, phoneDetail: { select: { make: true, model: true } } } },
           returnRecords: returnSummarySelect,
@@ -326,7 +348,89 @@ router.get(
         ...paginate(f),
       }),
     ]);
-    res.json({ data: await withReturnRecord(rows), meta: pageMeta(f, total) });
+    res.json({ data: (await withReturnRecord(rows)).map(withDepartment), meta: pageMeta(f, total) });
+  }),
+);
+
+/**
+ * Phase 16 — bulk return. An ACTIVE assignment is never deleted in place; it is RETURNED first (owner decision):
+ * assets go back to AVAILABLE, the items are marked returned, bound accounts unbind and the record stays.
+ *
+ * Every id goes through the EXISTING return flow (`applyReturn` — the same engine `POST /:id/return` uses) with the
+ * defaults the UI uses when nothing is chosen: no `returnState` (every omitted comparable field means "unchanged", so
+ * nothing is reported as lost), no notes, and — when no `returnCondition` is given — each asset keeps its current
+ * condition (`releaseAssets` falls back to it), so no condition is written back.
+ *
+ * One id can never abort the others: an unknown id, an id outside the caller's room scope and a non-ACTIVE assignment
+ * are `skipped` rows, and a failure inside the return flow of one id is caught and reported the same way.
+ */
+const BULK_RETURN_ROLES = ['ADMIN', 'MANAGER', 'TEAM_LEADER'];
+/** ADMIN / MANAGER / TEAM_LEADER may hand back (TEAM_LEADER: own room, enforced below). CALL_CENTER_MANAGER stays
+ *  read-only, and the RBAC matrix has no capability for "may return", so the route names its roles explicitly. */
+const mayBulkReturn = (req, res, next) => (BULK_RETURN_ROLES.includes(req.user?.role) ? next() : next(forbidden()));
+
+const bulkReturnBody = z
+  .object({
+    ids: z.array(z.uuid()).min(1).max(100),
+    /** Condition the PRIMARY asset comes back in. Absent = the asset's current condition (unchanged). */
+    returnCondition: condition.nullish(),
+  })
+  .strict();
+
+router.post(
+  '/bulk/return',
+  mayBulkReturn,
+  validate({ body: bulkReturnBody }),
+  asyncHandler(async (req, res) => {
+    const { ids, returnCondition } = req.body;
+    const scope = roomScope(req.user);
+
+    // Existence / code / status of every id in one read, plus the room rule (the very `scoped()` of the list and the
+    // detail guard) in a second: an id the caller may not reach is a `skipped` row with reason `forbidden`, never a 500.
+    const rows = await prisma.assignment.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, assignmentCode: true, status: true },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const inScope = scope
+      ? new Set((await prisma.assignment.findMany({ where: { id: { in: ids }, ...scoped(scope) }, select: { id: true } })).map((r) => r.id))
+      : new Set(byId.keys());
+
+    const returned = [];
+    const skipped = [];
+    for (const id of ids) {
+      const row = byId.get(id);
+      if (!row) {
+        skipped.push({ id, code: null, reason: 'not found' });
+        continue;
+      }
+      if (!inScope.has(id)) {
+        skipped.push({ id, code: row.assignmentCode, reason: 'forbidden' });
+        continue;
+      }
+      if (row.status !== 'ACTIVE') {
+        skipped.push({ id, code: row.assignmentCode, reason: 'not active' });
+        continue;
+      }
+      try {
+        const assignment = await loadAssignment(id);
+        assertReturnable(assignment); // fresh status: 409 when it was returned between the read above and now
+        await applyReturn(assignment, { returnCondition: returnCondition ?? null, returnNotes: null, returnState: null, itemConditions: null }, req.user);
+        returned.push(assignment.assignmentCode);
+        await audit(req, 'assignment.bulkReturn', 'Assignment', id, { assignmentCode: assignment.assignmentCode });
+      } catch (e) {
+        skipped.push({ id, code: row.assignmentCode, reason: e.message || 'return failed' });
+      }
+    }
+
+    // One summary row with the ids and the counts, next to the per-assignment rows above.
+    await audit(req, 'assignment.bulkReturn.summary', 'Assignment', null, {
+      ids,
+      requested: ids.length,
+      returned: returned.length,
+      skipped: skipped.map(({ id, reason }) => ({ id, reason })),
+    });
+    res.json({ data: { returned, skipped } });
   }),
 );
 

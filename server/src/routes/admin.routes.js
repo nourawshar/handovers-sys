@@ -28,11 +28,22 @@
  * Apply re-evaluates everything inside its transaction (there is no preview token to expire) and returns the REAL
  * deleted count. It writes one audit row carrying the filter and the counts, and removes the files of every photo
  * that belonged to a deleted row.
+ *
+ * Phase 16 BE-16B — keep-list mode (docs/PHASE_16_CLEANUP.md §3). `preview` and `apply` accept an optional
+ * `keep: { departmentTeamIds, roomIds, employeeIds }` for `entity: 'assignments'` only. A row that matches the
+ * filters but whose employee is in one of those departments, whose room (the seat room, else the employee's own
+ * room) is one of those rooms, or who is one of those employees is reported in a separate `kept[]` list with a
+ * human reason (`kept by department "HR"`) — never in `blocked`, and apply never deletes it. A hard guardrail
+ * still wins: an ACTIVE row stays `blocked`, not `kept`. The preview also answers `activeCandidates` — the ACTIVE
+ * assignments matching the same filters, whatever the status filter says — plus an `activeHint` key for the UI's
+ * "return them first" sentence. Without `keep` the answer is unchanged apart from those additive fields
+ * (`kept: []`). Apply writes its audit row only when something was actually deleted: a purge that removed
+ * nothing is not history worth logging.
  */
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, forbidden } = require('../utils/errors');
+const { asyncHandler, badRequest, forbidden } = require('../utils/errors');
 const { validate } = require('../middleware/validate');
 const { removeFile } = require('../services/upload.service');
 
@@ -48,7 +59,10 @@ router.use(adminOnly);
 const PURGABLE_ASSIGNMENT_STATUSES = ['RETURNED', 'CLOSED'];
 const PURGABLE_ASSET_STATUSES = ['AVAILABLE', 'DISPOSED'];
 const BLOCKED_LIMIT = 50; // the preview details the first 50; blockedTotal carries the real number
+const KEPT_LIMIT = 50; // the kept list is detailed the same way; keptTotal carries the real number
 const SAMPLE_LIMIT = 10;
+const KEEP_LIMIT = 200; // ids per keep list — the pickers are pages, not the whole table
+const ACTIVE_HINT_KEY = 'purge.activeHint'; // the UI's translation key (bulk namespace) for the "return them first" hint
 const TX_OPTS = { timeout: 60000, maxWait: 10000 };
 
 const isoDate = z.string().trim().refine((v) => !Number.isNaN(Date.parse(v)), 'olderThan must be an ISO date');
@@ -81,9 +95,36 @@ const assetFilter = z
   })
   .strict();
 
+/**
+ * The keep-list (Phase 16 §3). Ids only: the labels the `kept` reasons print are loaded from the database, so
+ * an id that no longer exists is refused (`resolveKeep`) instead of silently protecting nothing.
+ */
+const keepBlock = z
+  .object({
+    departmentTeamIds: z.array(z.uuid()).max(KEEP_LIMIT).optional(),
+    roomIds: z.array(z.uuid()).max(KEEP_LIMIT).optional(),
+    employeeIds: z.array(z.uuid()).max(KEEP_LIMIT).optional(),
+  })
+  .strict();
+
+/**
+ * `keep` names people; assets have no department/employee of their own. A block that names nothing is a harmless
+ * no-op (a shared UI state object may send it in delete mode); one that names something is refused, not guessed.
+ */
+const keepOnAssets = z
+  .object({
+    departmentTeamIds: z.array(z.uuid()).max(KEEP_LIMIT).optional(),
+    roomIds: z.array(z.uuid()).max(KEEP_LIMIT).optional(),
+    employeeIds: z.array(z.uuid()).max(KEEP_LIMIT).optional(),
+  })
+  .strict()
+  .refine((k) => ![k.departmentTeamIds, k.roomIds, k.employeeIds].some((ids) => ids && ids.length > 0), {
+    error: 'keep is only available for entity "assignments" — departments, rooms and employees name people, not assets',
+  });
+
 const previewBody = z.discriminatedUnion('entity', [
-  z.object({ entity: z.literal('assignments'), filter: assignmentFilter.default({}) }).strict(),
-  z.object({ entity: z.literal('assets'), filter: assetFilter.default({}) }).strict(),
+  z.object({ entity: z.literal('assignments'), filter: assignmentFilter.default({}), keep: keepBlock.nullish() }).strict(),
+  z.object({ entity: z.literal('assets'), filter: assetFilter.default({}), keep: keepOnAssets.nullish() }).strict(),
 ]);
 
 const applyBody = z.discriminatedUnion('entity', [
@@ -91,6 +132,7 @@ const applyBody = z.discriminatedUnion('entity', [
     .object({
       entity: z.literal('assignments'),
       filter: assignmentFilter.default({}),
+      keep: keepBlock.nullish(),
       confirm: z.literal('DELETE', { error: 'Type DELETE (exactly) to confirm a purge' }),
     })
     .strict(),
@@ -98,6 +140,7 @@ const applyBody = z.discriminatedUnion('entity', [
     .object({
       entity: z.literal('assets'),
       filter: assetFilter.default({}),
+      keep: keepOnAssets.nullish(),
       confirm: z.literal('DELETE', { error: 'Type DELETE (exactly) to confirm a purge' }),
     })
     .strict(),
@@ -119,43 +162,114 @@ function assignmentOlderThanWhere(olderThan) {
   };
 }
 
-/** Candidate / blocked split for `entity: 'assignments'`. `db` is prisma or the running transaction client. */
-async function evaluateAssignments(db, filter) {
+/**
+ * Load the keep-list ids with the labels their reasons print. Every id must exist: the operator named something
+ * to protect, and silently protecting nothing because of a stale id would be the dangerous answer.
+ */
+async function resolveKeep(db, keep) {
+  if (!keep) return null;
+  const unique = (ids) => [...new Set(ids ?? [])];
+  const departmentTeamIds = unique(keep.departmentTeamIds);
+  const roomIds = unique(keep.roomIds);
+  const employeeIds = unique(keep.employeeIds);
+  const [departments, rooms, employees] = await Promise.all([
+    departmentTeamIds.length ? db.departmentTeam.findMany({ where: { id: { in: departmentTeamIds } }, select: { id: true, name: true } }) : [],
+    roomIds.length ? db.room.findMany({ where: { id: { in: roomIds } }, select: { id: true, code: true } }) : [],
+    employeeIds.length ? db.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, fullName: true } }) : [],
+  ]);
+  const assertAllFound = (what, wanted, found) => {
+    const known = new Set(found.map((r) => r.id));
+    const gone = wanted.filter((id) => !known.has(id));
+    if (gone.length) throw badRequest(`Keep list names ${what} ids that do not exist: ${gone.join(', ')}`);
+  };
+  assertAllFound('department', departmentTeamIds, departments);
+  assertAllFound('room', roomIds, rooms);
+  assertAllFound('employee', employeeIds, employees);
+  return {
+    departments: new Map(departments.map((d) => [d.id, d.name])),
+    rooms: new Map(rooms.map((r) => [r.id, r.code])),
+    employees: new Map(employees.map((e) => [e.id, e.fullName])),
+  };
+}
+
+/**
+ * Why the keep-list protects this matching row, or null. When several rules match, the widest reason wins —
+ * department, then room, then the person — the order §3 reads them in, so the UI sentence is stable.
+ * The purge filter's own `roomId` keeps its Phase 15 meaning (the employee's room); only the keep-list uses the
+ * seat-else-employee rule §3 specifies.
+ */
+function keepReason(row, keepIndex) {
+  if (!keepIndex) return null;
+  if (keepIndex.departments.has(row.employee.departmentTeamId))
+    return `kept by department "${keepIndex.departments.get(row.employee.departmentTeamId)}"`;
+  // seat-else-employee: the assignment's seat room wins; only a seatless row falls back to the employee's room.
+  const roomId = row.workIdentity ? row.workIdentity.roomId : row.employee.roomId;
+  if (roomId && keepIndex.rooms.has(roomId)) return `kept by room "${keepIndex.rooms.get(roomId)}"`;
+  if (keepIndex.employees.has(row.employeeId)) return `kept by employee "${keepIndex.employees.get(row.employeeId)}"`;
+  return null;
+}
+
+/** Candidate / blocked / kept split for `entity: 'assignments'`. `db` is prisma or the running transaction client. */
+async function evaluateAssignments(db, filter, keep) {
   const and = [];
   const older = assignmentOlderThanWhere(filter.olderThan);
   if (older) and.push(older);
   if (filter.roomId) and.push({ employee: { roomId: filter.roomId } });
   if (filter.departmentTeamId) and.push({ employee: { departmentTeamId: filter.departmentTeamId } });
 
-  const [rows, boundAccounts] = await Promise.all([
+  const [rows, boundAccounts, keepIndex] = await Promise.all([
     db.assignment.findMany({
       where: { AND: and },
-      select: { id: true, assignmentCode: true, status: true, assignedAt: true, returnedAt: true, createdAt: true },
+      select: {
+        id: true,
+        assignmentCode: true,
+        status: true,
+        assignedAt: true,
+        returnedAt: true,
+        createdAt: true,
+        employeeId: true,
+        employee: { select: { id: true, fullName: true, departmentTeamId: true, roomId: true } },
+        workIdentity: { select: { roomId: true } },
+      },
     }),
     db.account.findMany({ where: { currentAssignmentId: { not: null } }, select: { identifier: true, currentAssignmentId: true } }),
+    resolveKeep(db, keep),
   ]);
   const accountByAssignment = new Map(boundAccounts.map((a) => [a.currentAssignmentId, a.identifier]));
   const statuses = filter.status?.length ? filter.status : null;
 
   const candidates = [];
   const blocked = [];
+  const kept = [];
+  let activeCandidates = 0;
   for (const row of rows) {
+    // The hint counts ACTIVE rows matching the same filters, whatever the status filter says: a status can never
+    // list ACTIVE, so the only useful reading is "these filters also cover N live handovers — return them first".
+    if (row.status === 'ACTIVE') activeCandidates += 1;
+
     const account = accountByAssignment.get(row.id);
     let reason = null;
     if (row.status === 'ACTIVE' || row.status === 'DRAFT')
       reason = `Assignment is ${row.status} — ACTIVE and DRAFT assignments can never be purged`;
     else if (account) reason = `Account "${account}" is still bound to it (deleting would unbind a kept account)`;
 
+    // A hard guardrail is reported as blocked, never as kept: the row could not be deleted whatever the keep-list says.
     if (reason) {
       blocked.push({ id: row.id, label: row.assignmentCode, status: row.status, reason });
       continue;
     }
     if (statuses && !statuses.includes(row.status)) continue;
+    const protectedBy = keepReason(row, keepIndex);
+    if (protectedBy) {
+      kept.push({ id: row.id, label: row.assignmentCode, status: row.status, reason: protectedBy });
+      continue;
+    }
     candidates.push({ id: row.id, label: row.assignmentCode, status: row.status, at: row.returnedAt ?? row.assignedAt ?? row.createdAt });
   }
   candidates.sort((a, b) => a.at - b.at || a.label.localeCompare(b.label));
   blocked.sort((a, b) => a.label.localeCompare(b.label));
-  return { candidates, blocked };
+  kept.sort((a, b) => a.label.localeCompare(b.label));
+  return { candidates, blocked, kept, activeCandidates };
 }
 
 /** Candidate / blocked split for `entity: 'assets'`. */
@@ -173,7 +287,9 @@ async function evaluateAssets(db, filter) {
     where: { AND: and },
     select: { id: true, code: true, name: true, status: true, createdAt: true },
   });
-  if (!rows.length) return { candidates: [], blocked: [] };
+  // Assets have no keep-list (there is no department/employee that belongs to an asset itself) and no ACTIVE
+  // assignments of their own; the shared answer shape still carries the empty lists so one client reads both.
+  if (!rows.length) return { candidates: [], blocked: [], kept: [], activeCandidates: 0 };
 
   const ids = rows.map((r) => r.id);
   const idSet = new Set(ids);
@@ -259,20 +375,21 @@ async function evaluateAssets(db, filter) {
   }
   candidates.sort((a, b) => a.at - b.at || a.label.localeCompare(b.label));
   blocked.sort((a, b) => a.label.localeCompare(b.label));
-  return { candidates, blocked };
+  return { candidates, blocked, kept: [], activeCandidates: 0 };
 }
 
-const evaluate = (db, entity, filter) => (entity === 'assignments' ? evaluateAssignments(db, filter) : evaluateAssets(db, filter));
+const evaluate = (db, entity, filter, keep) =>
+  entity === 'assignments' ? evaluateAssignments(db, filter, keep) : evaluateAssets(db, filter);
 
 /** One audit row for the whole purge: the filter and the counts (never the ids of thousands of rows). */
-function writeAudit(db, req, entity, filter, deleted, blocked) {
+function writeAudit(db, req, entity, filter, counts, keep) {
   return db.auditLog.create({
     data: {
       actorId: req.user?.id ?? null,
       action: 'admin.purge',
       targetType: entity === 'assignments' ? 'Assignment' : 'Asset',
       targetId: null,
-      meta: { entity, filter, deleted, blocked },
+      meta: { entity, filter, ...(keep ? { keep } : {}), ...counts },
       ip: req.ip,
     },
   });
@@ -284,15 +401,20 @@ router.post(
   '/purge/preview',
   validate({ body: previewBody }),
   asyncHandler(async (req, res) => {
-    const { entity, filter } = req.body;
-    const { candidates, blocked } = await evaluate(prisma, entity, filter);
+    const { entity, filter, keep } = req.body;
+    const { candidates, blocked, kept, activeCandidates } = await evaluate(prisma, entity, filter, keep);
     res.json({
       data: {
         entity,
         willDelete: candidates.length,
         blockedTotal: blocked.length,
         blocked: blocked.slice(0, BLOCKED_LIMIT),
+        keptTotal: kept.length,
+        kept: kept.slice(0, KEPT_LIMIT),
         sample: candidates.slice(0, SAMPLE_LIMIT).map((c) => c.label),
+        activeCandidates,
+        // The UI owns the sentence; this is its translation key (bulk namespace) plus the count to interpolate.
+        activeHint: { key: ACTIVE_HINT_KEY, params: { count: activeCandidates } },
       },
     });
   }),
@@ -304,10 +426,10 @@ router.post(
   '/purge/apply',
   validate({ body: applyBody }),
   asyncHandler(async (req, res) => {
-    const { entity, filter } = req.body;
+    const { entity, filter, keep } = req.body;
 
     const result = await prisma.$transaction(async (tx) => {
-      const { candidates, blocked } = await evaluate(tx, entity, filter);
+      const { candidates, blocked, kept } = await evaluate(tx, entity, filter, keep);
       const ids = candidates.map((c) => c.id);
       let deleted = 0;
       let photoPaths = [];
@@ -327,12 +449,14 @@ router.post(
         }
       }
 
-      await writeAudit(tx, req, entity, filter, deleted, blocked.length);
-      return { deleted, blocked: blocked.length, photoPaths };
+      // A purge that removed nothing is not history worth logging (Phase 16): a filter that only hit kept rows
+      // must leave the audit trail exactly as it was.
+      if (deleted > 0) await writeAudit(tx, req, entity, filter, { deleted, blocked: blocked.length, kept: kept.length }, keep);
+      return { deleted, blocked: blocked.length, kept: kept.length, photoPaths };
     }, TX_OPTS);
 
     await Promise.all(result.photoPaths.map((p) => removeFile(p))); // files never belong to the transaction
-    res.json({ data: { entity, deleted: result.deleted, blocked: result.blocked } });
+    res.json({ data: { entity, deleted: result.deleted, blocked: result.blocked, kept: result.kept } });
   }),
 );
 
