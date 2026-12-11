@@ -746,39 +746,150 @@ function phoneAssetIds({ phoneAssetId, sim1AssetId, sim2AssetId, chargerCableAss
   return ids;
 }
 
-/** Create a draft assignment (not yet active).
- * @param {Object} body - The request body
- * @returns {Promise<Object>} The created assignment
+/** Create a draft assignment (contract §7.3) and reserve its PRIMARY asset.
+ *
+ * Prisma is used in its UNCHECKED (scalar-FK) input shape throughout: every relation is named by its
+ * `*Id` scalar (`employeeId`, `workIdentityId`, `assetId`, `createdById`, and `assignmentId` on the
+ * reserved item). Passing a relation (`employee: { connect: … }`), a nested write, or an unknown key
+ * makes Prisma switch to the checked input shape, where `employee`, `asset` and `createdBy` are all
+ * required — the "Argument employee is missing" 500 this fixes (the old code passed the non-existent
+ * `phoneAssetId` key, which pushed the whole create into the checked shape).
+ *
+ * The draft reserves the asset through an ACTIVE AssignmentItem (§8): while the draft exists the asset
+ * cannot be handed to anyone else — assertAssetsFree() sees this assignment's item and every other
+ * caller is refused with the usual 409. The item is recorded in the asset's CURRENT condition (Phase 8
+ * R4: never a hard-coded default), which is the condition it will be handed over in on activation.
+ *
+ * Photos are not written here: a client uploads them afterwards through `POST /assignments/:id/photos`,
+ * which stores each Photo with its own `assignmentId` scalar — no nested photo write in this create.
+ *
+ * @param {{ type: string, employeeId: string, workIdentityId?: string|null, assetId: string, expectedReturnAt?: string|null, notes?: string|null }} body
+ * @returns {Promise<Object>} the DRAFT assignment row
  */
 async function createDraft(body, userId) {
-  const code = await nextAssignmentCode();
-  const now = new Date();
-  const expReturn = new Date(now.getTime() + DEFAULT_RETURN_MONTHS * 30 * 24 * 3600 * 1000);
-  return prisma.assignment.create({
-    data: {
-      assignmentCode: code,
-      type: 'PHONE',
-      employeeId: body.employeeId,
-      phoneAssetId: body.phoneAssetId,
-      status: 'DRAFT',
-      assignedAt: now,
-      expectedReturnAt: expReturn,
-      notes: body.notes ?? null,
-      createdById: userId,
-    },
+  const { type, employeeId, workIdentityId, assetId, expectedReturnAt, notes } = body;
+  return prisma.$transaction(async (tx) => {
+    // The PRIMARY asset must exist (400 naming the field, never a raw FK 409) and be free right now.
+    const asset = await tx.asset.findUnique({ where: { id: assetId }, select: { id: true, condition: true } });
+    if (!asset) throw keyed.badRequest(K.fieldDoesNotExist, { field: 'assetId' });
+    await assertAssetsFree([assetId], tx);
+
+    const code = await nextAssignmentCode(tx);
+    const assignment = await tx.assignment.create({
+      data: {
+        assignmentCode: code,
+        type,
+        employeeId,
+        workIdentityId: workIdentityId ?? null,
+        assetId,
+        status: 'DRAFT',
+        // A DRAFT has no assignedAt yet (it is set on activation); only the optional due date is kept.
+        expectedReturnAt: expectedReturnAt ? new Date(expectedReturnAt) : null,
+        notes: notes ?? null,
+        createdById: userId,
+      },
+    });
+
+    // Reserve the primary asset (§8). Written as its own create with the `assignmentId` scalar so the
+    // assignment create above stays in the unchecked shape (a nested `items: { create: … }` would force
+    // the checked shape and demand `employee` / `asset` / `createdBy` connects).
+    await tx.assignmentItem.create({
+      data: { assignmentId: assignment.id, assetId, role: 'PRIMARY', conditionAtHandover: asset.condition, isActive: true },
+    });
+    return assignment;
   });
 }
 
-/** Activate a draft assignment.
- * @param {string} assignmentId - The assignment ID
- * @param {string} userId - The user ID
- * @returns {Promise<Object>} The activated assignment
+/** Activate a DRAFT assignment (contract §7.4): DRAFT → ACTIVE in one transaction.
+ *
+ * Called as `activate(tx, assignmentId, opts)` — the route hands in its client. When that client is the
+ * root PrismaClient (`activate(prisma, …)`, what the route does) the whole activation is wrapped in one
+ * interactive transaction; inside a transaction the given `tx` is used as-is.
+ *
+ * Steps, all-or-nothing:
+ *  - re-read the row inside the transaction and claim the DRAFT state (a concurrent activation loses here
+ *    with the same 409 the route's fast path sends);
+ *  - require a PRIMARY item (and, for PHONE, the phoneDetail — a phone draft cannot be completed through
+ *    this route, the phone wizard submits atomically);
+ *  - re-check that every involved asset is still free, EXCLUDING this assignment's own DRAFT reservation;
+ *  - flip the assets to ASSIGNED + holder + the seat's room (compare-and-swap, so a lost race is a 409);
+ *  - bind the accounts and append one ASSIGNED handover snapshot per item (BE-19).
+ *
+ * @param {import('@prisma/client').PrismaClient|import('@prisma/client').Prisma.TransactionClient} tx
+ * @param {string} assignmentId
+ * @param {{ employeeId?: string, workIdentityId?: string|null, accountIds?: string[], phoneDetail?: Object|null, notes?: string|null, userId?: string }} [opts]
+ * @returns {Promise<{ assignment: Object, items: Array, snapshot: Object }>}
  */
-async function activate(assignmentId, userId) {
-  return prisma.assignment.update({
+async function activate(tx, assignmentId, opts = {}) {
+  // The route passes the root client: run the whole activation in one transaction so a failure halfway
+  // leaves the draft exactly as it was.
+  if (tx === prisma) return prisma.$transaction((inner) => activate(inner, assignmentId, opts));
+
+  const { employeeId, workIdentityId, accountIds = [], phoneDetail = null, notes, userId } = opts;
+  const assignment = await tx.assignment.findUnique({
     where: { id: assignmentId },
-    data: { status: 'ACTIVE', updatedAt: new Date() },
+    include: {
+      items: { select: { id: true, assetId: true, role: true, conditionAtHandover: true, isActive: true } },
+      phoneDetail: { select: { id: true } },
+    },
   });
+  if (!assignment) throw keyed.notFound(K.assignmentNotFound);
+  if (assignment.status !== 'DRAFT') throw keyed.conflict(K.assignmentNotDraft, { status: assignment.status });
+
+  const items = assignment.items ?? [];
+  if (!items.some((item) => item.role === 'PRIMARY')) {
+    throw badRequest('Assignment has no PRIMARY item — a draft must reserve its primary asset before it can be activated');
+  }
+  if (assignment.type === 'PHONE' && !assignment.phoneDetail) {
+    throw badRequest('A PHONE assignment needs its phoneDetail before it can be activated — submit it through POST /assignments/phone');
+  }
+
+  // Fresh asset ids, primary first: the row's own asset plus every reserved item (the route's copy of the
+  // list is a pre-transaction read and is deliberately not trusted here).
+  const assetIds = [...new Set([assignment.assetId, ...items.map((item) => item.assetId)])];
+  await assertAssetsFree(assetIds, tx, assignment.id);
+  await assertAccountsFree(accountIds, tx);
+
+  const now = new Date();
+  const expectedReturnAt = assignment.expectedReturnAt ?? new Date(now.getTime() + DEFAULT_RETURN_MONTHS * 30 * 24 * 3600 * 1000);
+  // Claim the DRAFT → ACTIVE transition atomically (the return flow's F-01 pattern): of two concurrent
+  // activations exactly one matches the DRAFT row, the loser writes nothing and gets the 409.
+  const claimed = await tx.assignment.updateMany({
+    where: { id: assignment.id, status: 'DRAFT' },
+    data: {
+      status: 'ACTIVE',
+      assignedAt: now,
+      expectedReturnAt,
+      ...(employeeId ? { employeeId } : {}),
+      ...(workIdentityId !== undefined ? { workIdentityId: workIdentityId ?? null } : {}),
+      ...(notes !== undefined ? { notes: notes ?? null } : {}),
+    },
+  });
+  if (claimed.count === 0) {
+    const current = await tx.assignment.findUnique({ where: { id: assignment.id }, select: { status: true } });
+    throw keyed.conflict(K.assignmentNotDraft, { status: current?.status ?? 'unknown' });
+  }
+  const updated = await tx.assignment.findUnique({ where: { id: assignment.id } });
+
+  // Hand the assets over: ASSIGNED + holder + the seat's room (compare-and-swap on the free state).
+  const seat = updated.workIdentityId
+    ? await tx.workIdentity.findUnique({ where: { id: updated.workIdentityId }, select: { roomId: true } })
+    : null;
+  await flipAssetsToAssigned(tx, assetIds, updated.employeeId, seat?.roomId);
+
+  // Bind the accounts the draft carried (phone drafts keep theirs on the phoneDetail).
+  if (accountIds.length) {
+    await tx.account.updateMany({ where: { id: { in: accountIds } }, data: { currentAssignmentId: assignment.id } });
+  }
+
+  // Handover snapshot timeline entry per item (BE-19): primary first, then every other reserved item.
+  const snapshot = buildSnapshot(updated, phoneDetail ?? null, items);
+  const actorId = userId ?? updated.createdById;
+  for (const item of items) {
+    await writeAssignedEntry(tx, updated, item.assetId, snapshot, actorId);
+  }
+
+  return { assignment: updated, items, snapshot };
 }
 
 /** CREATE + ACTIVATE a NON-phone assignment atomically in one transaction.

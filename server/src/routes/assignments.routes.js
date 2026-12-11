@@ -577,24 +577,21 @@ router.post(
   write,
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
-    const assignment = await loadScoped(req.params.id, req, {
-      items: { include: { asset: { select: { id: true, code: true, name: true } } } },
-      phoneDetail: true,
-    });
+    const assignment = await loadScoped(req.params.id, req, { phoneDetail: true });
     if (assignment.status !== 'DRAFT') throw keyed.conflict(K.assignmentNotDraft, { status: assignment.status });
 
-    const assetIds = assignment.items.map((i) => i.assetId);
     const accountIds = [];
     if (assignment.phoneDetail?.bitrixAccountId) accountIds.push(assignment.phoneDetail.bitrixAccountId);
 
+    // The service re-reads the draft and its reserved items inside the transaction (fresh state wins over
+    // this pre-read), so only the request-scoped facts travel with the call.
     const { assignment: updated } = await svc.activate(prisma, assignment.id, {
       employeeId: assignment.employeeId,
       workIdentityId: assignment.workIdentityId,
-      assetIds,
       accountIds,
       phoneDetail: assignment.phoneDetail,
-      items: assignment.items,
       notes: assignment.notes,
+      userId: req.user.id,
     });
     await audit(req, 'assignment.activate', 'Assignment', assignment.id, { assignmentCode: assignment.assignmentCode });
     res.json({ data: { id: updated.id, status: updated.status, assignedAt: updated.assignedAt, expectedReturnAt: updated.expectedReturnAt } });

@@ -664,3 +664,66 @@ test('F-20: category names are unique case-insensitively per level, code prefixe
   assert.equal((await patch(child.body.data.id, { parentId: null })).status, 409, 'moving a category to a level that already has its name');
   assert.equal((await patch(other.body.data.id, { codePrefix: free[3] })).status, 200);
 });
+
+/* ───────────────────── t_cc363ec6 — POST /assignments (DRAFT) ───────────────────── */
+
+test('t_cc363ec6: POST /assignments creates a DRAFT whose PRIMARY item reserves the asset, activate flips it, return closes it', async () => {
+  const { ayse } = await seed();
+  const admin = await as('admin');
+  const asset = await newAsset('Laptops', 'draft');
+  const assign = async (assetId) => post('/assignments', { type: 'LAPTOP', employeeId: ayse.id, assetId });
+
+  // 1) DRAFT. The row is written with scalar foreign keys (employeeId / assetId / createdById) and the PRIMARY
+  //    item is written separately with its `assignmentId` scalar: the Prisma create never mixes a relation with
+  //    scalar FKs, which is what used to make it demand `employee: { connect: … }` (the 500 this card fixes).
+  const draft = await assign(asset.id);
+  assert.equal(draft.status, 201, JSON.stringify(draft.body));
+  assert.equal(draft.body.data.status, 'DRAFT');
+  assert.equal(draft.body.data.assignedAt, null, 'a draft has no assignedAt yet');
+  assert.equal(draft.body.data.assetId, asset.id);
+  const primary = draft.body.data.items.find((i) => i.role === 'PRIMARY');
+  assert.equal(primary?.assetId, asset.id);
+  assert.equal(primary?.isActive, true);
+  assert.equal(primary?.conditionAtHandover, asset.condition, 'the reservation carries the asset current condition, not a hard-coded GOOD');
+
+  // Not held yet — but reserved: no other handover may take the asset while the draft exists.
+  assert.deepEqual(await dbAsset(asset.id), { status: 'AVAILABLE', currentHolderEmployeeId: null });
+  assert.equal((await assignGeneric({ employeeId: ayse.id, assetId: asset.id })).status, 409);
+  assert.equal((await assign(asset.id)).status, 409);
+
+  // 2) Activate: DRAFT → ACTIVE, asset ASSIGNED to the employee, handover snapshot written.
+  const act = await admin.req('POST', `/assignments/${draft.body.data.id}/activate`);
+  assert.equal(act.status, 200, JSON.stringify(act.body));
+  assert.equal(act.body.data.status, 'ACTIVE');
+  assert.ok(act.body.data.assignedAt);
+  assert.deepEqual(await dbAsset(asset.id), { status: 'ASSIGNED', currentHolderEmployeeId: ayse.id });
+  const detail = (await admin.req('GET', `/assignments/${draft.body.data.id}`)).body.data;
+  assert.ok(detail.timelineEntries.some((e) => e.eventType === 'ASSIGNED'), 'an ASSIGNED timeline snapshot is written');
+  assert.equal((await admin.req('POST', `/assignments/${draft.body.data.id}/activate`)).status, 409, 'activating twice is a 409');
+
+  // 3) Return: ACTIVE → RETURNED, asset free again, RETURNED timeline entry.
+  const back = await admin.req('POST', `/assignments/${draft.body.data.id}/return`, { body: {} });
+  assert.equal(back.status, 200, JSON.stringify(back.body));
+  assert.equal(back.body.data.status, 'RETURNED');
+  assert.deepEqual(await dbAsset(asset.id), { status: 'AVAILABLE', currentHolderEmployeeId: null });
+  assert.ok((await admin.req('GET', `/assignments/${draft.body.data.id}`)).body.data.timelineEntries.some((e) => e.eventType === 'RETURNED'));
+
+  // A DRAFT cannot be returned (the return flow only accepts ACTIVE), and it still reserves its asset.
+  const other = await newAsset('Laptops', 'draft return guard');
+  const draft2 = await assign(other.id);
+  assert.equal(draft2.status, 201, JSON.stringify(draft2.body));
+  assert.equal((await admin.req('POST', `/assignments/${draft2.body.data.id}/return`, { body: {} })).status, 409);
+  // …so activate + return it, leaving no reservation behind for the cleanup hook.
+  assert.equal((await admin.req('POST', `/assignments/${draft2.body.data.id}/activate`)).status, 200);
+  assert.equal((await admin.req('POST', `/assignments/${draft2.body.data.id}/return`, { body: {} })).status, 200);
+
+  // Two activations at once: exactly one wins, the loser gets a 409 and writes nothing twice.
+  const raced = await newAsset('Laptops', 'draft race');
+  const draft3 = await assign(raced.id);
+  const race = await Promise.all([
+    admin.req('POST', `/assignments/${draft3.body.data.id}/activate`),
+    admin.req('POST', `/assignments/${draft3.body.data.id}/activate`),
+  ]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 409], 'one activation wins the DRAFT → ACTIVE race');
+  assert.equal((await admin.req('POST', `/assignments/${draft3.body.data.id}/return`, { body: {} })).status, 200);
+});
