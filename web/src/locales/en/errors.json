@@ -42,6 +42,7 @@
 
   "assignmentNotDraft": "Assignment is not DRAFT (status: {{status}})",
   "assignmentNotActive": "Assignment is not ACTIVE (status: {{status}}) — only ACTIVE assignments can be returned",
+  "employeeHasActiveHandovers": "Return their handovers before marking them as left",
   "seatNameRequired": "This employee is in the Call Center — a seat name is required ({{employee}})",
   "workIdentityNameRequired": "workIdentity.name is required",
   "assetNotItemOfAssignment": "assetId must be an item of this assignment",

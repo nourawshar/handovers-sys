@@ -18,7 +18,7 @@
     "selectAllTitle": "Select all on this page",
     "selectRowAria": "Select {{code}} for label printing",
     "editAria": "Edit {{code}}",
-    "deleteAria": "Delete {{code}}",
+    "deleteAria": "Archive {{code}}",
     "selected_one": "{{count}} asset selected",
     "selected_other": "{{count}} assets selected",
     "printSelected": "Print labels ({{count}})",
@@ -30,12 +30,12 @@
     "colImeiSerial": "IMEI / Serial"
   },
   "delete": {
-    "confirm": "Delete \"{{name}}\" ({{code}})?\n\nIf it has assignment history it will be soft-disposed (status → {{status}}) so history is preserved. This cannot be undone.",
-    "softDeleted": "{{code}} had history and was soft-deleted (status → {{status}}).",
-    "permanentlyDeleted": "{{code}} was permanently deleted.",
-    "blocked": "Cannot delete {{code}} — it is part of an active assignment; return it first.",
-    "blockedDetail": "{{code}} is part of an active assignment; return it first before deleting.",
-    "failed": "Delete failed: {{message}}"
+    "action": "Archive",
+    "confirm": "Archive \"{{name}}\" ({{code}})?\n\nIt leaves the active list and its status becomes {{status}}. Its handover history, photos and account rows are kept — only Settings → Clean up old data removes records for good.",
+    "archived": "{{code}} has been archived (status → {{status}}). Its handover history, photos and account rows are kept.",
+    "blocked": "Cannot archive {{code}} — it is part of an active assignment; return it first.",
+    "blockedDetail": "{{code}} is part of an active assignment; return it first before archiving.",
+    "failed": "Archive failed: {{message}}"
   },
   "form": {
     "titleNew": "New asset",
@@ -187,6 +187,11 @@
     "sheetDetail": "({{columns}} × {{rows}} per sheet · {{width}} × {{height}} mm)",
     "copies": "Copies",
     "copiesAria": "Copies of each sticker",
+    "printMode": "Print mode",
+    "printModeA4": "A4 sheet",
+    "printModeSingle": "Single label / label printer",
+    "printModeHint": "Kept on this device (browser storage): a label printer is plugged into one PC. \"A4 sheet\" prints the saved grid; \"Single label\" prints one sticker per page at the design's own size.",
+    "singleRun": "one sticker per page · {{width}} × {{height}} mm",
     "loadingAssets": "Loading assets…",
     "missing_one": "{{missing}} of the {{count}} selected id could not be loaded (deleted, or not in your rooms) — that sticker was skipped.",
     "missing_other": "{{missing}} of the {{count}} selected ids could not be loaded (deleted, or not in your rooms) — those stickers were skipped.",

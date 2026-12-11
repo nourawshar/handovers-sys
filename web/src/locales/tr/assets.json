@@ -18,7 +18,7 @@
     "selectAllTitle": "Bu sayfadakilerin tümünü seç",
     "selectRowAria": "{{code}} etiket yazdırmak için seç",
     "editAria": "{{code}} düzenle",
-    "deleteAria": "{{code}} sil",
+    "deleteAria": "{{code}} arşivle",
     "selected_one": "{{count}} demirbaş seçildi",
     "selected_other": "{{count}} demirbaş seçildi",
     "printSelected": "Etiket yazdır ({{count}})",
@@ -30,12 +30,12 @@
     "colImeiSerial": "IMEI / Seri no"
   },
   "delete": {
-    "confirm": "\"{{name}}\" ({{code}}) silinsin mi?\n\nZimmet geçmişi varsa kayıt tamamen silinmez; geçmişin korunması için durumu «{{status}}» olur. Bu işlem geri alınamaz.",
-    "softDeleted": "{{code}} kaydının geçmişi vardı; silinmedi, durumu «{{status}}» yapıldı.",
-    "permanentlyDeleted": "{{code}} kalıcı olarak silindi.",
-    "blocked": "{{code}} silinemiyor — etkin bir zimmetin parçası; önce iade alın.",
-    "blockedDetail": "{{code}} etkin bir zimmetin parçası; silmeden önce iade alın.",
-    "failed": "Silinemedi: {{message}}"
+    "action": "Arşivle",
+    "confirm": "«{{name}}» ({{code}}) arşivlensin mi?\n\nKayıt etkin listeden çıkar ve durumu «{{status}}» olur. Zimmet geçmişi, fotoğraflar ve hesap kayıtları korunur — kayıtları kalıcı olarak yalnızca Ayarlar → Eski verileri temizle siler.",
+    "archived": "{{code}} arşivlendi (durum → «{{status}}»). Zimmet geçmişi, fotoğraflar ve hesap kayıtları korundu.",
+    "blocked": "{{code}} arşivlenemiyor — etkin bir zimmetin parçası; önce iade alın.",
+    "blockedDetail": "{{code}} etkin bir zimmetin parçası; arşivlemeden önce iade alın.",
+    "failed": "Arşivlenemedi: {{message}}"
   },
   "form": {
     "titleNew": "Yeni demirbaş",
@@ -187,6 +187,11 @@
     "sheetDetail": "(sayfa başına {{columns}} × {{rows}} · {{width}} × {{height}} mm)",
     "copies": "Kopya",
     "copiesAria": "Her etiketin kopya sayısı",
+    "printMode": "Yazdırma modu",
+    "printModeA4": "A4 sayfa",
+    "printModeSingle": "Tek etiket / etiket yazıcı",
+    "printModeHint": "Bu cihazda saklanır (tarayıcı depolaması): etiket yazıcı tek bir bilgisayara bağlıdır. \"A4 sayfa\" kayıtlı tabakayı, \"Tek etiket\" tasarımın kendi ölçüsünde her sayfaya bir etiket yazdırır.",
+    "singleRun": "sayfa başına tek etiket · {{width}} × {{height}} mm",
     "loadingAssets": "Demirbaşlar yükleniyor…",
     "missing_one": "Seçilen {{count}} kimlikten {{missing}} tanesi yüklenemedi (silinmiş ya da odalarınızda değil) — o etiket atlandı.",
     "missing_other": "Seçilen {{count}} kimlikten {{missing}} tanesi yüklenemedi (silinmiş ya da odalarınızda değil) — o etiketler atlandı.",

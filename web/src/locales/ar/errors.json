@@ -50,6 +50,7 @@
 
   "assignmentNotDraft": "العهدة ليست مسوّدة (الحالة: {{status}})",
   "assignmentNotActive": "العهدة ليست سارية (الحالة: {{status}}) — لا يمكن إرجاع إلا العهد السارية",
+  "employeeHasActiveHandovers": "أرجِع عهد الموظف قبل تعيينه «غادر»",
   "seatNameRequired": "هذا الموظف في مركز الاتصال — اسم المقعد مطلوب ({{employee}})",
   "workIdentityNameRequired": "workIdentity.name مطلوب",
   "assetNotItemOfAssignment": "يجب أن يكون assetId ضمن عناصر هذه العهدة",

@@ -1,4 +1,6 @@
+import { Children, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
+import { FileText, Sticker as StickerIcon } from 'lucide-react'
 import QrCode from '@/components/QrCode'
 import { cn } from '@/lib/utils'
 import { LABEL_SETTINGS_DEFAULTS } from '@/api/hooks'
@@ -159,6 +161,104 @@ export default function QrLabel({
   )
 }
 
+/* ---------- print mode (Phase 17 FE-17B) ---------- */
+
+/**
+ * How a label surface prints.
+ *  - `a4`     — today's sheet: the saved grid (3 per row by default), chunked so a sheet is one page;
+ *  - `single` — one sticker per page at the exact size from the label settings, for a barcode / label
+ *               printer that feeds roll or fanfold stock (50 × 25 mm, 60 × 30 mm, …).
+ *
+ * The choice belongs to the MACHINE, not to the shared design: a label printer is plugged into one
+ * PC, while `GET /settings/label` is the design every machine prints. So it lives in this browser's
+ * `localStorage` under `hvs:label-print-mode` ('a4' when unset or storage is disabled).
+ *
+ * `QrLabelSheet` reads it itself instead of taking a prop, so every entry point — `/assets/labels`,
+ * the assignment sticker route, the scan page — obeys the same remembered mode without plumbing.
+ */
+export type LabelPrintMode = 'a4' | 'single'
+
+export const LABEL_PRINT_MODE_STORAGE_KEY = 'hvs:label-print-mode'
+
+const printModeListeners = new Set<() => void>()
+
+function subscribePrintMode(onChange: () => void): () => void {
+  printModeListeners.add(onChange)
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === LABEL_PRINT_MODE_STORAGE_KEY) onChange()
+  }
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+  return () => {
+    printModeListeners.delete(onChange)
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
+  }
+}
+
+/** The remembered mode, read straight from storage (the store's snapshot). */
+export function readLabelPrintMode(): LabelPrintMode {
+  try {
+    return localStorage.getItem(LABEL_PRINT_MODE_STORAGE_KEY) === 'single' ? 'single' : 'a4'
+  } catch {
+    return 'a4'
+  }
+}
+
+/** Persist the mode and notify every mounted label surface (and other tabs, via `storage`). */
+export function writeLabelPrintMode(mode: LabelPrintMode): void {
+  try {
+    localStorage.setItem(LABEL_PRINT_MODE_STORAGE_KEY, mode)
+  } catch {
+    /* storage disabled (private mode, policy): the choice simply doesn't outlive the tab */
+  }
+  for (const listener of printModeListeners) listener()
+}
+
+/** `[mode, setMode]` — reactive across components, no context provider needed. */
+export function useLabelPrintMode(): [LabelPrintMode, (mode: LabelPrintMode) => void] {
+  const mode = useSyncExternalStore(subscribePrintMode, readLabelPrintMode, () => 'a4' as LabelPrintMode)
+  return [mode, writeLabelPrintMode]
+}
+
+const PRINT_MODES: LabelPrintMode[] = ['a4', 'single']
+
+/**
+ * The A4 / single-label switch. It owns the stored choice, so the labels page and the scan page show
+ * one state; the hint (`title`) says where the choice is kept.
+ */
+export function LabelPrintModeSwitch({ className }: { className?: string }) {
+  const { t } = useTranslation('assets')
+  const [mode, setMode] = useLabelPrintMode()
+  const label = t('labels.printMode')
+  return (
+    <div className={cn('flex flex-wrap items-center gap-2', className)} title={t('labels.printModeHint')}>
+      <span className="text-sm text-slate-600">{label}</span>
+      <div role="radiogroup" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-0.5">
+        {PRINT_MODES.map((id) => {
+          const active = mode === id
+          const Icon = id === 'a4' ? FileText : StickerIcon
+          return (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              data-testid={`label-print-mode-${id}`}
+              onClick={() => setMode(id)}
+              className={
+                'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ' +
+                (active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')
+              }
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {id === 'a4' ? t('labels.printModeA4') : t('labels.printModeSingle')}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 /**
  * One A4 sheet: screen preview + print page. Every rule is scoped under `.qrl-root`, so mounting a
  * label route never restyles an app screen (and `@page` only matters while printing this route).
@@ -172,6 +272,22 @@ export function QrLabelSheet({
   children, settings, className, breakAfter = false,
 }: { children: React.ReactNode; settings?: LabelSettings; className?: string; breakAfter?: boolean }) {
   const conf = settings ?? LABEL_SETTINGS_DEFAULTS
+  const [mode] = useLabelPrintMode()
+
+  // Single-label mode: the page IS the sticker, so there is no sheet wrapper, no grid and nothing to
+  // chunk — every child gets its own page at the size the settings name (`@page` is emitted by
+  // `labelCss`, from the same numbers). `breakAfter` is meaningless here: each page breaks by itself.
+  if (mode === 'single') {
+    return (
+      <div className="qrl-root qrl-root--single" dir="ltr">
+        {Children.toArray(children).map((sticker, i) => (
+          <div key={i} className="qrl-single-page">{sticker}</div>
+        ))}
+        <style>{labelCss(conf, 'single')}</style>
+      </div>
+    )
+  }
+
   return (
     // `dir="ltr"`: a sheet is physical print geometry, not text. An Arabic session must not mirror it.
     <div className="qrl-root" dir="ltr">
@@ -218,10 +334,53 @@ export function stickersPerSheet(s: LabelSettings): number {
 /**
  * The stylesheet, built from the settings object. Numbers are interpolated (mm), never rounded, so
  * what the screen shows is what the printer gets.
+ *
+ * `mode` only changes what the page IS: `a4` (default, unchanged since Phase 12) prints one sheet per
+ * page; `single` prints one sticker per page and emits `@page { size: <w>mm <h>mm; margin: 0 }` from
+ * the settings, so a 50 × 25 label printer gets a 50 × 25 page instead of a stretched A4 one.
  */
-export function labelCss(s: LabelSettings): string {
+export function labelCss(s: LabelSettings, mode: LabelPrintMode = 'a4'): string {
   const { widthMm: w, heightMm: h, columns, gapMm: gap, marginMm: margin } = s.paper
   const qr = s.qr.sizeMm
+  // The page size is the settings' own paper — never a constant, so 60 × 30 mm prints 60 × 30 mm.
+  const pageRule = mode === 'single'
+    ? `@page { size: ${w}mm ${h}mm; margin: 0; }`
+    : `@page { size: A4; margin: 0; }`
+  // Single mode: one page per sticker. No sheet box, no grid, no row/gap maths.
+  const singleScreen = mode === 'single' ? `
+  .qrl-root--single {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6mm;
+  }
+  .qrl-single-page {
+    width: ${w}mm;
+    height: ${h}mm;
+    overflow: hidden;
+    background: #fff;
+    box-shadow: 0 2px 12px rgb(15 23 42 / 0.14);
+    break-inside: avoid;
+    page-break-inside: avoid;
+    font-family: 'Helvetica Neue', Arial, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    color: #000;
+  }
+` : ''
+  const singlePrint = mode === 'single' ? `
+    .qrl-root--single { display: block; }
+    .qrl-single-page {
+      width: ${w}mm;
+      height: ${h}mm;
+      overflow: hidden;
+      box-shadow: none;
+      border-radius: 0;
+      break-after: page;
+      page-break-after: always;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .qrl-single-page:last-child { break-after: auto; page-break-after: auto; }
+` : ''
   return `
   /* Scoped to the label surfaces: .qrl-root wraps the sheet (or the designer's preview). */
   .qrl-root {
@@ -345,11 +504,12 @@ export function labelCss(s: LabelSettings): string {
     width: 22mm;
     height: 22mm;
   }
-
+${singleScreen}
+  /* @page must be top-level: nested inside @media print every browser drops it, which is why the
+     label printer used to receive an A4 page. It is scoped by the route that mounts this stylesheet. */
+  ${pageRule}
   @media print {
-    /* The only unscoped rule: @page cannot be nested, and it exists only while a label route is open. */
-    @page { size: A4; margin: 0; }
-
+${singlePrint}
     .qrl-root {
       background: #fff;
       min-height: 0;

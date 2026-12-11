@@ -273,6 +273,30 @@ export interface BulkReturnResult {
   skipped: BulkReturnSkipped[]
 }
 
+/**
+ * Phase 17 FE-17A — one employee a bulk action left alone. `fullName` is null when the id no longer
+ * exists (the server has no name to give). `reason` is the API's own sentence
+ * (`not found` / `unchanged` / `holds active handovers — return them first` / …); the dialog translates the
+ * known ones and shows anything else exactly as sent.
+ */
+export interface BulkEmployeeSkipped {
+  id: string
+  fullName: string | null
+  reason: string
+}
+
+/** Answer of `POST /employees/bulk/status`: the full names that now carry the new status, plus the rows that did not change. */
+export interface BulkEmployeeStatusResult {
+  updated: string[]
+  skipped: BulkEmployeeSkipped[]
+}
+
+/** Answer of `POST /employees/bulk/delete`: the full names that were removed, plus the rows the server refused. */
+export interface BulkEmployeeDeleteResult {
+  deleted: string[]
+  skipped: BulkEmployeeSkipped[]
+}
+
 export interface Department {
   id: string
   name: string

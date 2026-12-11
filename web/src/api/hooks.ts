@@ -204,14 +204,16 @@ export function useSaveAsset(id?: string) {
 
 export interface DeleteAssetResult {
   id: string
-  /** true when the asset had assignment history and was soft-disposed (status → DISPOSED) instead of hard-deleted. */
+  /** true — Phase 17: `DELETE /assets/:id` always archives (status → DISPOSED). No row is ever deleted here. */
+  archived: boolean
+  /** Pre-Phase-17 flag, still sent by the route: true whenever the asset had assignment history (now always). */
   softDeleted: boolean
 }
 
 /**
- * Delete an asset. Hard-deletes (204) or soft-disposes via `{data:{softDeleted:true,status:'DISPOSED'}}` (200)
- * when the asset has history. A 409 is thrown by the client when the asset is part of an active assignment —
- * the caller surfaces that distinctly.
+ * Archive an asset. Phase 17 BE-17A: the route never deletes — it answers `{data:{archived:true,softDeleted:true,
+ * status:'DISPOSED'}}` (200) and keeps the row, its history, photos and account rows. A 409 is thrown by the client
+ * when the asset is part of an active assignment — the caller surfaces that distinctly.
  */
 export function useDeleteAsset(id: string) {
   const qc = useQueryClient()
@@ -219,7 +221,7 @@ export function useDeleteAsset(id: string) {
     mutationFn: async (): Promise<DeleteAssetResult> => {
       const raw = await api.del<R>(`/assets/${id}`)
       const d = unwrap(raw) as R | null
-      return { id, softDeleted: d?.softDeleted === true }
+      return { id, archived: d?.archived === true, softDeleted: d?.softDeleted === true }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['assets'] })

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ArrowLeft, CheckSquare, ChevronLeft, ChevronRight, Printer, Square, TriangleAlert, X } from 'lucide-react'
 import { useAssets, useAssetsByIds, useCategories, useLabelSettings, useRooms } from '@/api/hooks'
 import type { Asset } from '@/api/types'
-import QrLabel, { QrLabelSheet, assetLabelLines, labelColumnsPerSheet, labelRowsPerSheet, stickersPerSheet } from '@/components/QrLabel'
+import QrLabel, { LabelPrintModeSwitch, QrLabelSheet, assetLabelLines, labelColumnsPerSheet, labelRowsPerSheet, stickersPerSheet, useLabelPrintMode } from '@/components/QrLabel'
 import { assetToken } from '@/lib/qr'
 import { Button, Field, Input, Select, Spinner } from '@/components/ui'
 import { AssetError, StatusLabel, enumLabel } from './assetUi'
@@ -26,6 +26,10 @@ import { AssetError, StatusLabel, enumLabel } from './assetUi'
  * Phase 13: only the chrome is translated. The sheet itself is print geometry, so both the sheet and
  * every sticker inside it are pinned to LTR (`dir="ltr"` in QrLabelSheet / QrLabel) — an Arabic page
  * still prints the sticker the way it has always printed.
+ *
+ * Phase 17 FE-17B: the toolbar carries the print-mode switch (A4 sheet / single label). The mode is
+ * remembered per browser (`hvs:label-print-mode`, see QrLabel.tsx); `single` prints one sticker per
+ * page at the saved size and skips the sheet/grid entirely, `a4` is the sheet described above.
  */
 
 /** Split the `ids` param, drop blanks and duplicates, keep the original order. */
@@ -74,14 +78,17 @@ export default function AssetLabelsPage() {
   const loadingIds = idQueries.some((x) => x.isLoading)
 
   // Seed the selection from the ids the assets list sent, so "Change selection" starts pre-ticked.
+  // Waits until every id has settled first: seeding on the first arrival froze the sheet at one
+  // sticker whenever the other requests were still in flight (`prev.size > 0` then kept it there).
+  const idsSettled = idQueries.length > 0 && idQueries.every((x) => !x.isLoading)
   useEffect(() => {
-    if (fromIds.length === 0) return
+    if (!idsSettled || fromIds.length === 0) return
     setPicked((prev) => {
       if (prev.size > 0) return prev
       return new Map(fromIds.map((a) => [a.id, a]))
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fromIds.map((a) => a.id).join(',')])
+  }, [idsSettled, fromIds.map((a) => a.id).join(',')])
 
   const chosen = useMemo(() => [...picked.values()], [picked])
   const sheetAssets = useMemo(() => {
@@ -95,6 +102,11 @@ export default function AssetLabelsPage() {
   const columns = labelColumnsPerSheet(settings)
   const rows = labelRowsPerSheet(settings)
   const sheets = Math.max(1, Math.ceil(sheetAssets.length / perSheet))
+  // Phase 17 FE-17B: `a4` keeps the sheet above; `single` is one sticker per page on a label printer.
+  // The mode is remembered in this browser (localStorage `hvs:label-print-mode`), not in the shared
+  // design, so it survives visits without changing what the other machines print.
+  const [printMode] = useLabelPrintMode()
+  const singleMode = printMode === 'single'
   const missing = !chosen.length && fromIds.length < ids.length
 
   const toggle = (asset: Asset) => {
@@ -265,8 +277,12 @@ export default function AssetLabelsPage() {
               ? t('labels.noAssetSelected')
               : [
                 t('labels.stickers', { count: sheetAssets.length }),
-                t('labels.sheets', { count: sheets }),
-                t('labels.sheetDetail', { columns, rows, width: settings.paper.widthMm, height: settings.paper.heightMm }),
+                ...(singleMode
+                  ? [t('labels.singleRun', { width: settings.paper.widthMm, height: settings.paper.heightMm })]
+                  : [
+                    t('labels.sheets', { count: sheets }),
+                    t('labels.sheetDetail', { columns, rows, width: settings.paper.widthMm, height: settings.paper.heightMm }),
+                  ]),
               ].join(' · ')}
           </span>
           <label className="flex items-center gap-2 text-sm text-slate-600">
@@ -281,6 +297,7 @@ export default function AssetLabelsPage() {
               aria-label={t('labels.copiesAria')}
             />
           </label>
+          <LabelPrintModeSwitch />
         </div>
         <Button onClick={() => window.print()} disabled={loadingIds || sheetAssets.length === 0}>
           <Printer className="h-4 w-4" /> {t('common:print')}
@@ -308,7 +325,24 @@ export default function AssetLabelsPage() {
         </div>
       )}
 
-      {sheetAssets.length > 0 && (() => {
+      {sheetAssets.length > 0 && (singleMode ? (
+        // Single-label mode: one sticker per page at the design's own size, no sheet and no grid.
+        // `QrLabelSheet` emits `@page { size: <w>mm <h>mm; margin: 0 }` from the same settings.
+        <QrLabelSheet key="single" settings={settings}>
+          {sheetAssets.map((a, i) => (
+            <QrLabel
+              key={`${a.id}-single-${i}`}
+              variant="asset"
+              token={assetToken(a.id)}
+              code={a.code}
+              name={a.name}
+              serial={a.imei ?? a.serialNumber ?? null}
+              settings={settings}
+              lines={assetLabelLines(a, settings)}
+            />
+          ))}
+        </QrLabelSheet>
+      ) : (() => {
         // Chunk into real pages: a sticker never straddles a page boundary, so nothing is clipped.
         const pages: Asset[][] = []
         for (let i = 0; i < sheetAssets.length; i += perSheet) pages.push(sheetAssets.slice(i, i + perSheet))
@@ -333,7 +367,7 @@ export default function AssetLabelsPage() {
             ))}
           </QrLabelSheet>
         ))
-      })()}
+      })())}
 
       <style>{`
         @media print {

@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, Camera, Pencil, Printer, Search, Trash2 } from 'lucide-react'
+import { ArrowLeft, Archive, Camera, Pencil, Printer, Search } from 'lucide-react'
 import { useAsset, useAssetHandoverHistory, useAssetTimeline, useCategories, useDeleteAsset, useLabelSettings, useUploadAssetPhotos } from '@/api/hooks'
-import type { DeleteAssetResult } from '@/api/hooks'
 import AssignmentDrawer from './AssignmentDrawer'
 import QrLabel, { QrLabelPreviewFrame, assetLabelLines } from '@/components/QrLabel'
 import { assetToken } from '@/lib/qr'
@@ -392,7 +391,7 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
   const [baseTab, setTab] = useState<'details' | 'timeline'>(timelineOnly ? 'timeline' : 'details')
   const tab: 'details' | 'timeline' | 'conditions' = searchParams.get('tab') === 'conditions' && !timelineOnly ? 'conditions' : baseTab
   const deleteAsset = useDeleteAsset(id ?? '')
-  const [deleteMsg, setDeleteMsg] = useState<{ kind: 'ok' | 'warn'; text: string } | null>(null)
+  const [archiveMsg, setArchiveMsg] = useState<{ kind: 'info' | 'warn'; text: string } | null>(null)
 
   const drawerId = searchParams.get('assignment')
   const openDrawer = (assignmentId: string) => {
@@ -416,20 +415,18 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
   const customEntries = Object.entries(a.customFields).filter(([, v]) => v !== null && v !== '' && v !== undefined)
   const isAdmin = can(user?.role, 'assets.edit')
 
-  const handleDelete = async () => {
+  const handleArchive = async () => {
     const disposed = enumLabel(t, 'status', 'DISPOSED')
     if (!window.confirm(t('delete.confirm', { name: a.name, code: a.code, status: disposed }))) return
-    setDeleteMsg(null)
+    setArchiveMsg(null)
     try {
-      const res: DeleteAssetResult = await deleteAsset.mutateAsync()
-      const msg = res.softDeleted
-        ? { kind: 'warn' as const, text: t('delete.softDeleted', { code: a.code, status: disposed }) }
-        : { kind: 'ok' as const, text: t('delete.permanentlyDeleted', { code: a.code }) }
-      setDeleteMsg(msg)
+      await deleteAsset.mutateAsync()
+      const msg = { kind: 'info' as const, text: t('delete.archived', { code: a.code, status: disposed }) }
+      setArchiveMsg(msg)
       nav('/assets', { state: { notice: msg }, replace: true })
     } catch (err) {
       const status = (err as { status?: number }).status
-      setDeleteMsg(status === 409
+      setArchiveMsg(status === 409
         ? { kind: 'warn', text: t('delete.blockedDetail', { code: a.code }) }
         : { kind: 'warn', text: t('delete.failed', { message: (err as Error).message }) })
     }
@@ -438,10 +435,10 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
   return (
     <>
       <Link to="/assets" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('detail.backToAssets')}</Link>
-      {deleteMsg && (
-        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${deleteMsg.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
-          {deleteMsg.text}
-          <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setDeleteMsg(null)} aria-label={t('common:dismiss')}>✕</button>
+      {archiveMsg && (
+        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${archiveMsg.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+          {archiveMsg.text}
+          <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setArchiveMsg(null)} aria-label={t('common:dismiss')}>✕</button>
         </div>
       )}
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
@@ -458,8 +455,8 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
           </Link>
           {isAdmin && (
             <>
-              <Button variant="danger" onClick={handleDelete} loading={deleteAsset.isPending}>
-                <Trash2 className="h-4 w-4" /> {t('common:delete')}
+              <Button variant="secondary" onClick={handleArchive} loading={deleteAsset.isPending} title={t('delete.action')}>
+                <Archive className="h-4 w-4 text-amber-600" /> {t('delete.action')}
               </Button>
               <Button variant="secondary" onClick={() => nav(`/assets/${a.id}/edit`)}><Pencil className="h-4 w-4" /> {t('common:edit')}</Button>
             </>

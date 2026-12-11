@@ -1,9 +1,8 @@
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Pencil, Printer, Search, Trash2 } from 'lucide-react'
+import { Plus, Pencil, Printer, Search, Archive } from 'lucide-react'
 import { useAssets, useCategories, useDeleteAsset, useEmployees } from '@/api/hooks'
-import type { DeleteAssetResult } from '@/api/hooks'
 import { CONDITIONS, type Asset, type BulkEditResult } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
@@ -19,18 +18,20 @@ import { AssetError, ConditionLabel, Pager, StatusLabel, enumLabel } from './ass
 
 const PAGE_SIZE = 25
 
-/** Per-row delete button. The 409 (active assignment) case is reported distinctly from a normal delete. */
-function DeleteAssetButton({ asset, onMessage }: { asset: Asset; onMessage: (m: { kind: 'info' | 'warn'; text: string }) => void }) {
+/**
+ * Per-row archive button. Phase 17: `DELETE /assets/:id` never deletes — it archives (status → Disposed) and
+ * keeps history, photos and account rows, so the affordance is Archive, not Delete. A 409 means the item is in
+ * an active assignment and must be returned first; that case is reported distinctly.
+ */
+function ArchiveAssetButton({ asset, onMessage }: { asset: Asset; onMessage: (m: { kind: 'info' | 'warn'; text: string }) => void }) {
   const { t } = useTranslation('assets')
   const del = useDeleteAsset(asset.id)
   const handle = async () => {
     const disposed = enumLabel(t, 'status', 'DISPOSED')
     if (!window.confirm(t('delete.confirm', { name: asset.name, code: asset.code, status: disposed }))) return
     try {
-      const res: DeleteAssetResult = await del.mutateAsync()
-      onMessage(res.softDeleted
-        ? { kind: 'info', text: t('delete.softDeleted', { code: asset.code, status: disposed }) }
-        : { kind: 'info', text: t('delete.permanentlyDeleted', { code: asset.code }) })
+      await del.mutateAsync()
+      onMessage({ kind: 'info', text: t('delete.archived', { code: asset.code, status: disposed }) })
     } catch (err) {
       const status = (err as { status?: number }).status
       onMessage(status === 409
@@ -39,8 +40,8 @@ function DeleteAssetButton({ asset, onMessage }: { asset: Asset; onMessage: (m: 
     }
   }
   return (
-    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={handle} loading={del.isPending} aria-label={t('list.deleteAria', { code: asset.code })}>
-      <Trash2 className="h-4 w-4" />
+    <Button size="sm" variant="ghost" className="text-slate-500 hover:bg-amber-50 hover:text-amber-700" onClick={handle} loading={del.isPending} aria-label={t('list.deleteAria', { code: asset.code })} title={t('delete.action')}>
+      <Archive className="h-4 w-4" />
     </Button>
   )
 }
@@ -286,7 +287,7 @@ export default function AssetListPage() {
                       <td className="td">
                         <div className="flex gap-1">
                           <Link to={`/assets/${a.id}/edit`}><Button size="sm" variant="ghost" aria-label={t('list.editAria', { code: a.code })}><Pencil className="h-4 w-4" /></Button></Link>
-                          <DeleteAssetButton asset={a} onMessage={setBanner} />
+                          <ArchiveAssetButton asset={a} onMessage={setBanner} />
                         </div>
                       </td>
                     )}

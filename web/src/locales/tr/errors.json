@@ -42,6 +42,7 @@
 
   "assignmentNotDraft": "Zimmet TASLAK durumunda değil (durum: {{status}})",
   "assignmentNotActive": "Zimmet AKTİF durumunda değil (durum: {{status}}) — yalnızca AKTİF zimmetler iade alınabilir",
+  "employeeHasActiveHandovers": "«Ayrıldı» yapmadan önce zimmetlerini iade alın",
   "seatNameRequired": "Bu personel Çağrı Merkezi'nde — koltuk adı zorunlu ({{employee}})",
   "workIdentityNameRequired": "workIdentity.name zorunludur",
   "assetNotItemOfAssignment": "assetId bu zimmetin bir kalemi olmalı",
