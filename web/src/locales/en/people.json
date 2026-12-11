@@ -37,6 +37,15 @@
     "filterTeamsPlaceholder": "Type to filter teams…",
     "statusFilter": "Status",
     "statusFilterAria": "Filter employees by status",
+    "filters": {
+      "title": "Filters",
+      "active_one": "{{count}} active filter",
+      "active_other": "{{count}} active filters",
+      "clearAll": "Clear all",
+      "groupWho": "Who",
+      "groupStatus": "Status view",
+      "chipClear": "Remove the {{label}} filter"
+    },
     "statusView": {
       "OPEN": "Active + On leave",
       "ACTIVE": "Active",

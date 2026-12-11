@@ -53,6 +53,16 @@
     "activeFilters_many": "{{count}} عامل تصفية نشطًا",
     "activeFilters_other": "{{count}} عامل تصفية نشط",
     "noActiveFilters": "لا توجد عوامل تصفية",
+    "clearAll": "مسح الكل",
+    "groups": {
+      "heading": "عوامل التصفية",
+      "what": "ماذا",
+      "whoWhere": "من وأين",
+      "when": "متى"
+    },
+    "chips": {
+      "remove": "إزالة عامل التصفية {{label}}"
+    },
     "selectAllAria": "تحديد الكل في هذه الصفحة",
     "clearPageSelectionAria": "مسح التحديد في هذه الصفحة",
     "selectAllTitle": "تحديد كل العهد النشطة في هذه الصفحة",

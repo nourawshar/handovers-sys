@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, CheckCircle2, Plus, RotateCcw, X } from 'lucide-react'
@@ -8,10 +8,11 @@ import { CONDITIONS } from '@/api/types'
 import { errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
 import { AssignmentStatus, conditionLabel, statusLabel, typeLabel } from '@/components/AssignmentLabels'
-import { SortTh, sortParams, useSort, type SortOrder } from '@/components/SortHeader'
+import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 
 /**
  * People pages. Rooms and departments live in their own files since Phase 13 FE-I3
@@ -43,23 +44,27 @@ const isReturnable = (status: string) => status === 'ACTIVE'
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** The query keys read (and, on “Clear filters”, dropped) here. */
 const URL_FILTER_PARAMS = ['status', 'type', 'employeeId', 'roomId', 'departmentTeamId', 'q'] as const
+/** Phase 18 FE-18B adds the date range, the sort and the page to the same contract (docs/PHASE_18_LIST_STATE.md). */
+const URL_LIST_KEYS = [...URL_FILTER_PARAMS, 'assignedFrom', 'assignedTo', 'sort', 'order', 'page'] as const
 
-const oneOf = (allowed: readonly string[], v: string | null) => (v && allowed.includes(v) ? v : '')
-const asUuid = (v: string | null) => {
-  const s = v?.trim() ?? ''
+const oneOf = (allowed: readonly string[], v: string) => (allowed.includes(v) ? v : '')
+const asUuid = (v: string) => {
+  const s = v.trim()
   return UUID_RE.test(s) ? s.toLowerCase() : ''
 }
 
 /** What the URL asks this page to filter on — every blank entry means “no such filter”. */
-function filtersFromQuery(sp: URLSearchParams) {
+function filtersFromQuery(get: (key: string) => string) {
   return {
-    status: oneOf(LIST_STATUSES, sp.get('status')),
-    type: oneOf(LIST_TYPES, sp.get('type')),
-    employeeId: asUuid(sp.get('employeeId')),
-    roomId: asUuid(sp.get('roomId')),
+    status: oneOf(LIST_STATUSES, get('status')),
+    type: oneOf(LIST_TYPES, get('type')),
+    employeeId: asUuid(get('employeeId')),
+    roomId: asUuid(get('roomId')),
     /** The purge hint names it `departmentTeamId` (the API's own name); the page's field is `departmentId`. */
-    departmentId: asUuid(sp.get('departmentTeamId')),
-    q: (sp.get('q') ?? '').trim().slice(0, 100), // the route caps `q` at 100 characters
+    departmentId: asUuid(get('departmentTeamId')),
+    q: get('q').trim().slice(0, 100), // the route caps `q` at 100 characters
+    from: get('assignedFrom'),
+    to: get('assignedTo'),
   }
 }
 
@@ -118,45 +123,38 @@ function ReturnAssignmentsDialog({ ids, onClose, onReturned, onRefresh }: Return
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="return-assignments-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !bulk.isPending) onClose()
-      }}
+    <Dialog
+      title={t('bulk.dialogTitle', { count: ids.length })}
+      subtitle={t('bulk.dialogSubtitle')}
+      onClose={() => { if (!bulk.isPending) onClose() }}
+      width="max-w-xl"
+      footer={result ? (
+        <>
+          <Button variant="secondary" onClick={onClose}>{t('common:close')}</Button>
+          <Button onClick={onRefresh}>
+            <RotateCcw className="h-4 w-4" /> {t('bulk.refresh')}
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={bulk.isPending}>{t('common:cancel')}</Button>
+          <Button onClick={submit} loading={bulk.isPending}>
+            <RotateCcw className="h-4 w-4" /> {t('bulk.confirm', { count: ids.length })}
+          </Button>
+        </>
+      )}
     >
-      <div className="card w-full max-w-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 id="return-assignments-title" className="text-base font-semibold text-slate-900">
-              {t('bulk.dialogTitle', { count: ids.length })}
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">{t('bulk.dialogSubtitle')}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={bulk.isPending}
-            aria-label={t('common:close')}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
         {result ? (
-          <div className="space-y-4 px-5 py-4">
-            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <div className="min-w-0 text-sm text-emerald-900">
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 dark:border-emerald-500/30 dark:bg-emerald-500/15">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <div className="min-w-0 text-sm text-emerald-900 dark:text-emerald-200">
                 <p className="font-medium">{t('bulk.done', { count: result.returned.length })}</p>
                 <p className="mt-0.5 text-xs">{t('bulk.doneHint')}</p>
                 {result.returned.length > 0 && (
                   <ul className="mt-2 flex flex-wrap gap-1.5" data-testid="returned-codes">
                     {result.returned.map((code) => (
-                      <li key={code} className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800" dir="ltr">
+                      <li key={code} className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-300" dir="ltr">
                         {code}
                       </li>
                     ))}
@@ -166,16 +164,16 @@ function ReturnAssignmentsDialog({ ids, onClose, onReturned, onRefresh }: Return
             </div>
 
             {result.skipped.length > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5" data-testid="skipped-rows">
-                <p className="flex items-center gap-2 text-sm font-medium text-amber-900">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/15" data-testid="skipped-rows">
+                <p className="flex items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
                   <AlertTriangle className="h-4 w-4 shrink-0" /> {t('bulk.skippedTitle', { count: result.skipped.length })}
                 </p>
-                <p className="mt-1 text-xs text-amber-800">{t('bulk.skippedHint')}</p>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{t('bulk.skippedHint')}</p>
                 <ul className="mt-2 space-y-2">
                   {result.skipped.map((row) => (
-                    <li key={row.id} className="text-xs text-amber-900">
+                    <li key={row.id} className="text-xs text-amber-900 dark:text-amber-200">
                       <span className="font-mono font-semibold" dir="ltr">{row.code ?? row.id}</span>
-                      <span className="mt-0.5 block text-amber-800">{reasonText(row.reason)}</span>
+                      <span className="mt-0.5 block text-amber-800 dark:text-amber-300">{reasonText(row.reason)}</span>
                     </li>
                   ))}
                 </ul>
@@ -210,48 +208,45 @@ function ReturnAssignmentsDialog({ ids, onClose, onReturned, onRefresh }: Return
             </Field>
 
             {error && (
-              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error}</p>
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{error}</p>
             )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" onClick={onClose} disabled={bulk.isPending}>{t('common:cancel')}</Button>
-              <Button onClick={submit} loading={bulk.isPending}>
-                <RotateCcw className="h-4 w-4" /> {t('bulk.confirm', { count: ids.length })}
-              </Button>
-            </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
 export function AssignmentsPage() {
   const { t } = useTranslation(['assignments', 'common'])
-  const [sp, setSp] = useSearchParams()
+  const loc = useLocation()
+  // Back from a handover lands on the same filtered page, at the same scroll position.
+  useScrollRestore(loc.pathname)
   /**
-   * Read once, as the state's initial value: a deep link from the cleanup screen (`?status=ACTIVE&departmentTeamId=…`)
-   * opens the list already filtered, and later typing is owner of the state from then on.
+   * Phase 18 FE-18B — every filter, the sort and the page live in the URL (docs/PHASE_18_LIST_STATE.md).
+   * Before this the page copied the URL into state once on mount, so Back from a handover (and F5) came back
+   * to an unfiltered list. `filtersFromQuery` still validates, because `GET /assignments` answers 400 for an
+   * unknown status/type and for a non-UUID id — a typo'd link lands on the plain list, never on an error.
    */
-  const [initial] = useState(() => filtersFromQuery(sp))
-  const [status, setStatus] = useState(initial.status)
-  const [type, setType] = useState(initial.type)
-  const [employeeId, setEmployeeId] = useState(initial.employeeId)
-  const [employeeQ, setEmployeeQ] = useState('')
-  const [pickedEmployee, setPickedEmployee] = useState<{ value: string; label: string } | null>(null)
-  const [roomId, setRoomId] = useState(initial.roomId)
-  const [departmentId, setDepartmentId] = useState(initial.departmentId)
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [showReturns, setShowReturns] = useState(true)
-  const [q, setQ] = useState(initial.q)
-  const [search, setSearch] = useState(initial.q)
-  const [page, setPage] = useState(1)
+  const f = useListUrlState(URL_LIST_KEYS)
+  const filters = filtersFromQuery(f.get)
+  const status = filters.status
+  const type = filters.type
+  const employeeId = filters.employeeId
+  const roomId = filters.roomId
+  const departmentId = filters.departmentId
+  const from = filters.from
+  const to = filters.to
+  const q = filters.q
+  const page = Math.max(1, Number(f.get('page')) || 1)
+  const setPage = (p: number) => f.set({ page: p > 1 ? p : '' })
   const { sort, order, toggle } = useSort('assignedAt', 'desc')
   const user = useAuthStore((s) => s.user)
   // `/employees` caps pageSize at 100 — asking for 200 was a 400, which left the Employee filter with
   // zero options. Typing searches the server via `q`, so 100 rows per request is plenty.
+  const [employeeQ, setEmployeeQ] = useState('')
   const employees = useEmployees({ q: employeeQ || undefined, pageSize: 100, sort: 'fullName', order: 'asc' })
+  /** The picked employee's NAME is not a filter: it keeps the picker readable while `/employees/:id` names it. */
+  const [pickedEmployee, setPickedEmployee] = useState<{ value: string; label: string } | null>(null)
   // Phase 16 — the two new filters come from the same option lists every other screen uses.
   const rooms = useRooms()
   const departments = useDepartments()
@@ -270,10 +265,23 @@ export function AssignmentsPage() {
     const e = deepEmployee.data?.employee
     if (e) setPickedEmployee({ value: e.id, label: e.fullName })
   }, [deepEmployee.data])
+  /** A direct pick keeps its label; a URL change from anywhere else (Back, Clear, a deep link) drops it. */
+  useEffect(() => {
+    setPickedEmployee((cur) => (cur && cur.value === employeeId ? cur : null))
+  }, [employeeId])
+  /** The search box keeps the operator's characters; the URL gets the settled value (and page goes back to 1). */
+  const [search, setSearch] = useState(q)
+  const debouncedSearch = useDebouncedValue(search)
+  useEffect(() => {
+    const settled = debouncedSearch.trim()
+    if (settled !== filters.q) f.set({ q: settled, page: '' })
+  }, [debouncedSearch]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (filters.q !== debouncedSearch.trim()) setSearch(filters.q) }, [filters.q]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [showReturns, setShowReturns] = useState(true)
   const list = useAssignments({
     status: status || undefined,
     type: type || undefined,
-    q: search || undefined,
+    q: q || undefined,
     employeeId: employeeId || undefined,
     roomId: roomId || undefined,
     departmentTeamId: departmentId || undefined,
@@ -283,42 +291,41 @@ export function AssignmentsPage() {
     page,
     pageSize: 25,
   })
-  const sortProps = { sort, order, onSort: (k: string, n?: SortOrder) => { toggle(k, n); setPage(1) } }
+  // `useSort` already drops `page` when the sort changes, so the list goes back to page 1 with it.
+  const sortProps = { sort, order, onSort: toggle }
   /** `SortTh` builds its tooltip in English by default — hand it ours. */
   const sortTitle = (label: string) => t('list.sortBy', { label })
 
-  /* ---------- Phase 16: how many filters are narrowing the list ---------- */
-  // `showReturns` is a display toggle, not a server filter, so it is not counted here.
-  const activeFilters = [search, type, status, employeeId, roomId, departmentId, from, to].filter(Boolean).length
-
-  const clearFilters = () => {
-    setQ(''); setSearch(''); setStatus(''); setType(''); setEmployeeId(''); setEmployeeQ(''); setPickedEmployee(null)
-    setRoomId(''); setDepartmentId(''); setFrom(''); setTo(''); setShowReturns(true); setPage(1)
-    // Drop the deep link's params too, or a refresh brings the filters the operator just cleared back.
-    if (URL_FILTER_PARAMS.some((k) => sp.has(k))) {
-      setSp((prev) => {
-        const next = new URLSearchParams(prev)
-        for (const k of URL_FILTER_PARAMS) next.delete(k)
-        return next
-      }, { replace: true })
-    }
-  }
+  /* ---------- Phase 18 FE-18D: one chip per active filter ---------- */
+  // The header count IS `chips.length`, so the badge can never disagree with the row under the groups.
+  // `showReturns` is a display toggle, not a server filter, so it is not a chip.
+  const roomName = rooms.data?.find((r) => r.id === roomId)?.code
+  const departmentName = departments.data?.find((d) => d.id === departmentId)?.name
+  const employeeName = pickedEmployee?.label ?? deepEmployee.data?.employee.fullName
+  const chips: { key: string; label: string; value: string; remove: () => void }[] = []
+  if (q) chips.push({ key: 'q', label: t('common:search'), value: q, remove: () => { setSearch(''); f.set({ q: '', page: '' }) } })
+  if (type) chips.push({ key: 'type', label: t('list.type'), value: typeLabel(t, type), remove: () => f.set({ type: '', page: '' }) })
+  if (status) chips.push({ key: 'status', label: t('common:status'), value: statusLabel(t, status), remove: () => f.set({ status: '', page: '' }) })
+  if (employeeId) chips.push({
+    key: 'employeeId',
+    label: t('common:employee'),
+    value: employeeName ?? '—',
+    remove: () => { setPickedEmployee(null); setEmployeeQ(''); f.set({ employeeId: '', page: '' }) },
+  })
+  if (roomId) chips.push({ key: 'roomId', label: t('common:room'), value: roomName ?? '—', remove: () => f.set({ roomId: '', page: '' }) })
+  if (departmentId) chips.push({ key: 'departmentId', label: t('common:department'), value: departmentName ?? '—', remove: () => f.set({ departmentTeamId: '', page: '' }) })
+  if (from) chips.push({ key: 'assignedFrom', label: t('list.assignedFrom'), value: fmtDate(from), remove: () => f.set({ assignedFrom: '', page: '' }) })
+  if (to) chips.push({ key: 'assignedTo', label: t('list.assignedTo'), value: fmtDate(to), remove: () => f.set({ assignedTo: '', page: '' }) })
+  const activeFilters = chips.length
 
   /**
-   * A deep link can also arrive while this page is already open (the same link from another screen, or from the
-   * command palette). The URL is the only source here — nothing is written back on a filter change — so a query
-   * that actually changed is adopted once, and `replace` in `clearFilters` keeps history free of filter states.
+   * “Clear filters” empties the URL itself (`f.clear()`), so a Back or a refresh cannot bring the filters the
+   * operator just cleared back — and sort/order/page return to their defaults in the same move.
    */
-  const lastQuery = useRef(sp.toString())
-  useEffect(() => {
-    const now = sp.toString()
-    if (now === lastQuery.current) return
-    lastQuery.current = now
-    const f = filtersFromQuery(new URLSearchParams(now))
-    setStatus(f.status); setType(f.type); setEmployeeId(f.employeeId); setPickedEmployee(null)
-    setEmployeeQ(''); setRoomId(f.roomId); setDepartmentId(f.departmentId)
-    setQ(f.q); setSearch(f.q); setPage(1)
-  }, [sp])
+  const clearFilters = () => {
+    setSearch(''); setEmployeeQ(''); setPickedEmployee(null); setShowReturns(true)
+    f.clear()
+  }
 
   /* ---------- Phase 16: row selection → bulk return ---------- */
   // Only ACTIVE rows can be returned; a RETURNED/CLOSED/DRAFT row keeps a disabled box with the hint.
@@ -336,7 +343,7 @@ export function AssignmentsPage() {
   // hidden row can never be returned by accident.
   useEffect(() => {
     setSelected([])
-  }, [search, type, status, employeeId, roomId, departmentId, from, to, showReturns, sort, order, page])
+  }, [q, type, status, employeeId, roomId, departmentId, from, to, showReturns, sort, order, page])
 
   const toggleRow = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
@@ -366,81 +373,167 @@ export function AssignmentsPage() {
           </>
         )}
       />
-      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label={t('common:search')}>
-          <Input
-            value={q}
-            placeholder={t('list.searchPlaceholder')}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') { setSearch(q.trim()); setPage(1) } }}
+      {/* Phase 18 FE-18D — the filter card: a header strip, three labelled groups, then the chips
+          row. Every control keeps its own <Field> label, so baselines line up inside a group. */}
+      <div className="card mb-4 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('list.groups.heading')}</h2>
+          {activeFilters === 0 ? (
+            <span className="text-xs text-slate-400" data-testid="active-filters" aria-live="polite">
+              {t('list.noActiveFilters')}
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="inline-flex items-center rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-600/20"
+                data-testid="active-filters"
+                aria-live="polite"
+              >
+                {t('list.activeFilters', { count: activeFilters })}
+              </span>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="text-xs font-medium text-slate-600 underline-offset-2 hover:text-brand-700 hover:underline"
+              >
+                {t('list.clearAll')}
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-4">
+          {/* What — Search takes half the row on lg, Type and Status one column each. */}
+          <section aria-labelledby="assignments-group-what">
+            <h3 id="assignments-group-what" className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <span>{t('list.groups.what')}</span>
+              <span aria-hidden="true" className="h-px flex-1 bg-slate-100" />
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label={t('common:search')} className="sm:col-span-2">
+                <Input
+                  className="h-[38px]"
+                  value={search}
+                  placeholder={t('list.searchPlaceholder')}
+                  maxLength={100}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </Field>
+              <Field label={t('list.type')}>
+                <Select className="h-[38px]" value={type} onChange={(e) => f.set({ type: e.target.value, page: ''})} aria-label={t('list.type')}>
+                  <option value="">{t('list.anyType')}</option>
+                  {LIST_TYPES.map((value) => <option key={value} value={value}>{typeLabel(t, value)}</option>)}
+                </Select>
+              </Field>
+              <Field label={t('common:status')}>
+                <Select className="h-[38px]" value={status} onChange={(e) => f.set({ status: e.target.value, page: ''})} aria-label={t('common:status')}>
+                  <option value="">{t('list.anyStatus')}</option>
+                  {LIST_STATUSES.map((value) => <option key={value} value={value}>{statusLabel(t, value)}</option>)}
+                </Select>
+              </Field>
+            </div>
+          </section>
+
+          {/* Who and where — three equal columns on lg, two on sm, one on mobile. */}
+          <section aria-labelledby="assignments-group-who-where">
+            <h3 id="assignments-group-who-where" className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <span>{t('list.groups.whoWhere')}</span>
+              <span aria-hidden="true" className="h-px flex-1 bg-slate-100" />
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <Field label={t('common:employee')}>
+                <SearchableSelect
+                  ariaLabel={t('common:employee')}
+                  options={employeeOpts}
+                  value={employeeId}
+                  onChange={(v) => {
+                    setPickedEmployee(employeeOpts.find((o) => o.value === v) ?? null)
+                    f.set({ employeeId: v, page: '' })
+                  }}
+                  onSearch={setEmployeeQ}
+                  placeholder={t('list.employeeSearch')}
+                  selectPlaceholder={employees.isLoading ? t('list.loadingEmployees') : t('list.anyEmployee')}
+                  notFound={employees.isError ? t('list.employeesError') : t('list.noEmployees')}
+                />
+              </Field>
+              <Field label={t('common:room')}>
+                <Select
+                  className="h-[38px]"
+                  value={roomId}
+                  onChange={(e) => f.set({ roomId: e.target.value, page: '' })}
+                  aria-label={t('common:room')}
+                  disabled={rooms.isError}
+                >
+                  <option value="">{t('list.anyRoom')}</option>
+                  {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code}</option>)}
+                </Select>
+              </Field>
+              <Field label={t('common:department')}>
+                <Select
+                  className="h-[38px]"
+                  value={departmentId}
+                  onChange={(e) => f.set({ departmentTeamId: e.target.value, page: '' })}
+                  aria-label={t('common:department')}
+                  disabled={departments.isError}
+                >
+                  <option value="">{t('list.anyDepartment')}</option>
+                  {(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </Select>
+              </Field>
+            </div>
+          </section>
+
+          {/* When — a date pair: side by side, each capped at 12rem so it does not read as a search box. */}
+          <section aria-labelledby="assignments-group-when">
+            <h3 id="assignments-group-when" className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <span>{t('list.groups.when')}</span>
+              <span aria-hidden="true" className="h-px flex-1 bg-slate-100" />
+            </h3>
+            <div className="grid grid-cols-[repeat(2,minmax(0,12rem))] gap-3">
+              <Field label={t('list.assignedFrom')}>
+                <Input className="h-[38px]" type="date" value={from} max={to || undefined} onChange={(e) => f.set({ assignedFrom: e.target.value, page: ''})} aria-label={t('list.assignedFrom')} />
+              </Field>
+              <Field label={t('list.assignedTo')}>
+                <Input className="h-[38px]" type="date" value={to} min={from || undefined} onChange={(e) => f.set({ assignedTo: e.target.value, page: ''})} aria-label={t('list.assignedTo')} />
+              </Field>
+            </div>
+          </section>
+        </div>
+
+        {/* A display toggle, not a filter: its own line, never inside a control grid. */}
+        <label className="mt-4 flex w-fit items-center gap-2 text-sm text-slate-700">
+          <input
+            type="checkbox"
+            checked={showReturns}
+            onChange={(e) => setShowReturns(e.target.checked)}
+            className="h-4 w-4 rounded border-slate-300 accent-brand-600"
           />
-        </Field>
-        <Field label={t('list.type')}>
-          <Select value={type} onChange={(e) => { setType(e.target.value); setPage(1) }} aria-label={t('list.type')}>
-            <option value="">{t('list.anyType')}</option>
-            {LIST_TYPES.map((value) => <option key={value} value={value}>{typeLabel(t, value)}</option>)}
-          </Select>
-        </Field>
-        <Field label={t('common:status')}>
-          <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }} aria-label={t('common:status')}>
-            <option value="">{t('list.anyStatus')}</option>
-            {LIST_STATUSES.map((value) => <option key={value} value={value}>{statusLabel(t, value)}</option>)}
-          </Select>
-        </Field>
-        <Field label={t('common:employee')}>
-          <SearchableSelect
-            ariaLabel={t('common:employee')}
-            options={employeeOpts}
-            value={employeeId}
-            onChange={(v) => {
-              setPickedEmployee(employeeOpts.find((o) => o.value === v) ?? null)
-              setEmployeeId(v)
-              setPage(1)
-            }}
-            onSearch={setEmployeeQ}
-            placeholder={t('list.employeeSearch')}
-            selectPlaceholder={employees.isLoading ? t('list.loadingEmployees') : t('list.anyEmployee')}
-            notFound={employees.isError ? t('list.employeesError') : t('list.noEmployees')}
-          />
-        </Field>
-        <Field label={t('common:room')}>
-          <Select
-            value={roomId}
-            onChange={(e) => { setRoomId(e.target.value); setPage(1) }}
-            aria-label={t('common:room')}
-            disabled={rooms.isError}
-          >
-            <option value="">{t('list.anyRoom')}</option>
-            {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code}</option>)}
-          </Select>
-        </Field>
-        <Field label={t('common:department')}>
-          <Select
-            value={departmentId}
-            onChange={(e) => { setDepartmentId(e.target.value); setPage(1) }}
-            aria-label={t('common:department')}
-            disabled={departments.isError}
-          >
-            <option value="">{t('list.anyDepartment')}</option>
-            {(departments.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </Select>
-        </Field>
-        <Field label={t('list.assignedFrom')}>
-          <Input type="date" value={from} max={to || undefined} onChange={(e) => { setFrom(e.target.value); setPage(1) }} aria-label={t('list.assignedFrom')} />
-        </Field>
-        <Field label={t('list.assignedTo')}>
-          <Input type="date" value={to} min={from || undefined} onChange={(e) => { setTo(e.target.value); setPage(1) }} aria-label={t('list.assignedTo')} />
-        </Field>
-        <label className="flex items-end gap-2 pb-2 text-sm text-slate-700">
-          <input type="checkbox" checked={showReturns} onChange={(e) => setShowReturns(e.target.checked)} className="h-4 w-4 rounded border-slate-300" />
           {t('list.showReturnRows')}
         </label>
-        <div className="flex flex-col justify-end gap-1">
-          <Button variant="secondary" className="w-full" onClick={clearFilters}>{t('list.clearFilters')}</Button>
-          <p className="text-center text-xs text-slate-500" data-testid="active-filters" aria-live="polite">
-            {activeFilters === 0 ? t('list.noActiveFilters') : t('list.activeFilters', { count: activeFilters })}
-          </p>
-        </div>
+
+        {chips.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-700" data-testid="filter-chips">
+            {chips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pe-0.5 ps-2.5 text-xs"
+              >
+                <span className="font-medium text-slate-500">{chip.label}</span>
+                <span aria-hidden="true" className="text-slate-300">:</span>
+                <bdi className="inline-block max-w-[12rem] truncate align-middle font-medium text-slate-800">{chip.value}</bdi>
+                <button
+                  type="button"
+                  onClick={chip.remove}
+                  aria-label={t('list.chips.remove', { label: chip.label })}
+                  title={t('list.chips.remove', { label: chip.label })}
+                  className="ms-0.5 rounded-full p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {selected.length > 0 && (
@@ -469,7 +562,7 @@ export function AssignmentsPage() {
       <div className="card overflow-hidden">
         {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError && (list.error as { status?: number }).status === 404 ? (
           <EmptyState title={t('list.unavailable')} hint={t('list.unavailableHint')} />
-        ) : list.isError ? <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('list.empty')} hint={t('list.emptyHint')} /> : (
+        ) : list.isError ? <div className="p-4"><ErrorState bare error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('list.empty')} hint={t('list.emptyHint')} /> : (
           <>
             <TableWrap>
               <thead className="bg-slate-50"><tr>
@@ -531,7 +624,7 @@ export function AssignmentsPage() {
                     <td className="td"><Link to={`/assignments/${a.id}`}><Button size="sm" variant="secondary">{t('list.view')}</Button></Link></td>
                   </tr>
                   {showReturns && a.returnRecord && (
-                    <tr className="bg-slate-50/60 hover:bg-slate-100/60" data-testid="return-row">
+                    <tr className="bg-slate-50/60 hover:bg-slate-100/60 dark:bg-slate-500/10" data-testid="return-row">
                       {/* The checkbox cell of the pair, so the summary row keeps the same column count. */}
                       <td className="td" />
                       <td className="td ps-8 font-mono text-xs text-slate-500"><span aria-hidden="true" className="me-1 text-slate-400">↳</span><span dir="ltr">{a.assignmentCode}</span></td>

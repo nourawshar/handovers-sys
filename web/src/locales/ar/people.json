@@ -49,6 +49,19 @@
     "filterTeamsPlaceholder": "اكتب لتصفية الأقسام…",
     "statusFilter": "الحالة",
     "statusFilterAria": "تصفية الموظفين حسب الحالة",
+    "filters": {
+      "title": "المرشحات",
+      "active_zero": "لا مرشحات نشطة",
+      "active_one": "مرشح واحد نشط",
+      "active_two": "مرشحان نشطان",
+      "active_few": "{{count}} مرشحات نشطة",
+      "active_many": "{{count}} مرشحًا نشطًا",
+      "active_other": "{{count}} مرشح نشط",
+      "clearAll": "مسح الكل",
+      "groupWho": "الشخص",
+      "groupStatus": "عرض الحالة",
+      "chipClear": "إزالة مرشح {{label}}"
+    },
     "statusView": {
       "OPEN": "نشط + في إجازة",
       "ACTIVE": "نشط",

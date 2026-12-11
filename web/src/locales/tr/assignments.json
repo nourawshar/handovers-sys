@@ -41,6 +41,16 @@
     "activeFilters_one": "{{count}} etkin filtre",
     "activeFilters_other": "{{count}} etkin filtre",
     "noActiveFilters": "Filtre uygulanmadı",
+    "clearAll": "Tümünü temizle",
+    "groups": {
+      "heading": "Filtreler",
+      "what": "Ne",
+      "whoWhere": "Kim ve nerede",
+      "when": "Ne zaman"
+    },
+    "chips": {
+      "remove": "{{label}} filtresini kaldır"
+    },
     "selectAllAria": "Bu sayfadakilerin tümünü seç",
     "clearPageSelectionAria": "Bu sayfadaki seçimi temizle",
     "selectAllTitle": "Bu sayfadaki tüm aktif zimmetleri seç",

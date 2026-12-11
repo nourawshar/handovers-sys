@@ -41,6 +41,16 @@
     "activeFilters_one": "{{count}} active filter",
     "activeFilters_other": "{{count}} active filters",
     "noActiveFilters": "No filters applied",
+    "clearAll": "Clear all",
+    "groups": {
+      "heading": "Filters",
+      "what": "What",
+      "whoWhere": "Who and where",
+      "when": "When"
+    },
+    "chips": {
+      "remove": "Remove the {{label}} filter"
+    },
     "selectAllAria": "Select all on this page",
     "clearPageSelectionAria": "Clear the selection on this page",
     "selectAllTitle": "Select every active handover on this page",

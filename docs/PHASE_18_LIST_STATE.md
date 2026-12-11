@@ -34,3 +34,34 @@ Acceptance for every list (test it, do not assume):
 
 FE-18C uses `useBackToList('/assets')` etc. for the in-page "Back to …" links, so they behave like the browser arrow. Direct links still land on the list.
 The assignments list (`pages/PeoplePages.tsx`, AssignmentsPage) already reads `status/type/employeeId/roomId/departmentTeamId/q` from the URL — extend it with `sort`, `order` and `page` so it matches the rule, and keep its Phase 16 bulk bar working.
+
+## FE-18D — the assignments filter card (layout only, not list state)
+
+The owner's complaint was the shape of the box, not the URL contract: ten cells used to sit in one flat
+`grid sm:grid-cols-2 lg:grid-cols-4` (search, type, status, employee, room, department, from, to, the
+`showReturns` checkbox and the Clear button), so rows ended ragged and nothing was grouped. FE-18D keeps
+every key in the URL (FE-18B above must not regress) and only re-arranges the panel in
+`pages/PeoplePages.tsx`:
+
+- **Header strip** — small uppercase "Filters"; on the end side the count chip + a "Clear all" text
+  button, and only while something is active; otherwise the muted "No filters applied" sits in the chip's
+  place. `data-testid="active-filters"` stays on that element (a test reads it).
+- **Group "What"** — Search (`sm:col-span-2`, so half the row on `lg`), Type, Status →
+  `grid gap-3 sm:grid-cols-2 lg:grid-cols-4`, exactly one full row on `lg`.
+- **Group "Who and where"** — Employee (the existing `SearchableSelect`), Room, Department →
+  `sm:grid-cols-2 lg:grid-cols-3`.
+- **Group "When"** — the two dates side by side, each capped at 12rem
+  (`grid-cols-[repeat(2,minmax(0,12rem))]`) so they do not stretch like a search box.
+- **`showReturns`** — its own line under the groups; it is a display toggle, never a grid cell and never
+  a chip (nor part of the count).
+- **Chips row** — one chip per active filter (`Room: TR2`), each `×` removes **only** that key through the
+  same `f.set({ key: '', page: '' })` the control uses. The header count is `chips.length`, so badge and
+  row cannot disagree, and the row unmounts when nothing is filtered.
+- New strings live under `assignments.list`: `groups.heading|what|whoWhere|when`, `chips.remove`,
+  `clearAll` (en/tr/ar).
+
+Rules for the next person touching this card: every control keeps its own `<Field>` label; keep the
+controls the same height (`h-[38px]` — native `Select` is 2px shorter and `input[type=date]` 2px taller
+than `.input`, which is what made the baselines ragged); use logical utilities only (`ps/pe/ms/me`,
+`start/end`, flex order) so the Arabic RTL view mirrors without `rtl:` overrides.
+

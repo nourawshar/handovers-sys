@@ -69,31 +69,131 @@ export function useDebouncedValue<T>(value: T, delayMs = 350): T {
 }
 
 /**
+ * The element the app actually scrolls: AppLayout keeps a fixed header and puts the pages in
+ * `<main className="flex-1 overflow-y-auto">`, so the document itself never scrolls and
+ * `window.scrollY` is always 0 (finding t_8feacf8f). The hook therefore has to find the scroller
+ * instead of assuming the window — but it still falls back to the window on a plain document (a
+ * print sheet, a page outside the layout) so one hook works everywhere.
+ *
+ * `[data-app-scroll]` is set on that `<main>`; `main` is the second guess for a layout that has
+ * not been marked yet.
+ */
+const SCROLL_CONTAINER = '[data-app-scroll], main'
+
+type ScrollTarget = HTMLElement | Window
+
+function resolveScrollTarget(container?: () => HTMLElement | null): ScrollTarget {
+  const explicit = container?.()
+  if (explicit) return explicit
+  return document.querySelector<HTMLElement>(SCROLL_CONTAINER) ?? window
+}
+
+function scrollTopOf(target: ScrollTarget): number {
+  if (target !== window) return (target as HTMLElement).scrollTop
+  return window.scrollY || document.scrollingElement?.scrollTop || 0
+}
+
+/** How far the target can scroll at all — a list whose rows are still loading cannot reach `saved` yet. */
+function maxScrollOf(target: ScrollTarget): number {
+  if (target !== window) {
+    const el = target as HTMLElement
+    return Math.max(0, el.scrollHeight - el.clientHeight)
+  }
+  const doc = document.scrollingElement ?? document.documentElement
+  return Math.max(0, doc.scrollHeight - window.innerHeight)
+}
+
+function scrollToY(target: ScrollTarget, y: number) {
+  if (target !== window) (target as HTMLElement).scrollTop = y
+  else window.scrollTo(0, y)
+}
+
+/**
+ * Restore window is bounded so a list that never gets tall enough cannot hold the flag forever.
+ * Timers, not requestAnimationFrame: a background/hidden tab may never run rAF, and the restore has
+ * to happen even when the tab regained focus at the very moment the list mounted.
+ */
+const RESTORE_MAX_TRIES = 60 // × 50 ms ≈ 3 s
+const RESTORE_SETTLE_MS = 150
+
+/**
  * Scroll restoration for a list page: remember where the user was when they left and put them back
  * on return to the same list. Keyed by the caller (usually the pathname).
+ *
+ * Call it with the pathname only (`useScrollRestore(location.pathname)`); the second argument is an
+ * escape hatch for a page that owns a different scroller.
  */
-export function useScrollRestore(key: string) {
+export function useScrollRestore(key: string, options?: { container?: () => HTMLElement | null }) {
+  const container = options?.container
   useEffect(() => {
     const storageKey = `hvs:scroll:${key}`
-    const saved = sessionStorage.getItem(storageKey)
-    if (saved) {
-      const y = Number(saved)
-      if (Number.isFinite(y) && y > 0) {
-        // Two frames: let the list paint its rows first, otherwise the page is still short.
-        requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(0, y)))
+    const target = resolveScrollTarget(container)
+    // EventTarget keeps the add/remove calls identical for a window and for an element.
+    const bus = target as unknown as EventTarget
+
+    const saved = Number(sessionStorage.getItem(storageKey) ?? '')
+    const wanted = Number.isFinite(saved) && saved > 0 ? Math.round(saved) : 0
+    // While a restore is in flight our own scroll events must not overwrite the value we are
+    // restoring, so writes are suppressed until it lands (or is abandoned).
+    let restoring = wanted > 0
+    let disposed = false
+    let lastSaved = -1
+    let timer = 0
+
+    /**
+     * Write straight from the scroll handler, no timer: a pending timer would be lost when the list
+     * unmounts (and by then the container has already been re-clamped by the next page), so the
+     * value has to be current the moment the user clicks a row. Rounded + de-duplicated, a wheel
+     * gesture costs one tiny sessionStorage write per frame.
+     */
+    const onScroll = () => {
+      if (restoring || disposed) return
+      const y = Math.round(scrollTopOf(target))
+      if (y === lastSaved) return
+      lastSaved = y
+      sessionStorage.setItem(storageKey, String(y))
+    }
+
+    // A real gesture (wheel, touch, key, click) beats our restore: the user knows better.
+    const cancelRestore = () => { restoring = false }
+
+    bus.addEventListener('scroll', onScroll as EventListener, { passive: true })
+    for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+      bus.addEventListener(type, cancelRestore as EventListener, { passive: true })
+    }
+
+    let tries = 0
+    const attempt = () => {
+      if (disposed || !restoring) return
+      // Rows arrive from the API after mount; wait until the container is tall enough to hold the
+      // saved offset instead of clamping to a short page.
+      if (maxScrollOf(target) + 1 < wanted) {
+        if (++tries > RESTORE_MAX_TRIES) { restoring = false; return }
+        timer = window.setTimeout(attempt, 50)
+        return
+      }
+      scrollToY(target, wanted)
+      // Late layout (images, fonts, the second page of results) can push it away once more.
+      timer = window.setTimeout(() => {
+        if (disposed || !restoring) return
+        if (Math.abs(scrollTopOf(target) - wanted) > 1 && maxScrollOf(target) + 1 >= wanted) {
+          scrollToY(target, wanted)
+        }
+        restoring = false
+      }, RESTORE_SETTLE_MS)
+    }
+
+    if (restoring) timer = window.setTimeout(attempt, 0)
+
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+      bus.removeEventListener('scroll', onScroll as EventListener)
+      for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        bus.removeEventListener(type, cancelRestore as EventListener)
       }
     }
-    let frame = 0
-    const onScroll = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => sessionStorage.setItem(storageKey, String(window.scrollY)))
-    }
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener('scroll', onScroll)
-    }
-  }, [key])
+  }, [key, container])
 }
 
 /**

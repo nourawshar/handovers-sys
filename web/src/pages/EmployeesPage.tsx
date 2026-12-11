@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, CheckCircle2, Eye, EyeOff, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
@@ -6,16 +6,16 @@ import { useAssets, useBulkDeleteEmployees, useBulkSetEmployeeStatus, useDepartm
 import type { BulkEmployeeSkipped } from '@/api/types'
 import type { EmployeeSavePayload } from '@/api/hooks'
 import type { Employee } from '@/api/types'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { fmtDate } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
-import { useDebounce } from '@/lib/useDebounce'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { ApiError, api, errorText } from '@/api/client'
 import { normEmployee, normList } from '@/api/normalize'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, TableWrap, Textarea } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner, TableWrap, Textarea } from '@/components/ui'
 import AssetDrawer from '@/pages/assets/AssetDrawer'
 
 /** Tone per employee status — the label itself comes from `people:status.*`, never from the server value. */
@@ -111,7 +111,7 @@ function Devices({ employeeId, onOpen }: { employeeId: string; onOpen: (id: stri
   const { t } = useTranslation(['people', 'common'])
   const { data, isLoading, isError } = useAssets({ holderId: employeeId, pageSize: 20 })
   if (isLoading) return <span className="text-xs text-slate-400">{t('common:loading')}</span>
-  if (isError) return <span className="text-xs text-red-600">{t('employees.devicesError')}</span>
+  if (isError) return <span className="text-xs text-red-600 dark:text-red-400">{t('employees.devicesError')}</span>
   if (!data?.items.length) return <span className="text-xs text-slate-400">{t('employees.devicesEmpty')}</span>
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -126,6 +126,35 @@ function Devices({ employeeId, onOpen }: { employeeId: string; onOpen: (id: stri
 }
 
 /**
+ * Phase 18 FE-18E — one active filter as a removable chip. The `×` clears exactly that filter, never the rest:
+ * the card shows no chips at all when nothing is active, so an empty row can never sit under the controls.
+ */
+function FilterChip({ label, value, onClear, clearAria }: {
+  label: string
+  /** The picked value, not the filter's name — a room CODE stays left-to-right even inside Arabic. */
+  value: ReactNode
+  onClear: () => void
+  clearAria: string
+}) {
+  return (
+    <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-slate-50 py-0.5 ps-2.5 pe-1 text-xs ring-1 ring-inset ring-slate-200" data-testid="employees-filter-chip">
+      <span className="shrink-0 text-slate-500">{label}:</span>
+      <span className="min-w-0 truncate font-medium text-slate-900">{value}</span>
+      <button
+        type="button"
+        onClick={onClear}
+        aria-label={clearAria}
+        title={clearAria}
+        className="shrink-0 rounded-full p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-600"
+        data-testid="employees-chip-clear"
+      >
+        <X className="h-3 w-3" />
+      </button>
+    </span>
+  )
+}
+
+/**
  * Per-row delete. Phase 17: it opens the very same `BulkEmployeesDialog` as the selection bar, just with one id —
  * so a single row and a selection get the same confirm (handover history blocks deletion; that is why "Left"
  * exists) and the same result panel with the server's per-row reason. The old `window.confirm` copy, which
@@ -134,7 +163,7 @@ function Devices({ employeeId, onOpen }: { employeeId: string; onOpen: (id: stri
 function DeleteEmployeeRowButton({ employee, onDelete }: { employee: Employee; onDelete: () => void }) {
   const { t } = useTranslation('people')
   return (
-    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={onDelete} aria-label={t('employees.deleteAria', { name: employee.fullName })}>
+    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50 dark:hover:bg-red-500/15 dark:text-red-400" onClick={onDelete} aria-label={t('employees.deleteAria', { name: employee.fullName })}>
       <Trash2 className="h-4 w-4" />
     </Button>
   )
@@ -210,13 +239,23 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={isEdit ? t('employees.form.titleEdit', { name: employee?.fullName }) : t('employees.form.titleNew')}>
-      <form onSubmit={submit} className="card mt-4 w-full max-w-lg gap-4">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">{isEdit ? t('employees.form.titleEdit', { name: employee?.fullName }) : t('employees.form.titleNew')}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={t('common:close')}>✕</Button>
-        </div>
-        <div className="grid gap-4 px-5 py-4">
+    <Dialog
+      title={isEdit ? t('employees.form.titleEdit', { name: employee?.fullName }) : t('employees.form.titleNew')}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={<>
+        {error instanceof Error && !leftBlock && (
+          <ApiErrorBanner
+            className="me-auto px-3 py-2 text-xs"
+            error={error}
+            onDismiss={() => { setError(null); setFieldErrors({}) }}
+          />
+        )}
+        <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? t('employees.form.save') : t('employees.form.create')}</Button>
+      </>}
+    >
+        <div className="grid gap-4">
           <Field label={t('employees.form.fullName')} required error={fieldErrors.fullName}>
             <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder={t('employees.form.fullNamePlaceholder')} autoFocus invalid={!!fieldErrors.fullName} />
           </Field>
@@ -253,16 +292,16 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
             </Field>
           )}
           {leftBlock && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5" data-testid="left-blocked" role="alert">
-              <p className="flex items-start gap-2 text-sm font-medium text-amber-900">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/15" data-testid="left-blocked" role="alert">
+              <p className="flex items-start gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 {t('employees.form.leftBlockedTitle')}
               </p>
-              <p className="mt-1 text-xs text-amber-800">{t('employees.form.leftBlockedHint', { name: employee?.fullName ?? '' })}</p>
+              <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{t('employees.form.leftBlockedHint', { name: employee?.fullName ?? '' })}</p>
               {leftBlock.codes.length > 0 && (
                 <ul className="mt-2 flex flex-wrap gap-1.5" data-testid="left-blocked-codes">
                   {leftBlock.codes.map((code) => (
-                    <li key={code} className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900" dir="ltr">{code}</li>
+                    <li key={code} className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900 dark:text-amber-200" dir="ltr">{code}</li>
                   ))}
                 </ul>
               )}
@@ -276,19 +315,7 @@ function EmployeeFormModal({ employee, onClose }: { employee: Employee | null; o
             </div>
           )}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error instanceof Error && !leftBlock && (
-            <ApiErrorBanner
-              className="me-auto px-3 py-2 text-xs"
-              error={error}
-              onDismiss={() => { setError(null); setFieldErrors({}) }}
-            />
-          )}
-          <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? t('employees.form.save') : t('employees.form.create')}</Button>
-        </div>
-      </form>
-    </div>
+    </Dialog>
   )
 }
 
@@ -348,66 +375,54 @@ function BulkEmployeesDialog({ ids, names, status, onClose, onApplied }: {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="bulk-employees-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose()
-      }}
+    <Dialog
+      title={status
+        ? t('employees.bulk.statusTitle', { status: t(`status.${status}`) })
+        : t('employees.bulk.deleteTitle', { count: ids.length })}
+      subtitle={ids.length > 1 ? t('employees.bulk.selected', { count: ids.length }) : undefined}
+      onClose={() => { if (!pending) onClose() }}
+      width="max-w-xl"
+      footer={result ? (
+        <Button variant="secondary" onClick={onClose}>{t('common:close')}</Button>
+      ) : (
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={pending}>{t('common:cancel')}</Button>
+          <Button variant={status ? 'primary' : 'danger'} onClick={submit} loading={pending}>
+            {status ? t('employees.bulk.statusConfirm') : t('employees.bulk.deleteConfirm')}
+          </Button>
+        </>
+      )}
     >
-      <div className="card w-full max-w-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 id="bulk-employees-title" className="text-base font-semibold text-slate-900">
-              {status
-                ? t('employees.bulk.statusTitle', { status: t(`status.${status}`) })
-                : t('employees.bulk.deleteTitle', { count: ids.length })}
-            </h2>
-            {ids.length > 1 && <p className="mt-0.5 text-xs text-slate-500">{t('employees.bulk.selected', { count: ids.length })}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={pending}
-            aria-label={t('common:close')}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
         {result ? (
-          <div className="space-y-4 px-5 py-4">
+          <div className="space-y-4">
             {result.done.length > 0 && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5" data-testid="bulk-done">
-                <p className="flex items-start gap-2 text-sm font-medium text-emerald-900">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 dark:border-emerald-500/30 dark:bg-emerald-500/15" data-testid="bulk-done">
+                <p className="flex items-start gap-2 text-sm font-medium text-emerald-900 dark:text-emerald-200">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   {status
                     ? t('employees.bulk.statusDone', { count: result.done.length })
                     : t('employees.bulk.deletedDone', { count: result.done.length })}
                 </p>
-                {status && <p className="mt-0.5 text-xs text-emerald-800">{t('employees.bulk.statusDoneHint')}</p>}
+                {status && <p className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">{t('employees.bulk.statusDoneHint')}</p>}
                 <ul className="mt-2 flex flex-wrap gap-1.5" data-testid="bulk-done-names">
                   {result.done.map((name) => (
-                    <li key={name} className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">{name}</li>
+                    <li key={name} className="rounded bg-white px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">{name}</li>
                   ))}
                 </ul>
               </div>
             )}
 
             {result.skipped.length > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5" data-testid="bulk-skipped">
-                <p className="flex items-center gap-2 text-sm font-medium text-amber-900">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/15" data-testid="bulk-skipped">
+                <p className="flex items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
                   <AlertTriangle className="h-4 w-4 shrink-0" /> {t('employees.bulk.skippedTitle', { count: result.skipped.length })}
                 </p>
-                <p className="mt-1 text-xs text-amber-800">{t('employees.bulk.skippedHint')}</p>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{t('employees.bulk.skippedHint')}</p>
                 <ul className="mt-2 space-y-2">
                   {result.skipped.map((row) => (
                     <li key={row.id} className="text-xs">
-                      <span className="font-semibold text-amber-900">{row.fullName ?? row.id}</span>
-                      <span className="mt-0.5 block text-amber-800" data-testid="bulk-skip-reason">{reasonText(row.reason)}</span>
+                      <span className="font-semibold text-amber-900 dark:text-amber-200">{row.fullName ?? row.id}</span>
+                      <span className="mt-0.5 block text-amber-800 dark:text-amber-300" data-testid="bulk-skip-reason">{reasonText(row.reason)}</span>
                       {status === 'LEFT' && ACTIVE_HANDOVER_REASONS.has(row.reason) && (
                         <Link
                           to={`/assignments?status=ACTIVE&employeeId=${row.id}`}
@@ -422,13 +437,9 @@ function BulkEmployeesDialog({ ids, names, status, onClose, onApplied }: {
                 </ul>
               </div>
             )}
-
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={onClose}>{t('common:close')}</Button>
-            </div>
           </div>
         ) : (
-          <div className="space-y-4 px-5 py-4">
+          <div className="space-y-4">
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('employees.bulk.listLabel', { count: ids.length })}</p>
               <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto text-sm text-slate-800" data-testid="bulk-targets">
@@ -437,40 +448,35 @@ function BulkEmployeesDialog({ ids, names, status, onClose, onApplied }: {
             </div>
 
             {status === 'LEFT' ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5" data-testid="bulk-left-explain">
-                <p className="text-sm font-medium text-amber-900">{t('employees.bulk.leftExplain')}</p>
-                <p className="mt-1 text-xs text-amber-800">{t('employees.bulk.leftKeep')}</p>
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/15" data-testid="bulk-left-explain">
+                <p className="text-sm font-medium text-amber-900 dark:text-amber-200">{t('employees.bulk.leftExplain')}</p>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{t('employees.bulk.leftKeep')}</p>
               </div>
             ) : status ? (
               <p className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2.5 text-sm text-brand-900" data-testid="bulk-status-explain">
                 {t('employees.bulk.statusExplain')}
               </p>
             ) : (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5" data-testid="bulk-delete-explain">
-                <p className="text-sm text-red-900">{t('employees.bulk.deleteExplain')}</p>
-                <p className="mt-1 text-xs font-semibold text-red-800">{t('employees.bulk.deleteWarn')}</p>
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 dark:border-red-500/30 dark:bg-red-500/15" data-testid="bulk-delete-explain">
+                <p className="text-sm text-red-900 dark:text-red-200">{t('employees.bulk.deleteExplain')}</p>
+                <p className="mt-1 text-xs font-semibold text-red-800 dark:text-red-300">{t('employees.bulk.deleteWarn')}</p>
               </div>
             )}
 
             {error && (
-              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="bulk-error">{error}</p>
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300" data-testid="bulk-error">{error}</p>
             )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" onClick={onClose} disabled={pending}>{t('common:cancel')}</Button>
-              <Button variant={status ? 'primary' : 'danger'} onClick={submit} loading={pending}>
-                {status ? t('employees.bulk.statusConfirm') : t('employees.bulk.deleteConfirm')}
-              </Button>
-            </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
 export default function EmployeesPage() {
   const { t } = useTranslation(['people', 'common'])
+  const loc = useLocation()
+  // Back from a row returns to the same scroll position in the same filtered list.
+  useScrollRestore(loc.pathname)
   const user = useAuthStore((s) => s.user)
   const admin = isAdmin(user)
   /**
@@ -481,27 +487,38 @@ export default function EmployeesPage() {
   const canBulk = user?.role === 'ADMIN' || user?.role === 'MANAGER'
   const rooms = useRooms()
   const depts = useDepartments()
-  const [q, setQ] = useState('')
-  const [roomId, setRoomIdRaw] = useState('')
-  const [departmentTeamId, setDeptRaw] = useState('')
-  /** The page opens on Active + On leave; people who left are one click away (Phase 17 FE-17C). */
-  const [statusView, setStatusView] = useState<StatusView>('OPEN')
+  /**
+   * Phase 18 FE-18B — the URL is the only copy of every filter (docs/PHASE_18_LIST_STATE.md): opening an
+   * employee and pressing Back lands on the same room / team / status / sort / page, not on a clean list.
+   * No filter keeps a second `useState` here.
+   */
+  const f = useListUrlState(['q', 'roomId', 'departmentTeamId', 'status', 'sort', 'order', 'page'])
+  const urlQ = f.get('q')
+  const roomId = f.get('roomId')
+  const departmentTeamId = f.get('departmentTeamId')
+  const page = Math.max(1, Number(f.get('page')) || 1)
+  const setPage = (p: number) => f.set({ page: p > 1 ? p : '' })
+  /**
+   * The status view (Phase 17 FE-17C) is a filter too. `OPEN` is the default, so it is never written to the URL:
+   * the everyday list opens with a clean link and “Clear” has nothing to remove.
+   */
+  const rawStatus = f.get('status')
+  const statusView: StatusView = (STATUS_VIEWS as readonly string[]).includes(rawStatus) ? (rawStatus as StatusView) : 'OPEN'
   /** The view the operator was in before “Show who left”, so “Hide” returns them to it. */
   const prevView = useRef<StatusView>('OPEN')
-  const [sp, setSp] = useSearchParams()
-  const page = Number(sp.get('page') ?? 1) || 1
-  const setPage = (p: number) => setSp((prev) => { const n = new URLSearchParams(prev); if (p > 1) n.set('page', String(p)); else n.delete('page'); return n }, { replace: true })
   const { sort, order, toggle } = useSort('fullName', 'asc')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [openAsset, setOpenAsset] = useState<string | null>(null)
   const [form, setForm] = useState<{ open: boolean; editing: Employee | null }>({ open: false, editing: null })
-  const dq = useDebounce(q)
-  // Page returns to 1 whenever a filter changes (sort changes are handled by useSort).
-  const resetPage = () => setPage(1)
-  const setRoomId = (v: string) => { setRoomIdRaw(v); resetPage() }
-  const setDept = (v: string) => { setDeptRaw(v); resetPage() }
-  const firstQ = useRef(true)
-  useEffect(() => { if (firstQ.current) { firstQ.current = false; return } resetPage() }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** The search box keeps the operator's characters (the caret never jumps); only the settled value is written. */
+  const [q, setQ] = useState(urlQ)
+  const dq = useDebouncedValue(q)
+  // Input → URL (debounced), and a filter change puts the list back on page 1 in the same set().
+  useEffect(() => { if (dq !== urlQ) f.set({ q: dq, page: '' }) }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  // URL → input, for Back / a deep link / a cleared filter (never mid-word: `dq` is still behind then).
+  useEffect(() => { if (urlQ !== dq) setQ(urlQ) }, [urlQ]) // eslint-disable-line react-hooks/exhaustive-deps
+  const setRoomId = (v: string) => f.set({ roomId: v, page: '' })
+  const setDept = (v: string) => f.set({ departmentTeamId: v, page: '' })
 
   // Team leaders are scoped server-side (their room only); we hide the room filter for them.
   const leader = user?.role === 'TEAM_LEADER'
@@ -523,16 +540,25 @@ export default function EmployeesPage() {
   const currentPage = Math.min(Math.max(1, page), pageCount)
   const items = visibleRows.slice((currentPage - 1) * LIST_PAGE_SIZE, currentPage * LIST_PAGE_SIZE)
   const toggleLeavers = () => {
-    resetPage()
-    if (leaversVisible) { setStatusView(prevView.current); return }
+    if (leaversVisible) { f.set({ status: prevView.current === 'OPEN' ? '' : prevView.current, page: '' }); return }
     prevView.current = statusView
-    setStatusView('ALL')
+    f.set({ status: 'ALL', page: '' })
   }
   const pickStatusView = (next: StatusView) => {
     if (next === statusView) return
-    setStatusView(next)
-    resetPage()
+    f.set({ status: next === 'OPEN' ? '' : next, page: '' })
   }
+
+  /* ---------- Phase 18 FE-18E: the filter card ---------- */
+  // A filter counts when it is not the default: a search word, a room, a team, and a status view other than OPEN.
+  // The room is not a filter at all for a team leader (the server already scopes them to it), so it never counts.
+  const activeFilters = [urlQ, leader ? '' : roomId, departmentTeamId, statusView === 'OPEN' ? '' : statusView].filter(Boolean).length
+  // The chips name what was picked: the room CODE, the team NAME. Until the option lists answer, the raw id is better
+  // than an empty chip — it is still what the URL says.
+  const roomChip = (rooms.data ?? []).find((r) => r.id === roomId)?.code ?? roomId
+  const teamChip = (depts.data ?? []).find((d) => d.id === departmentTeamId)?.name ?? departmentTeamId
+  // “Clear all” empties the filters themselves in one write — sort, order and the page survive it.
+  const clearFilters = () => { setQ(''); f.set({ q: '', roomId: '', departmentTeamId: '', status: '', page: '' }) }
 
   /* ---------- Phase 17: row selection → bulk status / bulk delete ---------- */
   // Same pattern as the assignment list: a page-scoped select-all, and a selection that belongs to the rows it
@@ -576,28 +602,117 @@ export default function EmployeesPage() {
         subtitle={leader && user?.room ? t('employees.subtitleRoom', { code: user.room.code }) : t('employees.subtitle')}
         actions={admin ? <Button variant="primary" onClick={() => setForm({ open: true, editing: null })}><Plus className="h-4 w-4" />{t('employees.new')}</Button> : undefined}
       />
-      <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="relative">
-          <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('employees.searchPlaceholder')} className="ps-9" aria-label={t('employees.searchAria')} />
+      {/*
+        Phase 18 FE-18E — one filter card instead of a four-column grid of loose controls.
+        Before this the search box, the Room select and the Team select were bare (placeholder only) while Status sat
+        inside a <Field>, so Status started one label-row lower and the whole row looked broken. Now every control in
+        a row carries the same <Field> label, so all four start on the same pixel line.
+      */}
+      <div className="card mb-4 overflow-hidden" data-testid="employees-filters">
+        {/* Header strip: what the card is, and — only when something is on — how many filters and a way out. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 dark:border-slate-700">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('employees.filters.title')}</h2>
+          {activeFilters > 0 && (
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-500" aria-live="polite" data-testid="employees-active-filters">
+                {t('employees.filters.active', { count: activeFilters })}
+              </span>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="rounded text-xs font-semibold text-brand-700 underline-offset-2 hover:underline"
+                data-testid="employees-clear-filters"
+              >
+                {t('employees.filters.clearAll')}
+              </button>
+            </div>
+          )}
         </div>
-        {!leader && (
-          <SearchableSelect ariaLabel={t('employees.form.room')} options={(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code }))} value={roomId} onChange={setRoomId} placeholder={t('employees.filterRoomsPlaceholder')} selectPlaceholder={t('employees.allRooms')} notFound={t('common:notFound')} />
+
+        {/* Who and Status view share one band: both group headings sit on the same line, so all four controls
+            start on the same pixel line. From xl the status view is a narrow column after the three Who columns;
+            below that the group drops under them at full width — never a half row and never a squeezed column. */}
+        <div className="px-4 py-3 xl:flex xl:items-start xl:gap-6">
+          <section className="min-w-0 flex-1">
+            <p className="mb-2 h-4 text-[11px] font-semibold uppercase leading-4 tracking-wider text-slate-400">{t('employees.filters.groupWho')}</p>
+            <div className={`grid gap-3 sm:grid-cols-2 ${leader ? '' : 'lg:grid-cols-3'}`}>
+              <Field label={t('common:search')}>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('employees.searchPlaceholder')} className="ps-9" maxLength={100} aria-label={t('employees.searchAria')} />
+                </div>
+              </Field>
+              {!leader && (
+                <Field label={t('employees.form.room')}>
+                  <SearchableSelect ariaLabel={t('employees.form.room')} options={(rooms.data ?? []).map((r) => ({ value: r.id, label: r.code }))} value={roomId} onChange={setRoomId} placeholder={t('employees.filterRoomsPlaceholder')} selectPlaceholder={t('employees.allRooms')} notFound={t('common:notFound')} />
+                </Field>
+              )}
+              <Field label={t('employees.form.team')}>
+                <SearchableSelect ariaLabel={t('employees.form.team')} options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder={t('employees.filterTeamsPlaceholder')} selectPlaceholder={t('employees.allTeams')} notFound={t('common:notFound')} />
+              </Field>
+            </div>
+          </section>
+
+          {/* Status view — the tested select, now labelled like everything above it. */}
+          <section className="mt-3 min-w-0 border-t border-slate-100 pt-3 sm:mt-4 xl:mt-0 xl:w-64 xl:shrink-0 xl:border-0 xl:pt-0 dark:border-slate-700">
+            <p className="mb-2 h-4 text-[11px] font-semibold uppercase leading-4 tracking-wider text-slate-400">{t('employees.filters.groupStatus')}</p>
+            <Field label={t('employees.statusFilter')}>
+              <Select
+                value={statusView}
+                onChange={(e) => pickStatusView(e.target.value as StatusView)}
+                aria-label={t('employees.statusFilterAria')}
+                /* A <select> lays out 2px shorter than an <input> in Chrome; pinning the height keeps the row level. */
+                className="h-[38px]"
+                data-testid="employees-status-filter"
+              >
+                {STATUS_VIEWS.map((v) => (
+                  <option key={v} value={v}>{t(`employees.statusView.${v}`)}</option>
+                ))}
+              </Select>
+            </Field>
+          </section>
+        </div>
+
+        {/* Active filters, each removable on its own — the row does not exist when nothing is filtered. */}
+        {activeFilters > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 px-4 py-2.5 dark:border-slate-700" data-testid="employees-filter-chips">
+            {urlQ && (
+              <FilterChip
+                label={t('common:search')}
+                value={urlQ}
+                clearAria={t('employees.filters.chipClear', { label: t('common:search') })}
+                onClear={() => { setQ(''); f.set({ q: '', page: '' }) }}
+              />
+            )}
+            {!leader && roomId && (
+              <FilterChip
+                label={t('employees.form.room')}
+                value={<span dir="ltr">{roomChip}</span>}
+                clearAria={t('employees.filters.chipClear', { label: t('employees.form.room') })}
+                onClear={() => setRoomId('')}
+              />
+            )}
+            {departmentTeamId && (
+              <FilterChip
+                label={t('employees.form.team')}
+                value={teamChip}
+                clearAria={t('employees.filters.chipClear', { label: t('employees.form.team') })}
+                onClear={() => setDept('')}
+              />
+            )}
+            {statusView !== 'OPEN' && (
+              <FilterChip
+                label={t('employees.statusFilter')}
+                value={t(`employees.statusView.${statusView}`)}
+                clearAria={t('employees.filters.chipClear', { label: t('employees.statusFilter') })}
+                onClear={() => pickStatusView('OPEN')}
+              />
+            )}
+          </div>
         )}
-        <SearchableSelect ariaLabel={t('employees.form.team')} options={(depts.data ?? []).map((d) => ({ value: d.id, label: d.name }))} value={departmentTeamId} onChange={setDept} placeholder={t('employees.filterTeamsPlaceholder')} selectPlaceholder={t('employees.allTeams')} notFound={t('common:notFound')} />
-        <Field label={t('employees.statusFilter')}>
-          <Select
-            value={statusView}
-            onChange={(e) => pickStatusView(e.target.value as StatusView)}
-            aria-label={t('employees.statusFilterAria')}
-            data-testid="employees-status-filter"
-          >
-            {STATUS_VIEWS.map((v) => (
-              <option key={v} value={v}>{t(`employees.statusView.${v}`)}</option>
-            ))}
-          </Select>
-        </Field>
-        <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-4" data-testid="employees-status-bar">
+
+        {/* Footer strip — a test reads both of these testids, so they stay exactly where they were. */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2.5 dark:border-slate-700" data-testid="employees-status-bar">
           <p className="text-xs text-slate-500" aria-live="polite" data-testid="employees-visible-count">
             {t('employees.summary', { count: visibleRows.length })}
           </p>
@@ -644,7 +759,7 @@ export default function EmployeesPage() {
         </div>
       )}
       <div className="card overflow-hidden">
-        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div> : !allRows.length ? (
+        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState bare error={list.error} onRetry={() => list.refetch()} /></div> : !allRows.length ? (
           <EmptyState title={t('employees.empty')} action={admin ? <Button variant="secondary" size="sm" onClick={() => setForm({ open: true, editing: null })}><Plus className="h-4 w-4" />{t('employees.new')}</Button> : undefined} />
         ) : !visibleRows.length ? (
           <EmptyState

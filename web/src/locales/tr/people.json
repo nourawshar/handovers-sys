@@ -37,6 +37,15 @@
     "filterTeamsPlaceholder": "Departman aramak için yazın…",
     "statusFilter": "Durum",
     "statusFilterAria": "Personeli duruma göre filtrele",
+    "filters": {
+      "title": "Filtreler",
+      "active_one": "{{count}} etkin filtre",
+      "active_other": "{{count}} etkin filtre",
+      "clearAll": "Tümünü temizle",
+      "groupWho": "Kim",
+      "groupStatus": "Durum görünümü",
+      "chipClear": "{{label}} filtresini kaldır"
+    },
     "statusView": {
       "OPEN": "Aktif + İzinli",
       "ACTIVE": "Aktif",
