@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import { KeyRound, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useDeleteUser, useResetUserPassword, useRooms, useSaveUser, useUsers } from '@/api/hooks'
@@ -9,7 +9,7 @@ import type { Role } from '@/api/types'
 import { ApiError } from '@/api/client'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { useAuthStore } from '@/store/auth'
-import { useDebounce } from '@/lib/useDebounce'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { Badge, Button, EmptyState, Field, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
@@ -217,22 +217,28 @@ function DeleteUserButton({ user, currentUserId, onMessage }: { user: User; curr
 export default function UsersSettingsPage() {
   const { t } = useTranslation(['settings', 'common', 'nav'])
   const currentUser = useAuthStore((s) => s.user)
-  const [q, setQ] = useState('')
-  const [sp, setSp] = useSearchParams()
-  const page = Number(sp.get('page') ?? 1) || 1
-  const role = sp.get('role') ?? ''
-  const active = sp.get('isActive') ?? ''
+  const loc = useLocation()
+  // Back from a user row lands on the same scroll position in the same filtered list.
+  useScrollRestore(loc.pathname)
+  /**
+   * Phase 18 FE-18B — the URL is the only copy of every filter (docs/PHASE_18_LIST_STATE.md), so Back, a
+   * reload and a copied link show the same users in the same order. `role` / `isActive` are validated here
+   * because `GET /users` answers 400 for a value outside its enums — a typo'd link lands on the plain list.
+   */
+  const f = useListUrlState(['q', 'role', 'isActive', 'sort', 'order', 'page'])
+  const urlQ = f.get('q')
+  const rawRole = f.get('role')
+  const role = (ROLES as readonly string[]).includes(rawRole) ? rawRole : ''
+  const rawActive = f.get('isActive')
+  const active = rawActive === 'true' || rawActive === 'false' ? rawActive : ''
+  const page = Math.max(1, Number(f.get('page')) || 1)
+  const setPage = (p: number) => f.set({ page: p > 1 ? p : '' })
   const { sort, order, toggle } = useSort('createdAt', 'desc')
-  const patchSp = (patch: Record<string, string>) => setSp((prev) => {
-    const n = new URLSearchParams(prev)
-    for (const [k, v] of Object.entries(patch)) (v ? n.set(k, v) : n.delete(k))
-    if (!('page' in patch)) n.delete('page')
-    return n
-  }, { replace: true })
-  const setPage = (p: number) => patchSp({ page: p > 1 ? String(p) : '' })
-  const dq = useDebounce(q)
-  const firstQ = useRef(true)
-  useEffect(() => { if (firstQ.current) { firstQ.current = false; return } patchSp({}) }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** The box keeps the operator's characters; only the settled value is written, and page goes back to 1 with it. */
+  const [q, setQ] = useState(urlQ)
+  const dq = useDebouncedValue(q)
+  useEffect(() => { if (dq !== urlQ) f.set({ q: dq, page: '' }) }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (urlQ !== dq) setQ(urlQ) }, [urlQ]) // eslint-disable-line react-hooks/exhaustive-deps
   const list = useUsers({
     q: dq || undefined,
     role: role || undefined,
@@ -267,13 +273,13 @@ export default function UsersSettingsPage() {
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative sm:col-span-2">
           <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('users.searchPlaceholder')} className="ps-9" aria-label={t('users.searchAria')} />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('users.searchPlaceholder')} className="ps-9" maxLength={100} aria-label={t('users.searchAria')} />
         </div>
-        <Select value={role} onChange={(e) => patchSp({ role: e.target.value })} aria-label={t('users.roleFilterAria')}>
+        <Select value={role} onChange={(e) => f.set({ role: e.target.value, page: '' })} aria-label={t('users.roleFilterAria')}>
           <option value="">{t('users.anyRole')}</option>
           {ROLES.map((r) => <option key={r} value={r}>{roleLabel(t, r)}</option>)}
         </Select>
-        <Select value={active} onChange={(e) => patchSp({ isActive: e.target.value })} aria-label={t('users.statusFilterAria')}>
+        <Select value={active} onChange={(e) => f.set({ isActive: e.target.value, page: '' })} aria-label={t('users.statusFilterAria')}>
           <option value="">{t('users.anyStatus')}</option>
           <option value="true">{t('users.active')}</option>
           <option value="false">{t('users.inactive')}</option>

@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { Search } from 'lucide-react'
 import { useAuditLogs, useUsers } from '@/api/hooks'
 import type { AuditLogEntry } from '@/api/types'
-import { useDebounce } from '@/lib/useDebounce'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { Badge, Button, EmptyState, Field, Input, PageHeader, SearchableSelect, Spinner, TableWrap } from '@/components/ui'
 import { FailState, Pager, actionLabel, sortTitle, targetLabel } from './settingsUi'
 
 const PAGE_SIZE = 25
+
+/** `GET /audit-logs` wants a UUID for `actorId`; a typo'd deep link drops the filter instead of answering 400. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const asUuid = (v: string) => (UUID_RE.test(v.trim()) ? v.trim() : '')
 
 /** Collapsible JSON "meta" cell — stays unstyled/pre so deep payloads are readable. */
 function MetaCell({ entry }: { entry: AuditLogEntry }) {
@@ -31,31 +35,39 @@ function MetaCell({ entry }: { entry: AuditLogEntry }) {
 
 export default function LogsPage() {
   const { t } = useTranslation(['settings', 'common'])
-  const [actorId, setActorId] = useState('')
-  const [action, setAction] = useState('')
-  const [q, setQ] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [sp, setSp] = useSearchParams()
-  const page = Number(sp.get('page') ?? 1) || 1
+  const loc = useLocation()
+  // Back from anywhere lands on the same scroll position in the same filtered trail.
+  useScrollRestore(loc.pathname)
+  /**
+   * Phase 18 FE-18B — the URL is the only copy of every filter (docs/PHASE_18_LIST_STATE.md): a reload (F5)
+   * while filtered, Back from a target page and a copied link all reproduce the same rows.
+   */
+  const f = useListUrlState(['q', 'actorId', 'action', 'from', 'to', 'sort', 'order', 'page'])
+  const urlQ = f.get('q')
+  const urlAction = f.get('action')
+  const actorId = asUuid(f.get('actorId'))
+  const from = f.get('from')
+  const to = f.get('to')
+  const page = Math.max(1, Number(f.get('page')) || 1)
+  const setPage = (p: number) => f.set({ page: p > 1 ? p : '' })
   const { sort, order, toggle } = useSort('createdAt', 'desc')
-  const setPage = (p: number) => setSp((prev) => { const n = new URLSearchParams(prev); if (p > 1) n.set('page', String(p)); else n.delete('page'); return n }, { replace: true })
 
-  const dAction = useDebounce(action)
-  const dQ = useDebounce(q)
-  // Any filter change returns to page 1 (skip the initial mount so a deep-linked page survives).
-  const firstFilters = useRef(true)
-  useEffect(() => {
-    if (firstFilters.current) { firstFilters.current = false; return }
-    setPage(1)
-  }, [actorId, dAction, dQ, from, to]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Both text boxes keep the operator's characters; only the settled value is written, with page back to 1. */
+  const [q, setQ] = useState(urlQ)
+  const dq = useDebouncedValue(q)
+  const [action, setAction] = useState(urlAction)
+  const dAction = useDebouncedValue(action)
+  useEffect(() => { if (dq !== urlQ) f.set({ q: dq, page: '' }) }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (urlQ !== dq) setQ(urlQ) }, [urlQ]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (dAction !== urlAction) f.set({ action: dAction, page: '' }) }, [dAction]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (urlAction !== dAction) setAction(urlAction) }, [urlAction]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Actor dropdown is built from the (ADMIN-only) users list.
   const users = useUsers({ pageSize: 100 })
   const list = useAuditLogs({
     actorId: actorId || undefined,
     action: dAction || undefined,
-    q: dQ || undefined,
+    q: dq || undefined,
     from: from || undefined,
     to: to || undefined,
     ...sortParams(sort, order),
@@ -76,23 +88,23 @@ export default function LogsPage() {
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative sm:col-span-2 lg:col-span-1">
           <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('logs.searchPlaceholder')} className="ps-9" aria-label={t('logs.searchAria')} />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('logs.searchPlaceholder')} className="ps-9" maxLength={100} aria-label={t('logs.searchAria')} />
         </div>
         <SearchableSelect
           ariaLabel={t('logs.actor')}
           options={(users.data?.items ?? []).map((u) => ({ value: u.id, label: `${u.fullName} (@${u.username})` }))}
           value={actorId}
-          onChange={setActorId}
+          onChange={(v) => f.set({ actorId: v, page: '' })}
           placeholder={t('logs.actorPlaceholder')}
           selectPlaceholder={t('logs.allActors')}
           notFound={t('common:notFound')}
         />
-        <Input value={action} onChange={(e) => setAction(e.target.value)} placeholder={t('logs.actionPlaceholder')} aria-label={t('logs.actionAria')} />
+        <Input value={action} onChange={(e) => setAction(e.target.value)} placeholder={t('logs.actionPlaceholder')} maxLength={100} aria-label={t('logs.actionAria')} />
         <Field label={t('logs.from')}>
-          <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t('logs.fromAria')} />
+          <Input type="date" value={from} onChange={(e) => f.set({ from: e.target.value, page: '' })} aria-label={t('logs.fromAria')} />
         </Field>
         <Field label={t('logs.to')}>
-          <Input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t('logs.toAria')} />
+          <Input type="date" value={to} onChange={(e) => f.set({ to: e.target.value, page: '' })} aria-label={t('logs.toAria')} />
         </Field>
       </div>
 

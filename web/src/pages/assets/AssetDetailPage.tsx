@@ -10,6 +10,7 @@ import type { Asset, HandoverChange, HandoverHistoryRow, LastConditionCheck, Pho
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
 import { useDebounce } from '@/lib/useDebounce'
+import { useBackToList } from '@/hooks/listUrlState'
 import { fmtDate, titleCase } from '@/lib/utils'
 import {
   Badge, Button, EmptyState, Input, Select, Spinner, Tabs,
@@ -385,6 +386,7 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
   const { id } = useParams()
   const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const backToAssets = useBackToList('/assets')
   const user = useAuthStore((s) => s.user)
   const { data, isLoading, isError, error, refetch } = useAsset(id)
   const categories = useCategories()
@@ -434,7 +436,13 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
 
   return (
     <>
-      <Link to="/assets" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('detail.backToAssets')}</Link>
+      <button
+        type="button"
+        onClick={backToAssets}
+        className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"
+      >
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('detail.backToAssets')}
+      </button>
       {archiveMsg && (
         <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${archiveMsg.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
           {archiveMsg.text}

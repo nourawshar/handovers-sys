@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, CheckCircle2, FileText, Printer, TriangleAlert, X } from 'lucide-react'
 import { useResolveUnreturned, useReturnRecord } from '@/api/hooks'
+import { useBackToList } from '@/hooks/listUrlState'
 import { errorText } from '@/api/client'
 import type { ComparisonField, Photo, ReturnRecord, UnreturnedEntry } from '@/api/types'
 import { CONDITIONS } from '@/api/types'
@@ -215,6 +216,7 @@ export default function ReturnRecordPage() {
   const user = useAuthStore((s) => s.user)
   const { data, isLoading, isError, error, refetch } = useReturnRecord(id)
   const canEdit = can(user?.role, 'assets.new')
+  const backToAssignments = useBackToList('/assignments')
 
   if (isLoading) return <Spinner label={t('common:loading')} />
   if (isError || !data) {
@@ -236,9 +238,13 @@ export default function ReturnRecordPage() {
 
   return (
     <>
-      <Link to="/assignments" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+      <button
+        type="button"
+        onClick={backToAssignments}
+        className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"
+      >
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignments')}
-      </Link>
+      </button>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="font-mono text-xs font-semibold text-brand-700" dir="ltr">{r.assignmentCode}</p>

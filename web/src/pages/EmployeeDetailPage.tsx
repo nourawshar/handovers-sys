@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { useAssets, useEmployee } from '@/api/hooks'
+import { useBackToList } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { EmptyState, ErrorState, Badge, PageHeader, Spinner, StatusBadge, TableWrap } from '@/components/ui'
 import AssetDrawer from '@/pages/assets/AssetDrawer'
@@ -26,11 +27,18 @@ export default function EmployeeDetailPage() {
   const { id = '' } = useParams()
   const { data, isLoading, isError, refetch } = useEmployee(id)
   const [openAsset, setOpenAsset] = useState<string | null>(null)
+  const backToEmployees = useBackToList('/employees')
 
   return (
     <>
       <div className="mb-2">
-        <Link to="/employees" className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-brand-700"><ArrowLeft className="h-3.5 w-3.5" />Back to employees</Link>
+        <button
+          type="button"
+          onClick={backToEmployees}
+          className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-brand-700"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />Back to employees
+        </button>
       </div>
       {isLoading ? <Spinner /> : isError ? (
         <ErrorState error={{ message: 'Could not load this employee.' }} onRetry={() => refetch()} />

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRightLeft, FileText, Printer, QrCode, TriangleAlert } from 'lucide-react'
 import { useAssignmentDetail, useAssignmentTimeline, useReturnRecord } from '@/api/hooks'
+import { useBackToList } from '@/hooks/listUrlState'
 import { AssignmentPhotos, ItemBlocks, PhoneDetailPanel } from '@/components/AssignmentItems'
 import { AssignmentStatus, conditionLabel, eventLabel, typeLabel } from '@/components/AssignmentLabels'
 import { useAuthStore } from '@/store/auth'
@@ -138,6 +139,7 @@ export default function AssignmentDetailPage() {
   const isAdmin = can(user?.role, 'assets.new')
   const rr = useReturnRecord(data?.status === 'RETURNED' ? id : undefined)
   const unreturnedOpen = rr.data?.unreturned.filter((u) => u.status === 'OPEN').length ?? 0
+  const backToAssignments = useBackToList('/assignments')
 
   // assetId → code for every asset of this assignment (timeline rows only carry ids). Computed before
   // the early returns so the hook order never changes between renders.
@@ -169,9 +171,13 @@ export default function AssignmentDetailPage() {
 
   return (
     <>
-      <Link to="/assignments" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+      <button
+        type="button"
+        onClick={backToAssignments}
+        className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"
+      >
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignments')}
-      </Link>
+      </button>
       <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="font-mono text-xs font-semibold text-brand-700" dir="ltr">{a.assignmentCode}</p>

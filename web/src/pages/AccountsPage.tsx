@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { Eye, EyeOff, Pencil, Plus, Search, ShieldAlert, Trash2, X } from 'lucide-react'
 import { decryptAccount, useAccounts, useDeleteAccount, useSaveAccount } from '@/api/hooks'
 import type { Account, AccountSavePayload } from '@/api/types'
 import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
-import { useDebounce } from '@/lib/useDebounce'
+import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, Select, Spinner, TableWrap, Textarea } from '@/components/ui'
@@ -176,20 +176,30 @@ function DeleteAccountButton({ account }: { account: Account }) {
 
 export default function AccountsPage() {
   const { t } = useTranslation(['people', 'common'])
+  const loc = useLocation()
+  // Back from a row lands on the same scroll position in the same filtered list.
+  useScrollRestore(loc.pathname)
   const user = useAuthStore((s) => s.user)
-  const [q, setQ] = useState('')
-  const [kind, setKind] = useState('')
-  const [active, setActive] = useState('')
-  const [sp, setSp] = useSearchParams()
-  const page = Math.max(1, Number(sp.get('page')) || 1)
-  const setPage = (p: number) => setSp((prev) => { const n = new URLSearchParams(prev); if (p > 1) n.set('page', String(p)); else n.delete('page'); return n }, { replace: true })
+  /**
+   * Phase 18 FE-18B — filters / sort / page live in the URL only (docs/PHASE_18_LIST_STATE.md), so Back from a
+   * row, a reload (F5) and a copied link all show the same rows in the same order. No filter keeps a useState.
+   */
+  const f = useListUrlState(['q', 'kind', 'isActive', 'sort', 'order', 'page'])
+  const urlQ = f.get('q')
+  const kind = f.get('kind')
+  /** `GET /accounts` takes `isActive=true|false`; '' is "any" and stays out of the URL. */
+  const active = f.get('isActive')
+  const page = Math.max(1, Number(f.get('page')) || 1)
+  const setPage = (p: number) => f.set({ page: p > 1 ? p : '' })
   const { sort, order, toggle } = useSort('createdAt', 'desc')
-  const dq = useDebounce(q)
-  const firstRun = useRef(true)
-  useEffect(() => { if (firstRun.current) { firstRun.current = false; return } setPage(1) }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
-  const list = useAccounts({ q: dq || undefined, kind: kind || undefined, isActive: active === '' ? undefined : active === 'yes', ...sortParams(sort, order), page, pageSize: 25 })
+  /** The box keeps the operator's characters; only the settled value is written, and page goes back to 1 with it. */
+  const [q, setQ] = useState(urlQ)
+  const dq = useDebouncedValue(q)
+  useEffect(() => { if (dq !== urlQ) f.set({ q: dq, page: '' }) }, [dq]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (urlQ !== dq) setQ(urlQ) }, [urlQ]) // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useAccounts({ q: dq || undefined, kind: kind || undefined, isActive: active === '' ? undefined : active === 'true', ...sortParams(sort, order), page, pageSize: 25 })
   /** After creating, show the new row: newest first, page 1. */
-  const showNewest = () => setSp((prev) => { const n = new URLSearchParams(prev); n.delete('sort'); n.delete('order'); n.delete('page'); return n }, { replace: true })
+  const showNewest = () => f.set({ sort: '', order: '', page: '' })
   const admin = isAdmin(user)
   const [form, setForm] = useState<Account | 'new' | null>(null)
   const th = { sort, order, onSort: toggle }
@@ -218,14 +228,14 @@ export default function AccountsPage() {
       <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="relative lg:col-span-2">
           <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('accounts.searchPlaceholder')} className="ps-9" aria-label={t('accounts.searchAria')} />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('accounts.searchPlaceholder')} className="ps-9" maxLength={100} aria-label={t('accounts.searchAria')} />
         </div>
-        <Select value={kind} onChange={(e) => { setKind(e.target.value); setPage(1) }} aria-label={t('accounts.kindAria')}>
+        <Select value={kind} onChange={(e) => f.set({ kind: e.target.value, page: '' })} aria-label={t('accounts.kindAria')}>
           <option value="">{t('accounts.allKinds')}</option>
           {(['GMAIL', 'BITRIX', 'OTHER', 'WHATSAPP'] as const).map((k) => <option key={k} value={k}>{t(`accountKind.${k}`)}</option>)}
         </Select>
-        <Select value={active} onChange={(e) => { setActive(e.target.value); setPage(1) }} aria-label={t('accounts.activeAria')}>
-          <option value="">{t('accounts.activeAny')}</option><option value="yes">{t('accounts.activeYes')}</option><option value="no">{t('accounts.activeNo')}</option>
+        <Select value={active} onChange={(e) => f.set({ isActive: e.target.value, page: '' })} aria-label={t('accounts.activeAria')}>
+          <option value="">{t('accounts.activeAny')}</option><option value="true">{t('accounts.activeYes')}</option><option value="false">{t('accounts.activeNo')}</option>
         </Select>
       </div>
       <div className="card overflow-hidden">

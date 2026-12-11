@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import { Download } from 'lucide-react'
 import { useCategories, useDepartments, useExportReport, useReport, useRooms } from '@/api/hooks'
@@ -6,6 +6,7 @@ import { CONDITIONS, REPORT_SLUGS, type ExportFormat, type ReportFilters, type R
 import { useAuthStore } from '@/store/auth'
 import { errorText } from '@/api/client'
 import { isAdmin } from '@/lib/permissions'
+import { useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { Button, EmptyState, PageHeader, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
 import { FailState, Pager, enumLabel } from '@/pages/settings/settingsUi'
 import { buildReportColumns } from './reportColumns'
@@ -17,27 +18,30 @@ export default function ReportsPage() {
   const user = useAuthStore((s) => s.user)
   const isLeader = user?.role === 'TEAM_LEADER'
   const canExport = isAdmin(user) || user?.role === 'MANAGER'
+  const loc = useLocation()
+  // Back from a drill-down lands on the same report, scope and page, at the same scroll position.
+  useScrollRestore(loc.pathname)
 
-  const [sp, setSp] = useSearchParams()
-  const report = (REPORT_SLUGS as readonly string[]).includes(sp.get('report') ?? '')
-    ? (sp.get('report') as ReportSlug)
+  /**
+   * Phase 18 FE-18B — the report, its scope filters and the page live in the URL (docs/PHASE_18_LIST_STATE.md).
+   * Defaults stay out of it: a plain `/reports` link has no keys. Any filter change also goes back to page 1.
+   */
+  const f = useListUrlState(['report', 'scope', 'roomId', 'departmentTeamId', 'categoryId', 'status', 'days', 'format', 'page'])
+  const rawReport = f.get('report')
+  const report: ReportSlug = (REPORT_SLUGS as readonly string[]).includes(rawReport)
+    ? (rawReport as ReportSlug)
     : 'who-has-what'
+  const scope = f.get('scope') || 'room'
+  const roomId = f.get('roomId')
+  const departmentTeamId = f.get('departmentTeamId')
+  const categoryId = f.get('categoryId')
+  const status = f.get('status')
+  const days = f.get('days')
+  const page = Math.max(1, Number(f.get('page')) || 1)
+  const format = (f.get('format') as ExportFormat) === 'xlsx' ? 'xlsx' : 'csv'
 
-  const scope = sp.get('scope') ?? 'room'
-  const roomId = sp.get('roomId') ?? ''
-  const departmentTeamId = sp.get('departmentTeamId') ?? ''
-  const categoryId = sp.get('categoryId') ?? ''
-  const status = sp.get('status') ?? ''
-  const days = sp.get('days') ?? ''
-  const page = Number(sp.get('page') ?? 1)
-  const format = (sp.get('format') as ExportFormat) === 'xlsx' ? 'xlsx' : 'csv'
-
-  const set = (patch: Record<string, string>) => {
-    const next = new URLSearchParams(sp)
-    for (const [k, v] of Object.entries(patch)) (v ? next.set(k, v) : next.delete(k))
-    if (!('page' in patch)) next.delete('page')
-    setSp(next, { replace: true })
-  }
+  /** A filter control: writes the URL and puts the list back on page 1 in the same set() call. */
+  const set = (patch: Record<string, string>) => f.set({ ...patch, page: '' })
 
   // Lookup data for the scope pickers (ADMIN/MANAGER only).
   const rooms = useRooms()
@@ -123,7 +127,7 @@ export default function ReportsPage() {
             key={slug}
             role="tab"
             aria-selected={report === slug}
-            onClick={() => set({ report: slug })}
+            onClick={() => set({ report: slug === 'who-has-what' ? '' : slug })}
             className={report === slug
               ? 'rounded-md bg-brand-600 px-3 py-1.5 text-sm font-medium text-white'
               : 'rounded-md px-3 py-1.5 text-sm font-medium text-slate-600 hover:bg-slate-100'}
@@ -146,7 +150,7 @@ export default function ReportsPage() {
         <div className="card mb-4 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
           {report === 'who-has-what' && (
             <>
-              <Select value={scope} onChange={(e) => set({ scope: e.target.value })} aria-label={t('reports.scope')}>
+              <Select value={scope} onChange={(e) => set({ scope: e.target.value === 'room' ? '' : e.target.value })} aria-label={t('reports.scope')}>
                 <option value="room">{t('reports.byRoom')}</option>
                 <option value="team">{t('reports.byTeam')}</option>
                 <option value="category">{t('reports.byCategory')}</option>
@@ -213,7 +217,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </TableWrap>
-            <Pager page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} onChange={(p) => set({ page: String(p) })} />
+            <Pager page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} onChange={(p) => f.set({ page: p > 1 ? p : '' })} />
           </>
         )}
       </div>
