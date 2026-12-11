@@ -76,7 +76,7 @@ export default function AssetDrawer({ assetId, onClose }: { assetId: string; onC
         {isLoading ? (
           <div className="p-5"><Spinner label={t('common:loading')} /></div>
         ) : isError || !asset ? (
-          <div className="p-5"><AssetError error={error} onRetry={() => refetch()} /></div>
+          <div className="p-5"><AssetError bare error={error} onRetry={() => refetch()} /></div>
         ) : (
           <div className="flex-1 space-y-6 overflow-y-auto p-5">
             <div className="card p-5">

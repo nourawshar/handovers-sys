@@ -154,7 +154,7 @@ function ComparisonTable({ comparison }: { comparison: ComparisonField[] }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {comparison.map((c) => (
-              <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40' : ''}>
+              <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40 dark:bg-amber-500/10' : ''}>
                 <td className="td font-medium text-slate-900">{comparisonLabel(t, c.fieldKey, c.label)}</td>
                 <td className="td">{comparisonValue(t, c.valueAtHandover)}</td>
                 <td className="td">{comparisonValue(t, c.valueAtReturn)}</td>
@@ -221,7 +221,7 @@ function ReturnPhotoPicker({ photos, uploading, error, onPick, onRemove }: {
   return (
     <div className="space-y-3">
       <p className="text-sm text-slate-500">{t('back.rephotograph')}</p>
-      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{error}</div>}
       {uploading && <p className="text-xs text-slate-500">{t('back.uploading')}</p>}
       <input ref={inputRef} type="file" accept={ACCEPT} capture="environment" className="hidden"
         onChange={(e) => { onPick(e.target.files); e.target.value = '' }} />
@@ -229,7 +229,7 @@ function ReturnPhotoPicker({ photos, uploading, error, onPick, onRemove }: {
         {(['FRONT', 'BACK'] as const).map((type) => {
           const pick = photos.find((p) => p.type === type)
           return (
-            <div key={type} className={`relative flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
+            <div key={type} className={`relative flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40 dark:border-emerald-500/50 dark:bg-emerald-500/10' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
               {pick ? (
                 <>
                   <img src={pick.url} alt={t('items.photoAlt', { type: photoTypeLabel(t, type) })} className="h-full w-full object-cover" />
@@ -416,18 +416,18 @@ export default function ReturnPage() {
           <Link to={`/assignments/${id}/return-record`}><Button type="button" variant="secondary"><FileText className="h-4 w-4" /> {t('back.viewRecord')}</Button></Link>
         </div>
         {result.unreturnedItems.length > 0 && (
-          <div role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="unreturned-warning">
+          <div role="alert" className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200" data-testid="unreturned-warning">
             <p className="flex items-center gap-2 font-semibold"><TriangleAlert className="h-4 w-4" /> {t('back.unreturnedWarning', { count: result.unreturnedItems.length })}</p>
             <ul className="mt-2 list-disc ps-6">
               {result.unreturnedItems.map((u) => (
-                <li key={`${u.kind}-${u.code}`}><span className="font-mono text-xs font-semibold" dir="ltr">{u.code}</span> · {u.name} <span className="text-xs text-amber-700">({unreturnedKindLabel(t, u.kind)})</span></li>
+                <li key={`${u.kind}-${u.code}`}><span className="font-mono text-xs font-semibold" dir="ltr">{u.code}</span> · {u.name} <span className="text-xs text-amber-700 dark:text-amber-300">({unreturnedKindLabel(t, u.kind)})</span></li>
               ))}
             </ul>
             <p className="mt-2">
               <Trans
                 i18nKey="back.unreturnedHint"
                 ns="assignments"
-                components={{ link: <Link to={`/assignments/${id}/return-record`} className="font-medium text-amber-900 underline" /> }}
+                components={{ link: <Link to={`/assignments/${id}/return-record`} className="font-medium text-amber-900 underline dark:text-amber-200" /> }}
               />
             </p>
           </div>
@@ -446,7 +446,7 @@ export default function ReturnPage() {
                     <span className="text-slate-900">
                       {t('back.assetConditionNowLabel')} <strong>{c.to ? conditionLabel(t, c.to) : '—'}</strong>
                       {c.changed
-                        ? <span className="ms-2 text-xs text-amber-700">({c.from ? conditionLabel(t, c.from) : '—'} → {c.to ? conditionLabel(t, c.to) : '—'})</span>
+                        ? <span className="ms-2 text-xs text-amber-700 dark:text-amber-300">({c.from ? conditionLabel(t, c.from) : '—'} → {c.to ? conditionLabel(t, c.to) : '—'})</span>
                         : <span className="ms-2 text-xs text-slate-500">{t('back.unchanged')}</span>}
                     </span>
                   </li>

@@ -342,7 +342,7 @@ export default function AssetFormPage() {
                   {rooms.isLoading ? (
                     <p className="text-sm text-slate-500">{t('form.roomsLoading')}</p>
                   ) : roomsUnavailable ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
                       {rooms.isError
                         ? t('form.roomsError')
                         : t('form.roomsEmpty')}{' '}
@@ -394,7 +394,7 @@ export default function AssetFormPage() {
                       <button
                         type="button"
                         onClick={() => removeFile(i)}
-                        className="absolute end-0.5 bottom-0.5 rounded-sm p-0.5 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        className="absolute end-0.5 bottom-0.5 rounded-sm p-0.5 text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-500/15"
                         aria-label={t('form.removePhotoAria', { name: f.name })}
                       >
                         <X className="h-3.5 w-3.5" />
@@ -445,7 +445,7 @@ export default function AssetFormPage() {
           <section className="card p-5">
             <h2 className="mb-1 text-sm font-semibold text-slate-900">{t('form.sectionCategoryDetails')}</h2>
             <p className="mb-4 text-xs text-slate-500">{t('form.categoryDetailsHint')}</p>
-            {fieldsQ.isLoading ? <Spinner label={t('form.loadingFields')} /> : fieldsQ.isError ? <AssetError error={fieldsQ.error} onRetry={() => fieldsQ.refetch()} /> : fields.length === 0 ? (
+            {fieldsQ.isLoading ? <Spinner label={t('form.loadingFields')} /> : fieldsQ.isError ? <AssetError bare error={fieldsQ.error} onRetry={() => fieldsQ.refetch()} /> : fields.length === 0 ? (
               <p className="text-sm text-slate-500">{t('form.noCustomColumns')}</p>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">

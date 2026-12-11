@@ -110,7 +110,7 @@ export default function LogsPage() {
 
       <div className="card overflow-hidden">
         {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? (
-          <div className="p-4"><FailState error={list.error} onRetry={() => list.refetch()} /></div>
+          <div className="p-4"><FailState bare error={list.error} onRetry={() => list.refetch()} /></div>
         ) : !list.data?.items.length ? (
           <EmptyState title={t('logs.empty')} hint={t('logs.emptyHint')} />
         ) : (

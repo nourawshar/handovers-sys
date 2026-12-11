@@ -164,7 +164,7 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
                 const value = valueOf(row, c.key, c.field)
                 const empty = value === null || value === undefined || value === ''
                 return (
-                  <td key={c.key} className={cn('td align-top', cellErrors.length > 0 && 'bg-red-50')}>
+                  <td key={c.key} className={cn('td align-top', cellErrors.length > 0 && 'bg-red-50 dark:bg-red-500/15')}>
                     <span
                       className={cn('block max-w-[16rem] truncate', empty ? 'text-slate-400' : 'text-slate-800')}
                       title={show(value)}
@@ -173,15 +173,15 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
                       {show(value)}
                     </span>
                     {cellErrors.map((error, i) => (
-                      <span key={i} className="mt-0.5 block text-xs font-medium text-red-700">{errorText(error, t)}</span>
+                      <span key={i} className="mt-0.5 block text-xs font-medium text-red-700 dark:text-red-300">{errorText(error, t)}</span>
                     ))}
                   </td>
                 )
               })}
               {hasOther && (
-                <td className={cn('td align-top', errors.other.length > 0 && 'bg-red-50')}>
+                <td className={cn('td align-top', errors.other.length > 0 && 'bg-red-50 dark:bg-red-500/15')}>
                   {errors.other.map((error, i) => (
-                    <span key={i} className="mt-0.5 block text-xs font-medium text-red-700">
+                    <span key={i} className="mt-0.5 block text-xs font-medium text-red-700 dark:text-red-300">
                       <span className="font-semibold" dir="auto">{error.column}: </span>{errorText(error, t)}
                     </span>
                   ))}
@@ -391,7 +391,7 @@ function ImportSection({ type }: { type: ImportType }) {
               </span>
             )}
             {!busyDownload && templateFile && (
-              <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {t('template.downloaded', { name: templateFile.filename, size: fmtBytes(templateFile.size) })}
               </span>
@@ -399,7 +399,7 @@ function ImportSection({ type }: { type: ImportType }) {
           </div>
 
           {templateError && (
-            <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+            <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {templateError}
             </p>
           )}
@@ -414,7 +414,7 @@ function ImportSection({ type }: { type: ImportType }) {
             </ul>
 
             {isAssets && categoryId && (
-              <div className="mt-3 border-t border-slate-100 pt-3">
+              <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-700">
                 <p className="mb-1.5 text-xs font-medium text-slate-600">
                   {t('template.customFieldsTitle', { category: selectedCategory?.name ?? '—' })}
                 </p>
@@ -461,9 +461,9 @@ function ImportSection({ type }: { type: ImportType }) {
           <div className="space-y-4 px-5 py-4">
             <div className="grid grid-cols-3 gap-2">
               {([
-                ['result.created', applied.result.created, 'text-emerald-700'],
+                ['result.created', applied.result.created, 'text-emerald-700 dark:text-emerald-300'],
                 ['result.skipped', applied.result.skipped, 'text-slate-700'],
-                ['result.errors', applied.result.errors.length, 'text-red-700'],
+                ['result.errors', applied.result.errors.length, 'text-red-700 dark:text-red-300'],
               ] as const).map(([key, value, tone]) => (
                 <div key={key} className="rounded-lg border border-slate-200 px-3 py-2">
                   <p className={cn('text-lg font-semibold', tone)}>{fmtNum(value)}</p>
@@ -473,7 +473,7 @@ function ImportSection({ type }: { type: ImportType }) {
             </div>
 
             {applied.result.errors.length === 0 ? (
-              <p className="flex items-center gap-2 text-sm text-emerald-800">
+              <p className="flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" /> {t('result.allGood')}
               </p>
             ) : (
@@ -494,7 +494,7 @@ function ImportSection({ type }: { type: ImportType }) {
                         <td className="td text-sm text-slate-800">
                           {rowError.errors.map((e) => <div key={e.column} dir="auto">{e.column}</div>)}
                         </td>
-                        <td className="td text-xs text-red-700">
+                        <td className="td text-xs text-red-700 dark:text-red-300">
                           {rowError.errors.map((e) => <div key={`${e.column}:${e.message}`}>{errorText(e, t)}</div>)}
                         </td>
                       </tr>
@@ -551,7 +551,7 @@ function ImportSection({ type }: { type: ImportType }) {
                 </span>
               )}
               {error && (
-                <p className="flex w-full items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+                <p className="flex w-full items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
                 </p>
               )}
@@ -575,7 +575,7 @@ function ImportSection({ type }: { type: ImportType }) {
                 </div>
 
                 {preview.columns.unknown.length > 0 && (
-                  <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span dir="auto">
                       {t('upload.unknownHeaders', { columns: preview.columns.unknown.join(', ') })}
@@ -593,11 +593,11 @@ function ImportSection({ type }: { type: ImportType }) {
 
                 <div className="mt-4 border-t border-slate-200 pt-4">
                   {confirming ? (
-                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
-                      <p className="text-sm font-semibold text-amber-900">
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/40 dark:bg-amber-500/15">
+                      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
                         {t('preview.confirmTitle', { count: willCreate })}
                       </p>
-                      <p className="mt-1 text-sm text-amber-900/90">{t('preview.confirmBody', { count: willCreate })}</p>
+                      <p className="mt-1 text-sm text-amber-900/90 dark:text-amber-200">{t('preview.confirmBody', { count: willCreate })}</p>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <Button onClick={runApply} loading={busyApply} disabled={busyApply}>
                           {t('preview.confirmYes')}
@@ -606,7 +606,7 @@ function ImportSection({ type }: { type: ImportType }) {
                           {t('preview.confirmNo')}
                         </Button>
                         {busyApply && (
-                          <span className="flex items-center gap-2 text-xs text-amber-800">
+                          <span className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
                             <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('preview.importing')}
                           </span>
                         )}
@@ -645,7 +645,7 @@ export default function ImportPage() {
       <>
         <PageHeader title={t('title')} subtitle={t('subtitle')} />
         <div className="card flex items-start gap-3 px-5 py-6">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <p className="text-sm font-semibold text-slate-900">{t('adminOnlyTitle')}</p>
             <p className="mt-1 text-sm text-slate-600">{t('adminOnlyBody')}</p>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import {
@@ -10,6 +10,7 @@ import { can, ROLE_LABEL, type RouteKey } from '@/lib/permissions'
 import { signOut, useResetCacheOnLogout } from '@/features/auth/auth'
 import { cn } from '@/lib/utils'
 import { LanguageSwitcher } from '@/i18n/LanguageSwitcher'
+import { ThemeSwitcher } from '@/components/layout/ThemeSwitcher'
 import CommandPalette from '@/components/CommandPalette'
 
 /** The palette's chord, spelled the way the keyboard has it: ⌘ on a Mac, Ctrl elsewhere. */
@@ -83,7 +84,10 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 ring-1 ring-white/20"><Boxes className="h-4 w-4" /></div>
         <span className="text-base font-semibold tracking-tight">{t('brand')}</span>
       </div>
-      <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4" aria-label={t('header.mainNav')}>
+      {/* Phase 19 FE-19A — the nav is the one scroll container that sits on the dark brand panel:
+          .scrollbar-on-dark swaps the OS's light track for a 22% white thumb on nothing, and
+          .scrollbar-gutter-stable reserves the 8px so the links do not shift when it appears. */}
+      <nav className="scrollbar-on-dark scrollbar-gutter-stable flex-1 space-y-5 overflow-y-auto px-3 pb-4" aria-label={t('header.mainNav')}>
         {groups.map((g) => (
           <div key={g.titleKey}>
             <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-wider text-brand-300/80">{t(g.titleKey)}</p>
@@ -130,6 +134,23 @@ export default function AppLayout() {
 
   useEffect(() => { setSidebarOpen(false) }, [loc.pathname, setSidebarOpen])
 
+  // Phase 19 FE-19A — closing the drawer used to drop focus on <body>, so a phone user who tapped a
+  // nav link landed at the top of the document with no target. Hand focus back to the hamburger.
+  const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(sidebarOpen)
+  useEffect(() => {
+    if (wasOpen.current && !sidebarOpen) menuBtnRef.current?.focus()
+    wasOpen.current = sidebarOpen
+  }, [sidebarOpen])
+
+  // Escape closes the drawer, like every other dialog in the app.
+  useEffect(() => {
+    if (!sidebarOpen) return
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setSidebarOpen(false) }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [sidebarOpen, setSidebarOpen])
+
   const logout = async () => {
     await signOut()
     nav('/login', { replace: true })
@@ -154,12 +175,15 @@ export default function AppLayout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
           <div className="flex items-center gap-1 lg:hidden">
-            <button onClick={toggleSidebar} aria-label={t('nav:header.openMenu')} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"><Menu className="h-5 w-5" /></button>
-            {/* Phase 11 FE-Q2 — the scanner one tap from anywhere on a phone, not buried in the drawer. */}
+            <button ref={menuBtnRef} onClick={toggleSidebar} aria-label={t('nav:header.openMenu')} className="rounded-lg p-2 text-slate-600 hover:bg-slate-100"><Menu className="h-5 w-5" /></button>
+            {/* Phase 11 FE-Q2 — the scanner one tap from anywhere on a phone, not buried in the drawer.
+                Phase 19 FE-19A — the label is hidden under sm: at 390px seven header controls sat
+                shoulder to shoulder and the Scan text was the widest of them. The icon keeps the
+                one-tap promise; the words come back from 640px up. */}
             <NavLink to="/scan" aria-label={t('nav:header.scanCode')}
-              className={({ isActive }) => cn('flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition',
+              className={({ isActive }) => cn('flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium transition sm:px-2.5',
                 isActive ? 'bg-brand-50 text-brand-800' : 'text-slate-700 hover:bg-slate-100')}>
-              <ScanBarcode className="h-5 w-5" /> {t('nav:items.scan')}
+              <ScanBarcode className="h-5 w-5" /> <span className="hidden sm:inline">{t('nav:items.scan')}</span>
             </NavLink>
           </div>
           <div className="hidden text-sm text-slate-500 lg:block">
@@ -183,19 +207,27 @@ export default function AppLayout() {
               <span className="hidden md:inline">{t('search:title')}</span>
               <kbd className="hidden rounded border border-slate-200 bg-slate-50 px-1 font-sans text-[10px] font-medium leading-4 text-slate-500 md:inline-block">{shortcut}</kbd>
             </button>
+            <ThemeSwitcher />
             <LanguageSwitcher />
             <div className="hidden text-end leading-tight sm:block">
               <p className="text-sm font-medium text-slate-900">{user?.fullName}</p>
               <p className="text-xs text-slate-500">{user && t(`nav:roles.${user.role}`, { defaultValue: ROLE_LABEL[user.role] })}</p>
             </div>
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-800">
+            {/* Phase 19 FE-19A — the avatar is the user's initial only (the name/role block is
+                already hidden below sm), so on a phone it was a 36px duplicate of the sign-out
+                target; it stays from 640px up. */}
+            <div className="hidden h-9 w-9 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-800 sm:flex">
               {user?.fullName?.slice(0, 1).toUpperCase()}
             </div>
             <button onClick={logout} aria-label={t('nav:header.signOut')} title={t('nav:header.signOut')} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"><LogOut className="h-4 w-4" /></button>
           </div>
         </header>
-        {demo && <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-medium text-amber-900">{t('nav:demoBanner')}</div>}
-        <main className="flex-1 overflow-y-auto">
+        {demo && <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-medium text-amber-900 dark:bg-amber-500/15 dark:text-amber-200 dark:bg-amber-500/20">{t('nav:demoBanner')}</div>}
+        {/* The page column is the app's scroll container (the document never scrolls). `data-app-scroll`
+            is what useScrollRestore looks for, so Back from a row lands on the same position
+            (docs/PHASE_18_LIST_STATE.md, t_8feacf8f). Phase 19 FE-19A — the stable gutter keeps a
+            long page from shifting 8px sideways when its scrollbar appears. */}
+        <main data-app-scroll className="scrollbar-gutter-stable flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8"><Outlet /></div>
         </main>
       </div>

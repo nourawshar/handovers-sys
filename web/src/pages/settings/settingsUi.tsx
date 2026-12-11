@@ -91,12 +91,14 @@ export function Pager({ page, pageSize, total, onChange }: { page: number; pageS
   )
 }
 
-/** `ErrorState` wins for a whole page, but its button reads "Try again" in every language. */
-export function FailState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/** `ErrorState` wins for a whole page, but its button reads "Try again" in every language.
+ *  Phase 19 FE-19A — same box as `ErrorState` (12rem minimum, one rhythm); `bare` for a caller
+ *  that is already inside a `.card`. */
+export function FailState({ error, onRetry, bare }: { error: unknown; onRetry?: () => void; bare?: boolean }) {
   const { t } = useTranslation(['settings', 'common'])
   const msg = errorText(error, t)
   return (
-    <div className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
+    <div className={`flex min-h-[12rem] flex-col items-center justify-center gap-3 px-6 py-10 text-center${bare ? '' : ' card'}`}>
       <AlertCircle className="h-8 w-8 text-red-500" />
       <p className="text-sm text-slate-700">{msg}</p>
       {onRetry && <Button variant="secondary" size="sm" onClick={onRetry}>{t('common:retry')}</Button>}

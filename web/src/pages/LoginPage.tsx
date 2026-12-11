@@ -12,6 +12,7 @@ import { ApiError } from '@/api/client'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 import { Button, Field, Input } from '@/components/ui'
 import { LanguageSwitcher } from '@/i18n/LanguageSwitcher'
+import { ThemeSwitcher } from '@/components/layout/ThemeSwitcher'
 
 /**
  * Phase 13 — the language dropdown sits on the card and works *before* signing in: switching it
@@ -64,7 +65,10 @@ export default function LoginPage() {
           <p className="mt-1 text-sm text-brand-100">{t('subtitle')}</p>
         </div>
         <form onSubmit={onSubmit} noValidate className="card space-y-4 p-6">
-          <div className="flex justify-end">
+          {/* Phase 19 FE-19B — the theme is a signed-out choice too: the card is the only surface a
+              dark user sees before signing in, so the switch lives here next to the language one. */}
+          <div className="flex items-center justify-between gap-2">
+            <ThemeSwitcher />
             <LanguageSwitcher variant="select" />
           </div>
           <ApiErrorBanner error={error} onDismiss={() => setError(null)} />

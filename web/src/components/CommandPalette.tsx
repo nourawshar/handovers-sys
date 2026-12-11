@@ -213,7 +213,7 @@ export default function CommandPalette({ open, onOpen, onClose }: CommandPalette
         role="dialog"
         aria-modal="true"
         aria-label={t('title')}
-        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-slate-900/10"
+        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl ring-1 ring-slate-900/10 dark:ring-white/10"
       >
         {/* ── the box ── */}
         <div className="flex items-center gap-2 border-b border-slate-200 px-3">
@@ -256,7 +256,7 @@ export default function CommandPalette({ open, onOpen, onClose }: CommandPalette
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> {t('loading')}
           </p>
         ) : isError ? (
-          <p role="status" className="flex items-start justify-center gap-2 px-6 py-6 text-sm text-amber-800">
+          <p role="status" className="flex items-start justify-center gap-2 px-6 py-6 text-sm text-amber-800 dark:text-amber-300">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span>{t('error')}</span>
           </p>

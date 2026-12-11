@@ -29,11 +29,13 @@ interface GroupDef {
 }
 
 /** Spec §5 order: the date-driven groups first, then the paperwork ones. */
+/* Phase 19 FE-19B — each chip keeps its hue in dark mode as a 15% wash + a 300-weight label, the
+   same recipe the Badge component uses, so the attention cards read identically in both themes. */
 const GROUPS: GroupDef[] = [
-  { key: 'overdueReturns', icon: CalendarClock, to: '/assignments', chip: 'bg-amber-50 text-amber-700' },
-  { key: 'staleBackups', icon: CloudOff, to: '/assignments', chip: 'bg-amber-50 text-amber-700' },
-  { key: 'unreturnedOpen', icon: PackageX, to: '/assignments', chip: 'bg-sky-50 text-sky-700' },
-  { key: 'poorCondition', icon: Wrench, to: '/assets', chip: 'bg-red-50 text-red-700' },
+  { key: 'overdueReturns', icon: CalendarClock, to: '/assignments', chip: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300' },
+  { key: 'staleBackups', icon: CloudOff, to: '/assignments', chip: 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300' },
+  { key: 'unreturnedOpen', icon: PackageX, to: '/assignments', chip: 'bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300' },
+  { key: 'poorCondition', icon: Wrench, to: '/assets', chip: 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300' },
   { key: 'missingPhotos', icon: ImageOff, to: '/assets?status=ASSIGNED', chip: 'bg-slate-100 text-slate-600' },
 ]
 
@@ -106,8 +108,8 @@ export default function AttentionPanel() {
       ) : isError || !data ? (
         // Never takes the dashboard down: a strip, not a page-level error. Without data we say so — an
         // empty panel must never be read as "all clear" when the numbers simply did not arrive.
-        <div role="status" className="card flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 px-4 py-3">
-          <p className="flex items-center gap-2 text-sm text-amber-900">
+        <div role="status" className="card flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-500/30 dark:bg-amber-500/15">
+          <p className="flex items-center gap-2 text-sm text-amber-900 dark:text-amber-200">
             <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden /> {t('error')}
           </p>
           <Button size="sm" variant="secondary" loading={isFetching} onClick={() => void refetch()}>
@@ -117,7 +119,7 @@ export default function AttentionPanel() {
       ) : open.length === 0 ? (
         // Every group at zero: one calm line, not five empty cards.
         <div className="card flex items-center gap-2 px-4 py-3 text-sm text-slate-600">
-          <CircleCheck className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+          <CircleCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
           <span>{t('allClearBody')}</span>
         </div>
       ) : (
@@ -151,7 +153,7 @@ export default function AttentionPanel() {
             })}
           </div>
           {clear.length > 0 && (
-            <p className="mt-2 flex items-start gap-1.5 text-xs text-emerald-700">
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-emerald-700 dark:text-emerald-400 dark:text-emerald-300">
               <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>{t('allClearSome', { groups: clear.map((g) => t(`groups.${g.key}.title`)).join(' · ') })}</span>
             </p>

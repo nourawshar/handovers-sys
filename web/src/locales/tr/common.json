@@ -49,5 +49,12 @@
   "accessDenied": "Erişim reddedildi",
   "accessDeniedBody": "Yetkiniz bu sayfayı görüntülemek için yeterli değil.",
   "pageNotFound": "Sayfa bulunamadı",
-  "backToDashboard": "Panele dön"
+  "backToDashboard": "Panele dön",
+  "theme": {
+    "label": "Tema",
+    "choose": "Tema seçin",
+    "light": "Açık",
+    "dark": "Koyu",
+    "system": "Sistem"
+  }
 }

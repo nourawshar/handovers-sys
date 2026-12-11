@@ -9,7 +9,7 @@ import type { Category, CategoryField, CategoryFieldSavePayload, CategorySavePay
 import { useAuthStore } from '@/store/auth'
 import { isAdmin as isAdminUser } from '@/lib/permissions'
 import { cn } from '@/lib/utils'
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner, TableWrap } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, Field, Input, PageHeader, Select, Spinner, TableWrap } from '@/components/ui'
 import { FailState, flagLabel } from './settingsUi'
 
 const FIELD_TYPES: FieldType[] = ['string', 'number', 'date', 'boolean', 'select', 'textarea']
@@ -31,23 +31,23 @@ function errText(t: TFunction, err: unknown): string {
 
 function Modal({ title, onClose, onSubmit, children, footer, error, onDismissError }: { title: string; onClose: () => void; onSubmit: (e: React.FormEvent) => void; children: React.ReactNode; footer: React.ReactNode; error: unknown; onDismissError?: () => void }) {
   const { t } = useTranslation(['settings', 'common'])
+  // Phase 19 FE-19A — the hand-rolled chrome became the shared Dialog: capped at 90vh with a
+  // scrolling body and a fixed action row, so a long category form stays reachable on a phone.
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={title}>
-      <form onSubmit={onSubmit} className="card mt-4 w-full max-w-lg gap-4">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={t('common:close')}>✕</Button>
-        </div>
-        <div className="grid gap-4 px-5 py-4">
-          <ApiErrorBanner error={error} onDismiss={onDismissError} />
-          {children}
-        </div>
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          {footer}
-        </div>
-      </form>
-    </div>
+    <Dialog
+      title={title}
+      onClose={onClose}
+      onSubmit={onSubmit}
+      footer={<>
+        <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        {footer}
+      </>}
+    >
+      <div className="grid gap-4">
+        <ApiErrorBanner error={error} onDismiss={onDismissError} />
+        {children}
+      </div>
+    </Dialog>
   )
 }
 
@@ -208,7 +208,7 @@ export default function CategoriesSettingsPage() {
         subtitle={admin ? t('categories.subtitleAdmin') : t('categories.subtitleReadOnly')}
         actions={admin ? <Button variant="primary" onClick={() => setCatModal({ category: null })}><Plus className="h-4 w-4" />{t('categories.newCategory')}</Button> : undefined}
       />
-      {notice && <p role="alert" className={cn('mb-4 rounded-lg px-3 py-2 text-sm', notice.tone === 'error' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-700')}>{notice.text}</p>}
+      {notice && <p role="alert" className={cn('mb-4 rounded-lg px-3 py-2 text-sm', notice.tone === 'error' ? 'bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300' : 'bg-emerald-50 text-emerald-700 dark:text-emerald-300 dark:bg-emerald-500/15')}>{notice.text}</p>}
       {cats.isLoading ? <Spinner label={t('common:loading')} /> : cats.isError ? <FailState error={cats.error} onRetry={() => cats.refetch()} /> : !cats.data?.length ? <div className="card"><EmptyState title={t('categories.noCategories')} action={admin ? <Button variant="primary" onClick={() => setCatModal({ category: null })}>{t('categories.newCategory')}</Button> : undefined} /></div> : (
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="card p-2 lg:col-span-1">
@@ -244,7 +244,7 @@ export default function CategoriesSettingsPage() {
             )}
             {!active?.fields?.length ? <EmptyState title={t('categories.noColumns')} hint={active ? t('categories.noColumnsHint', { name: active.name }) : undefined} /> : (
               <>
-                <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500">{t('categories.columnsHint')}</p>
+                <p className="border-b border-slate-100 px-4 py-2 text-xs text-slate-500 dark:border-slate-700">{t('categories.columnsHint')}</p>
                 <TableWrap>
                   <thead className="bg-slate-50"><tr><th className="th">{t('categories.order')}</th><th className="th">{t('categories.key')}</th><th className="th">{t('categories.label')}</th><th className="th">{t('categories.type')}</th><th className="th">{t('categories.flags')}</th>{admin && <th className="th" />}</tr></thead>
                   <tbody className="divide-y divide-slate-100">
@@ -253,7 +253,7 @@ export default function CategoriesSettingsPage() {
                         <td className="td text-xs text-slate-500">{f.sortOrder}</td>
                         <td className="td code text-xs">{f.key}</td>
                         <td className="td">{f.label}</td>
-                        <td className="td">{fieldTypeLabel(t, f.type)}{f.type === 'select' && f.options.length ? <span className="ms-1 text-xs text-slate-400">({f.options.map((o) => o.label).join(', ')})</span> : null}</td>
+                        <td className="td">{fieldTypeLabel(t, f.type)}{f.type === 'select'&& f.options.length ? <span className="ms-1 text-xs text-slate-400">({f.options.map((o) => o.label).join(', ')})</span> : null}</td>
                         <td className="td"><div className="flex flex-wrap gap-1">{f.required && <Badge tone="amber">{flagLabel(t, 'required')}</Badge>}{f.isSearchable && <Badge tone="blue">{flagLabel(t, 'searchable')}</Badge>}{f.isIdentifier && <Badge tone="violet">{flagLabel(t, 'identifier')}</Badge>}</div></td>
                         {admin && (
                           <td className="td whitespace-nowrap text-end">

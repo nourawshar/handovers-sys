@@ -66,7 +66,7 @@ function PhotosPanel({ asset, canUpload }: { asset: Asset; canUpload: boolean })
           </div>
         )}
       </div>
-      {error && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>}
+      {error && <div role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{error}</div>}
       {asset.photos.length === 0 ? (
         <EmptyState title={t('detail.photosEmptyTitle')} hint={canUpload ? t('detail.photosEmptyHint') : undefined} />
       ) : (
@@ -289,8 +289,8 @@ function TimelineItem({ e, onOpenAssignment }: { e: TimelineEntry; onOpenAssignm
 }
 
 const CHANGE_STYLE: Record<HandoverChange, { icon: string; cls: string }> = {
-  worse: { icon: '▼', cls: 'text-red-600' },
-  better: { icon: '▲', cls: 'text-emerald-600' },
+  worse: { icon: '▼', cls: 'text-red-600 dark:text-red-400' },
+  better: { icon: '▲', cls: 'text-emerald-600 dark:text-emerald-400' },
   same: { icon: '=', cls: 'text-slate-500' },
   unknown: { icon: '—', cls: 'text-slate-400' },
 }
@@ -300,7 +300,7 @@ function ReturnCondition({ row }: { row: HandoverHistoryRow }) {
   const st = CHANGE_STYLE[row.change]
   if (!row.returnCondition) return <span className="text-slate-400" aria-label={t('detail.notRecorded')}>—</span>
   return (
-    <span className={`inline-flex items-center gap-1 font-medium ${st.cls}`}>
+    <span className={`inline-flex items-center gap-1 font-medium${st.cls}`}>
       <span aria-hidden="true">{st.icon}</span>
       {enumLabel(t, 'condition', row.returnCondition)}
       <span className="sr-only">({enumLabel(t, 'change', row.change)})</span>
@@ -314,7 +314,7 @@ export function ConditionHistory({ assetId }: { assetId: string }) {
   const nav = useNavigate()
   const q = useAssetHandoverHistory(assetId)
   if (q.isLoading) return <div className="card p-5"><Spinner label={t('common:loading')} /></div>
-  if (q.isError || !q.data) return <div className="card p-5"><AssetError error={q.error} onRetry={() => q.refetch()} /></div>
+  if (q.isError || !q.data) return <div className="card p-5"><AssetError bare error={q.error} onRetry={() => q.refetch()} /></div>
   const { current, rows } = q.data
   const open = (id: string) => nav(`/assignments/${id}`)
   return (
@@ -352,7 +352,7 @@ export function ConditionHistory({ assetId }: { assetId: string }) {
                   tabIndex={0}
                   onClick={() => open(r.assignmentId)}
                   onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(r.assignmentId) } }}
-                  className={`cursor-pointer border-b border-slate-100 align-top focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${r.change === 'worse' ? 'bg-red-50 hover:bg-red-100' : 'hover:bg-slate-50'}`}
+                  className={`cursor-pointer border-b border-slate-100 align-top focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 dark:border-slate-700 ${r.change === 'worse' ? 'bg-red-50 hover:bg-red-100 dark:bg-red-500/10 dark:hover:bg-red-500/20' : 'hover:bg-slate-50'}`}
                 >
                   <td className="px-2 py-2.5">
                     <Link to={`/assignments/${r.assignmentId}`} onClick={(e) => e.stopPropagation()} className="font-mono font-semibold text-brand-700 hover:underline" dir="ltr">{r.assignmentCode}</Link>
@@ -444,7 +444,7 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('detail.backToAssets')}
       </button>
       {archiveMsg && (
-        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${archiveMsg.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${archiveMsg.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200' : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'}`}>
           {archiveMsg.text}
           <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setArchiveMsg(null)} aria-label={t('common:dismiss')}>✕</button>
         </div>
@@ -464,7 +464,7 @@ export default function AssetDetailPage({ timelineOnly = false }: { timelineOnly
           {isAdmin && (
             <>
               <Button variant="secondary" onClick={handleArchive} loading={deleteAsset.isPending} title={t('delete.action')}>
-                <Archive className="h-4 w-4 text-amber-600" /> {t('delete.action')}
+                <Archive className="h-4 w-4 text-amber-600 dark:text-amber-400" /> {t('delete.action')}
               </Button>
               <Button variant="secondary" onClick={() => nav(`/assets/${a.id}/edit`)}><Pencil className="h-4 w-4" /> {t('common:edit')}</Button>
             </>

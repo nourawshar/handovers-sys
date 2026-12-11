@@ -12,26 +12,219 @@
   /* One direction switch for the whole app: setLanguage() writes <html lang dir> and every logical
      utility (ps/pe/ms/me/start/end/text-start/text-end) follows it. */
   html[dir='rtl'] { text-align: start; }
+  /* ============================================================================================
+     Phase 19 FE-19B — DARK MODE TOKENS.
+
+     Every surface in the app is painted from these seven variables instead of a hard-coded
+     slate/white. `:root` is the light theme (the values are the ones the app already used, so
+     light mode is unchanged); `.dark` — the class the ThemeSwitcher puts on <html> — is the dark
+     one. Anything semantic (.card, .input, .th, .td, .label, body) consumes a token directly, and
+     the ONE bounded retrofit block at the bottom of this file maps the legacy Tailwind neutrals
+     (bg-white, text-slate-900/800/700/600/500, border-slate-200/300, bg-slate-50/100,
+     hover:bg-slate-100) onto the same tokens, so the screens that are not swept yet are usable.
+
+     `color-scheme` travels with the tokens: native widgets (scrollbars, pickers, autofill, the
+     date/time icon) follow the theme instead of staying light-on-dark.
+     ============================================================================================ */
+  :root {
+    --surface: #f8fafc;   /* page background — was bg-slate-50 */
+    --card: #ffffff;      /* cards, inputs, header, popovers — was bg-white */
+    --border: #e2e8f0;    /* hairlines, table dividers — was border-slate-200 */
+    --text: #1e293b;      /* body copy and headings — was text-slate-800/900 */
+    --muted: #64748b;     /* labels, hints, secondary rows — was text-slate-500 */
+    --subtle: #f8fafc;    /* table heads, quiet panels — was bg-slate-50 */
+    --hover: #f1f5f9;     /* row/button hover, pressed chips — was bg-slate-100 */
+    color-scheme: light;
+  }
+  .dark {
+    --surface: #0b1220;   /* deep navy-slate, never pure black: the brand panel stays readable */
+    --card: #121b2b;
+    --border: #26324a;
+    --text: #e5eaf3;
+    --muted: #93a1b8;
+    --subtle: #162031;
+    --hover: #1b2740;
+    color-scheme: dark;
+  }
   body {
-    @apply bg-slate-50 font-sans text-slate-800 antialiased;
+    @apply font-sans antialiased;
+    background-color: var(--surface);
+    color: var(--text);
   }
   h1, h2, h3 { @apply tracking-tight; }
-  :focus-visible { @apply outline-none ring-2 ring-brand-500 ring-offset-1; }
+  /* Phase 19 FE-19A — the focus ring is an OUTLINE, not a ring+offset: an offset ring paints a 1px
+     band of the surface colour around the control, which turns into an invisible white halo on the
+     dark sidebar and a grey line on white cards. An outline sits outside the box on whatever is
+     behind it, so it reads the same on both. Brand-500 is the app's accent everywhere. */
+  :focus-visible {
+    outline: 2px solid theme('colors.brand.500');
+    outline-offset: 2px;
+  }
+  /* Native pickers (date/time) draw their icon with the UA's light palette; `color-scheme` lives
+     with the dark-mode tokens above (light on :root, dark on .dark), so the icon and the value
+     follow the theme instead of staying black-on-dark on a dark surface (Phase 19). */
+  input[type='date'], input[type='time'], input[type='datetime-local'], input[type='month'] {
+    color-scheme: inherit;
+  }
+
+  /* Thin scrollbars, transparent track — the OS's default light track used to be painted straight
+     over the dark brand sidebar, which read as a grey stripe on the panel. Both the standard
+     properties (Firefox) and the -webkit pseudo-elements (Chromium, Safari) are declared: the
+     standard pair is fenced behind `@supports not selector(...)` because, in a Blink engine, setting
+     `scrollbar-width`/`scrollbar-color` makes the browser ignore the ::-webkit rules and draw its
+     own 10px "thin" bar — measured: 15px default, 10px with the standard pair, 8px with the
+     pseudo-elements alone. Firefox does not parse ::-webkit-scrollbar, so it takes the pair. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgb(148 163 184 / 0.35) transparent;
+    }
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgb(148 163 184 / 0.35);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: rgb(148 163 184 / 0.55); }
+  ::-webkit-scrollbar-corner { background: transparent; }
 }
 
 @layer components {
+  /* Phase 19 FE-19B — the semantic classes paint from the tokens, not from a hard-coded neutral.
+     Geometry/spacing still comes from utilities; only the colours moved into variables, so light
+     mode is byte-for-byte the same look and dark mode is one class away. */
   .input {
-    @apply block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900
-      placeholder:text-slate-400 shadow-sm transition
+    @apply block w-full rounded-lg border px-3 py-2 text-sm shadow-sm transition
       focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/30
-      disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500;
+      disabled:cursor-not-allowed;
+    background-color: var(--card);
+    border-color: var(--border);
+    color: var(--text);
   }
+  /* Placeholders and the disabled state are the two places a form field must stay legible on both
+     backgrounds; they read the muted token instead of slate-400/500. */
+  .input::placeholder { color: var(--muted); opacity: 0.72; }
+  .input:disabled { background-color: var(--subtle); color: var(--muted); }
   .input-error { @apply border-red-400 focus:border-red-500 focus:ring-red-500/30; }
-  .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500; }
-  .card { @apply rounded-xl border border-slate-200 bg-white shadow-card; }
+  .label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide; color: var(--muted); }
+  .card { @apply rounded-xl border shadow-card; background-color: var(--card); border-color: var(--border); }
   /* Headers align with the reading direction: text-start is left in EN/TR, right in Arabic. */
-  .th { @apply whitespace-nowrap px-4 py-2.5 text-start text-xs font-semibold uppercase tracking-wide text-slate-500; }
-  .td { @apply px-4 py-3 text-sm text-slate-700; }
+  .th { @apply whitespace-nowrap px-4 py-2.5 text-start text-xs font-semibold uppercase tracking-wide; color: var(--muted); }
+  .td { @apply px-4 py-3 text-sm; color: var(--text); }
   /* Codes, IMEIs, serials and phone numbers are always left-to-right, even inside Arabic text. */
   .code { @apply font-mono tabular-nums; direction: ltr; unicode-bidi: isolate; }
+
+  /* Phase 19 FE-19A — the dark brand sidebar: a white thumb at 22% is visible but not loud, and
+     still transparent where the panel shows through. Same engine split as the global block: the
+     standard pair only where the ::-webkit rules are not understood. */
+  @supports not selector(::-webkit-scrollbar) {
+    .scrollbar-on-dark { scrollbar-color: rgb(255 255 255 / 0.22) transparent; }
+  }
+  .scrollbar-on-dark::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-on-dark::-webkit-scrollbar-thumb { background-color: rgb(255 255 255 / 0.22); }
+  .scrollbar-on-dark::-webkit-scrollbar-thumb:hover { background-color: rgb(255 255 255 / 0.4); }
+
+  /* Reserve the 8px gutter whether or not a scrollbar is showing, so a list that grows past the
+     fold does not jog its content sideways the moment the thumb appears. */
+  .scrollbar-gutter-stable { scrollbar-gutter: stable; }
+
+  /* Phase 19 FE-19A — TableWrap is a height-capped scroll box from `sm` up (see TableWrap), which
+     is what lets its header row stick under the app header. A sticking header needs an opaque
+     plate, or the rows would show through it as they pass beneath. */
+  .table-sticky thead th {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background-color: var(--subtle);
+    box-shadow: inset 0 -1px 0 var(--border);
+  }
+}
+
+/* ==============================================================================================
+   Phase 19 FE-19B — THE BOUNDED RETROFIT BLOCK.
+
+   The app was written before dark mode existed and ~every screen paints itself with Tailwind's
+   neutrals (bg-white, text-slate-900…500, border-slate-200/300, bg-slate-50/100). Sweeping all of
+   them by hand is FE-19C's job; this block is the machine that makes those screens usable NOW: it
+   maps exactly those utilities onto the tokens above, and nothing else — no blanket `!important`,
+   no wildcard selectors.
+
+   Deliberately NOT in this list (they must survive both themes):
+     text-white · bg-brand-* · bg-red-* / text-red-* / border-red-* · every status colour
+     (emerald/sky/amber/violet) · text-slate-400 and lighter · opacity slashes (bg-slate-900/50) ·
+     the QR (exempted below) · anything inside the print stylesheet.
+
+   Priority: each selector is wrapped in `:where(.dark)` so its specificity stays that of the plain
+   utility — it wins over `.bg-white` because it comes later, and it still LOSES to a real
+   `dark:` utility, which is exactly the escape hatch we want: a component that needs something
+   else writes `dark:bg-brand-500/15`, not a louder version of this file.
+   ============================================================================================== */
+@layer utilities {
+  /* Surfaces */
+  :where(.dark) .bg-white { background-color: var(--card); }
+  :where(.dark) .bg-slate-50 { background-color: var(--subtle); }
+  :where(.dark) .bg-slate-100 { background-color: var(--hover); }
+  :where(.dark) .hover\:bg-slate-50:hover { background-color: var(--subtle); }
+  :where(.dark) .hover\:bg-slate-100:hover { background-color: var(--hover); }
+
+  /* Text: the three strong greys are body copy, the two soft ones are secondary copy. */
+  :where(.dark) .text-slate-900,
+  :where(.dark) .text-slate-800,
+  :where(.dark) .text-slate-700 { color: var(--text); }
+  :where(.dark) .text-slate-600,
+  :where(.dark) .text-slate-500 { color: var(--muted); }
+
+  /* Hairlines and table dividers */
+  :where(.dark) .border-slate-200,
+  :where(.dark) .border-slate-300 { border-color: var(--border); }
+  :where(.dark) .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+  :where(.dark) .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+  :where(.dark) .divide-slate-300 > :not([hidden]) ~ :not([hidden]) { border-color: var(--border); }
+
+  /* Brand tints are the other half of the same problem: `bg-brand-50` behind an icon and
+     `text-brand-700` on a link are legible-light-mode colours. On dark they become a 14–22% brand
+     wash and brand-300 text — the brand hue is kept, only its lightness flips. Saturated
+     `bg-brand-600` buttons are NOT touched here: white on brand-600 is correct in both themes. */
+  :where(.dark) .bg-brand-50 { background-color: rgb(42 173 163 / 0.14); }
+  :where(.dark) .bg-brand-100 { background-color: rgb(42 173 163 / 0.22); }
+  :where(.dark) .text-brand-600,
+  :where(.dark) .text-brand-700,
+  :where(.dark) .text-brand-800,
+  :where(.dark) .text-brand-900 { color: #7ddfd2; }
+
+  /* QR codes are black-on-white by contract (a scanner does not care about our theme): the
+     wrapper must keep its white plate even though it carries `bg-white`. */
+  :where(.dark) .bg-white.qr-code { background-color: #ffffff; }
+}
+
+/* ==============================================================================================
+   Phase 19 FE-19B — PRINT GUARD.
+
+   Paper is white. A sticker or a receipt printed from dark mode must come out exactly as it does
+   from light mode: white background, black text, a pure black-on-white QR. The tokens are the only
+   thing the dark theme redefines, so flipping them back here restores every semantic class and the
+   whole retrofit block in one move — the label/receipt stylesheets keep their own literals on top.
+   ============================================================================================== */
+@media print {
+  :root,
+  .dark {
+    --surface: #ffffff;
+    --card: #ffffff;
+    --border: #d7dde6;
+    --text: #0f172a;
+    --muted: #475569;
+    --subtle: #ffffff;
+    --hover: #ffffff;
+    color-scheme: light;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    /* The theme is also applied inline on <html> (el.style.colorScheme) so the first frame is
+       correct; an inline style can only be beaten with !important, which is why it is here. */
+    color-scheme: light !important;
+  }
+  .dark body { background: #ffffff !important; color: #0f172a !important; }
 }

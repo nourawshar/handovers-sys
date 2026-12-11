@@ -11,7 +11,7 @@ import AssetDrawer from '@/pages/assets/AssetDrawer'
 function HeldDevices({ employeeId, onOpen }: { employeeId: string; onOpen: (id: string) => void }) {
   const { data, isLoading, isError } = useAssets({ holderId: employeeId, pageSize: 50 })
   if (isLoading) return <span className="text-xs text-slate-400">Loading…</span>
-  if (isError) return <span className="text-xs text-red-600">Could not load devices</span>
+  if (isError) return <span className="text-xs text-red-600 dark:text-red-400">Could not load devices</span>
   if (!data?.items.length) return <span className="text-xs text-slate-400">No devices held</span>
   return (
     <div className="flex flex-wrap gap-1.5">

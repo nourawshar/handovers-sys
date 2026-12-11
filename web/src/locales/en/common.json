@@ -49,5 +49,12 @@
   "accessDenied": "Access denied",
   "accessDeniedBody": "Your role doesn’t have permission to view this page.",
   "pageNotFound": "Page not found",
-  "backToDashboard": "Back to dashboard"
+  "backToDashboard": "Back to dashboard",
+  "theme": {
+    "label": "Theme",
+    "choose": "Choose theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "System"
+  }
 }

@@ -129,7 +129,7 @@ function ItemBlock({ it, defaultOpen, a }: { it: AssignmentItem; defaultOpen: bo
         {handover.length > 0 && <span className="text-xs text-slate-400">{t('assignments:items.photosCount', { count: handover.length })}</span>}
       </button>
       {open && (
-        <dl className="divide-y divide-slate-100 border-t border-slate-100 px-3">
+        <dl className="divide-y divide-slate-100 border-t border-slate-100 px-3 dark:border-slate-700">
           <Row label={t('common:category')}>{as.category?.name}</Row>
           <Row label={t('assignments:field.serialNumber')}>{as.serialNumber && <span className="font-mono" dir="ltr">{as.serialNumber}</span>}</Row>
           {(as.qty ?? 1) > 1 && <Row label={t('assignments:field.quantity')}>{as.qty}</Row>}

@@ -40,7 +40,7 @@ function ArchiveAssetButton({ asset, onMessage }: { asset: Asset; onMessage: (m:
     }
   }
   return (
-    <Button size="sm" variant="ghost" className="text-slate-500 hover:bg-amber-50 hover:text-amber-700" onClick={handle} loading={del.isPending} aria-label={t('list.deleteAria', { code: asset.code })} title={t('delete.action')}>
+    <Button size="sm" variant="ghost" className="text-slate-500 hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/15 dark:hover:text-amber-300" onClick={handle} loading={del.isPending} aria-label={t('list.deleteAria', { code: asset.code })} title={t('delete.action')}>
       <Archive className="h-4 w-4" />
     </Button>
   )
@@ -183,15 +183,15 @@ export default function AssetListPage() {
         }
       />
       {banner && (
-        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${banner.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${banner.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200' : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'}`}>
           {banner.text}
           <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setBanner(null)} aria-label={t('common:dismiss')}>✕</button>
         </div>
       )}
 
       {selected.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 print:hidden">
-          <span className="text-sm font-semibold text-brand-900">
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 print:hidden dark:border-brand-500/30 dark:bg-brand-500/10">
+          <span className="text-sm font-semibold text-brand-900 dark:text-brand-200">
             {t('list.selected', { count: selected.length })}
           </span>
           <Link to={labelsHref}><Button size="sm"><Printer className="h-4 w-4" /> {t('list.printSelected', { count: selected.length })}</Button></Link>
@@ -201,7 +201,7 @@ export default function AssetListPage() {
               <Pencil className="h-4 w-4" /> {t('bulk:edit.open', { count: selected.length })}
             </Button>
           )}
-          <button type="button" onClick={() => setSelected([])} className="text-xs font-medium text-brand-800 underline-offset-2 hover:underline">
+          <button type="button" onClick={() => setSelected([])} className="text-xs font-medium text-brand-800 underline-offset-2 hover:underline dark:text-brand-300">
             {t('common:clear')}
           </button>
           <span className="ms-auto text-xs text-slate-500">{t('list.sheetNote')}</span>
@@ -281,7 +281,7 @@ export default function AssetListPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.items.map((a) => (
-                  <tr key={a.id} className={`hover:bg-slate-50 ${selected.includes(a.id) ? 'bg-brand-50/60' : ''}`}>
+                  <tr key={a.id} className={`hover:bg-slate-50 ${selected.includes(a.id) ? 'bg-brand-50/60 dark:bg-brand-500/15' : ''}`}>
                     <td className="td">
                       <input
                         type="checkbox"

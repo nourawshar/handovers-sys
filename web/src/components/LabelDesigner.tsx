@@ -344,7 +344,7 @@ export default function LabelDesigner() {
       </div>
 
       {settingsQuery.isError && (
-        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
           {t('designer.loadFailed')}
         </p>
       )}
@@ -420,7 +420,7 @@ export default function LabelDesigner() {
               <CheckRow checked={draft.fields.imei} onChange={(v) => upd((s) => ({ ...s, fields: { ...s.fields, imei: v } }))} label={t('designer.fieldImei')} hint={t('designer.imeiHint')} />
 
               {columnOptions.length > 0 ? (
-                <div className="mt-2 grid grid-cols-1 gap-x-4 border-t border-slate-100 pt-2 sm:grid-cols-2">
+                <div className="mt-2 grid grid-cols-1 gap-x-4 border-t border-slate-100 pt-2 sm:grid-cols-2 dark:border-slate-700">
                   {columnOptions.map((f) => (
                     <CheckRow
                       key={f.key}
@@ -432,7 +432,7 @@ export default function LabelDesigner() {
                   ))}
                 </div>
               ) : (
-                <p className="mt-2 border-t border-slate-100 px-1 pt-2 text-xs text-slate-500">
+                <p className="mt-2 border-t border-slate-100 px-1 pt-2 text-xs text-slate-500 dark:border-slate-700">
                   {fieldsQuery.isLoading ? t('designer.loadingColumns') : t('designer.noColumns')}
                 </p>
               )}
@@ -449,12 +449,12 @@ export default function LabelDesigner() {
           </div>
 
           {problems.length > 0 && (
-            <ul className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
+            <ul className="space-y-1 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300" role="alert">
               {problems.map((p) => <li key={p}>{p}</li>)}
             </ul>
           )}
           {problems.length === 0 && fits.length > 0 && (
-            <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
               {fits.map((p) => <li key={p}>{p}</li>)}
             </ul>
           )}
@@ -463,7 +463,7 @@ export default function LabelDesigner() {
             <p
               role="status"
               className={cn('rounded-lg border px-3 py-2 text-sm',
-                notice.kind === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800')}
+                notice.kind === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200' : 'border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300')}
             >
               {notice.text}
             </p>

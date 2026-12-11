@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, ArrowRight, CheckCircle2, FileText, Printer, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CheckCircle2, FileText, Printer, TriangleAlert } from 'lucide-react'
 import { useResolveUnreturned, useReturnRecord } from '@/api/hooks'
 import { useBackToList } from '@/hooks/listUrlState'
 import { errorText } from '@/api/client'
@@ -10,7 +10,7 @@ import { CONDITIONS } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
 import { fmtDate } from '@/lib/utils'
-import { Badge, Button, EmptyState, ErrorState, Field, Select, Spinner, Textarea } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Select, Spinner, Textarea } from '@/components/ui'
 import { AssignmentCondition, comparisonLabel, comparisonValue, conditionLabel, photoTypeLabel, roleLabel, severityLabel } from '@/components/AssignmentLabels'
 
 const severityTone: Record<string, 'red' | 'amber' | 'slate'> = { CRITICAL: 'red', WARNING: 'amber', INFO: 'slate' }
@@ -26,7 +26,7 @@ export function conditionChange(from?: string | null, to?: string | null): 'wors
   return b > a ? 'worse' : b < a ? 'better' : 'same'
 }
 
-export const changeColour = { worse: 'text-red-600', better: 'text-emerald-600', same: 'text-slate-500', unknown: 'text-slate-400' } as const
+export const changeColour = { worse: 'text-red-600 dark:text-red-400', better: 'text-emerald-600 dark:text-emerald-400', same: 'text-slate-500', unknown: 'text-slate-400' } as const
 
 function ConditionArrow({ from, to }: { from?: string | null; to?: string | null }) {
   const { t } = useTranslation('assignments')
@@ -35,7 +35,7 @@ function ConditionArrow({ from, to }: { from?: string | null; to?: string | null
     <span className="inline-flex items-center gap-1.5" data-change={ch}>
       {from ? conditionLabel(t, from) : '—'}
       <ArrowRight className={`h-3.5 w-3.5 ${changeColour[ch]} rtl:rotate-180`} aria-hidden="true" />
-      <span className={`font-medium ${ch === 'worse' ? 'text-red-600' : ch === 'better' ? 'text-emerald-600' : 'text-slate-900'}`}>{to ? conditionLabel(t, to) : '—'}</span>
+      <span className={`font-medium ${ch === 'worse' ? 'text-red-600 dark:text-red-400' : ch === 'better' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900'}`}>{to ? conditionLabel(t, to) : '—'}</span>
       {ch === 'worse' && <span className="sr-only">{t('record.worseSr')}</span>}
       {ch === 'better' && <span className="sr-only">{t('record.betterSr')}</span>}
     </span>
@@ -103,15 +103,18 @@ function ResolveModal({ assignmentId, entry, resolution, onClose }: {
   }
   const title = resolution === 'RETURNED' ? t('record.markReturned') : t('record.markLost')
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-          <button type="button" onClick={onClose} aria-label={t('common:close')} className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
-        </div>
+    <Dialog
+      title={title}
+      onClose={onClose}
+      width="max-w-md"
+      footer={<>
+        <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button type="button" onClick={submit} loading={resolve.isPending} disabled={resolve.isPending}>{title}</Button>
+      </>}
+    >
         <p className="mb-4 text-sm text-slate-600"><span className="font-mono text-xs font-semibold" dir="ltr">{entry.code}</span> · {entry.name}</p>
         {resolution === 'LOST' && (
-          <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300">
             {entry.kind === 'ASSET' ? t('record.lostAssetWarning') : t('record.lostAccountWarning')}
           </p>
         )}
@@ -127,14 +130,9 @@ function ResolveModal({ assignmentId, entry, resolution, onClose }: {
           <Field label={t('common:notes')}>
             <Textarea value={notes} maxLength={1000} onChange={(e) => setNotes(e.target.value)} placeholder={t('record.notesPlaceholder')} />
           </Field>
-          {resolve.isError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{errorText(resolve.error, t)}</div>}
+          {resolve.isError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{errorText(resolve.error, t)}</div>}
         </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button type="button" onClick={submit} loading={resolve.isPending} disabled={resolve.isPending}>{title}</Button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -196,7 +194,7 @@ function ComparisonTable({ comparison }: { comparison: ComparisonField[] }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {comparison.map((c) => (
-              <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40' : ''}>
+              <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40 dark:bg-amber-500/10' : ''}>
                 <td className="td font-medium text-slate-900">{comparisonLabel(t, c.fieldKey, c.label)}</td>
                 <td className="td">{comparisonValue(t, c.valueAtHandover)}</td>
                 <td className="td">{comparisonValue(t, c.valueAtReturn)}</td>
@@ -289,7 +287,7 @@ export default function ReturnRecordPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {r.items.map((i) => (
-                  <tr key={i.assetId} className={i.returned ? '' : 'bg-amber-50/40'}>
+                  <tr key={i.assetId} className={i.returned ? '' : 'bg-amber-50/40 dark:bg-amber-500/10'}>
                     <td className="td"><Link to={`/assets/${i.assetId}`} className="font-mono text-xs font-semibold text-brand-700 hover:underline" dir="ltr">{i.code}</Link> <span className="text-slate-700">{i.name}</span></td>
                     <td className="td">{roleLabel(t, i.role)}</td>
                     <td className="td font-mono text-xs" dir="ltr">{i.serialNumber ?? '—'}</td>

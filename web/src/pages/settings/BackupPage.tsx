@@ -210,7 +210,7 @@ function ExportPanel() {
             <div className="mt-2 flex items-center gap-2">
               <div className="flex h-1.5 flex-1 gap-1" aria-hidden>
                 {[0, 1, 2, 3].map((i) => (
-                  <span key={i} className={cn('h-1.5 flex-1 rounded-full', i < strength.level ? STRENGTH_BAR[strength.level - 1] : 'bg-slate-200')} />
+                  <span key={i} className={cn('h-1.5 flex-1 rounded-full', i < strength.level ? STRENGTH_BAR[strength.level - 1] : 'bg-slate-200 dark:bg-slate-600')} />
                 ))}
               </div>
               <span className="text-xs text-slate-500">
@@ -254,7 +254,7 @@ function ExportPanel() {
         <div className="space-y-2">
           <p className="label">{t('export.scope')}</p>
           {scopes.map((s) => (
-            <label key={s.mode} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition', scopeMode === s.mode ? 'border-brand-400 bg-brand-50/60' : 'border-slate-200 hover:bg-slate-50')}>
+            <label key={s.mode} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition', scopeMode === s.mode ? 'border-brand-400 bg-brand-50/60 dark:border-brand-500/50 dark:bg-brand-500/15' : 'border-slate-200 hover:bg-slate-50')}>
               <input type="radio" name="backup-scope" className="mt-0.5 h-4 w-4 border-slate-300 text-brand-600" checked={scopeMode === s.mode} onChange={() => { setScopeMode(s.mode); setScopeError(null) }} disabled={busy} />
               <span className="min-w-0">
                 <span className="block text-sm font-medium text-slate-900">{s.label}</span>
@@ -287,7 +287,7 @@ function ExportPanel() {
               ))}
             </div>
           )}
-          {scopeError && <p className="text-xs text-red-600">{scopeError}</p>}
+          {scopeError && <p className="text-xs text-red-600 dark:text-red-400">{scopeError}</p>}
         </div>
       </div>
 
@@ -303,20 +303,20 @@ function ExportPanel() {
           )}
         </div>
 
-        <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+        <p className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {t('export.keepPassphrase')}
         </p>
 
         {result && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200">
             <p className="flex items-center gap-2 font-medium">
               <CheckCircle2 className="h-3.5 w-3.5" /> {t('export.done', { name: result.filename, size: fmtBytes(result.size) })}
             </p>
-            <p className="mt-1 text-emerald-800">{t('export.contents')}</p>
+            <p className="mt-1 text-emerald-800 dark:text-emerald-300">{t('export.contents')}</p>
           </div>
         )}
         {error && (
-          <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+          <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
           </p>
         )}
@@ -465,11 +465,11 @@ function RestorePanel() {
 
       {applied ? (
         <div className="space-y-4 px-5 py-4">
-          <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+          <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 dark:border-emerald-500/30 dark:bg-emerald-500/15">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-emerald-900">{t('restore.resultTitle')}</p>
-              <p className="mt-0.5 text-xs text-emerald-800">
+              <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">{t('restore.resultTitle')}</p>
+              <p className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">
                 {t('restore.resultSubtitle', { name: applied.name, date: fmtDate(applied.at, true) })}
               </p>
             </div>
@@ -477,11 +477,11 @@ function RestorePanel() {
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             {([
-              ['resultCreated', applied.result.created, 'text-emerald-700'],
-              ['resultUpdated', applied.result.updated, 'text-sky-700'],
+              ['resultCreated', applied.result.created, 'text-emerald-700 dark:text-emerald-300'],
+              ['resultUpdated', applied.result.updated, 'text-sky-700 dark:text-sky-300'],
               ['resultSkipped', applied.result.skipped, 'text-slate-700'],
-              ['resultWarnings', applied.result.warnings.length, 'text-amber-700'],
-              ['resultErrors', applied.result.errors.length, 'text-red-700'],
+              ['resultWarnings', applied.result.warnings.length, 'text-amber-700 dark:text-amber-300'],
+              ['resultErrors', applied.result.errors.length, 'text-red-700 dark:text-red-300'],
             ] as const).map(([key, value, tone]) => (
               <div key={key} className="rounded-lg border border-slate-200 px-3 py-2">
                 <p className={cn('text-lg font-semibold', tone)}>{fmtNum(value)}</p>
@@ -495,7 +495,7 @@ function RestorePanel() {
           )}
 
           {applied.result.warnings.length > 0 && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
               <p className="font-medium">{t('restore.warningsTitle')}</p>
               <ul className="mt-1 list-inside list-disc space-y-0.5">
                 {applied.result.warnings.map((warning, i) => <li key={i}>{warning}</li>)}
@@ -583,7 +583,7 @@ function RestorePanel() {
               </span>
             )}
             {error && (
-              <p className="flex w-full items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+              <p className="flex w-full items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
               </p>
             )}
@@ -610,7 +610,7 @@ function RestorePanel() {
                 })}
               </p>
               {(totals?.conflict ?? 0) > 0 && (
-                <p className="mt-1 flex items-start gap-2 text-xs text-amber-800">
+                <p className="mt-1 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
                   <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {t('restore.conflictHint')}
                 </p>
               )}
@@ -690,15 +690,15 @@ function RestorePanel() {
 
                   <div className="mt-4 border-t border-slate-200 pt-4">
                     {confirming ? (
-                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-4">
-                        <p className="text-sm font-semibold text-amber-900">{t('restore.confirmTitle', { count: toWrite })}</p>
-                        <p className="mt-1 text-sm text-amber-900/90">{t('restore.confirmBody')}</p>
-                        <p className="mt-1 text-xs text-amber-800">{t('restore.selection', { count: toWrite, skipped: toSkip })}</p>
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/40 dark:bg-amber-500/15">
+                        <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">{t('restore.confirmTitle', { count: toWrite })}</p>
+                        <p className="mt-1 text-sm text-amber-900/90 dark:text-amber-200">{t('restore.confirmBody')}</p>
+                        <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{t('restore.selection', { count: toWrite, skipped: toSkip })}</p>
                         <div className="mt-3 flex flex-wrap items-center gap-2">
                           <Button onClick={runApply} loading={busyApply} disabled={busyApply}>{t('restore.confirmYes')}</Button>
                           <Button variant="secondary" onClick={() => setConfirming(false)} disabled={busyApply}>{t('restore.confirmNo')}</Button>
                           {busyApply && (
-                            <span className="flex items-center gap-2 text-xs text-amber-800">
+                            <span className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
                               <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('restore.applying')}
                             </span>
                           )}
@@ -732,7 +732,7 @@ export default function BackupPage() {
       <>
         <PageHeader title={t('title')} subtitle={t('subtitle')} />
         <div className="card flex items-start gap-3 px-5 py-6">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <p className="text-sm font-semibold text-slate-900">{t('adminOnlyTitle')}</p>
             <p className="mt-1 text-sm text-slate-600">{t('adminOnlyBody')}</p>

@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Pencil, Plus, X } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { useDeleteRoom, useEmployees, useRooms, useSaveRoom } from '@/api/hooks'
 import type { Employee, Room } from '@/api/types'
 import { ApiError, errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 
 const TEAM_TYPES = ['CALLCENTER', 'HOSPITAL'] as const
@@ -40,12 +40,15 @@ function RoomFormModal({ room, employees, onClose, onSearchEmployee }: { room: R
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={isEdit ? t('rooms.form.titleEdit') : t('rooms.form.titleNew')}>
-      <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">{isEdit ? t('rooms.form.titleEdit') : t('rooms.form.titleNew')}</h2>
-          <button onClick={onClose} aria-label={t('common:close')} className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
-        </div>
+    <Dialog
+      title={isEdit ? t('rooms.form.titleEdit') : t('rooms.form.titleNew')}
+      onClose={onClose}
+      width="max-w-md"
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button onClick={submit} loading={save.isPending} disabled={!code.trim()}>{isEdit ? t('rooms.form.save') : t('rooms.form.create')}</Button>
+      </>}
+    >
         <div className="grid gap-4">
           <Field label={t('rooms.form.code')} required error={fieldErrors.code}>
             <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder={t('rooms.form.codePlaceholder')} dir="ltr" autoFocus invalid={!!fieldErrors.code} />
@@ -60,12 +63,7 @@ function RoomFormModal({ room, employees, onClose, onSearchEmployee }: { room: R
           </Field>
           <ApiErrorBanner error={err} onDismiss={() => setErr(null)} title={isEdit ? t('rooms.form.saveError') : t('rooms.form.createError')} />
         </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button onClick={submit} loading={save.isPending} disabled={!code.trim()}>{isEdit ? t('rooms.form.save') : t('rooms.form.create')}</Button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -94,7 +92,7 @@ function SetManagerSelect({ room, employees, onSearchEmployee }: { room: Room; e
         notFound={t('common:notFound')}
         className="text-xs"
       />
-      {err instanceof Error && <p className="mt-1 text-xs text-red-600" role="alert">{errorText(err, t)}</p>}
+      {err instanceof Error && <p className="mt-1 text-xs text-red-600 dark:text-red-400" role="alert">{errorText(err, t)}</p>}
     </div>
   )
 }
@@ -165,7 +163,7 @@ export function RoomsPage() {
                 )}
               </div>
               {admin && (
-                <div className="mt-auto space-y-3 border-t border-slate-100 pt-3">
+                <div className="mt-auto space-y-3 border-t border-slate-100 pt-3 dark:border-slate-700">
                   <div>
                     <p className="mb-1 text-xs font-medium text-slate-600">{t('rooms.setManager')}</p>
                     <SetManagerSelect room={r} employees={employees.data?.items ?? []} onSearchEmployee={setEmpQ} />

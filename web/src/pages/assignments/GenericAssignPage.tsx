@@ -144,7 +144,7 @@ export function ConditionHint({ assetId, fallbackCondition, chosen }: { assetId:
         <p className="text-slate-500">{t('wizard.conditionHintPlain', { condition: conditionLabel(t, current) })}</p>
       ) : null}
       {current && chosen && chosen !== current && (
-        <p className="text-amber-700">{t('wizard.conditionWillUpdate', { condition: conditionLabel(t, chosen) })}</p>
+        <p className="text-amber-700 dark:text-amber-300">{t('wizard.conditionWillUpdate', { condition: conditionLabel(t, chosen) })}</p>
       )}
     </div>
   )
@@ -194,7 +194,7 @@ function GenericPhotoPicker({ photos, setPhotos, main, accessories }: {
           {t('wizard.photosHelp', { tag: accessories.length > 0 ? t('wizard.photosHelpTag') : '' })}
         </p>
       </div>
-      {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{err}</div>}
+      {err && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{err}</div>}
       <div className="grid gap-3 sm:grid-cols-3">
         {PHOTO_SLOTS.map((type) => {
           const label = t('field.photoType', { type: photoTypeLabel(t, type) })
@@ -204,13 +204,13 @@ function GenericPhotoPicker({ photos, setPhotos, main, accessories }: {
               <input ref={(el) => { inputs.current[type] = el }} type="file" accept={PHOTO_ACCEPT.join(',')} capture="environment" className="hidden"
                 onChange={(e) => pick(type, e.target.files)} />
               <button type="button" onClick={() => inputs.current[type]?.click()}
-                className={`relative flex aspect-square w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${p ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
+                className={`relative flex aspect-square w-full flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${p ? 'border-emerald-400 bg-emerald-50/40 dark:border-emerald-500/50 dark:bg-emerald-500/10' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
                 {p ? <img src={p.url} alt={label} className="h-full w-full object-cover" /> : <><Camera className="h-8 w-8" /><span>{label}</span></>}
               </button>
               {p && (
                 <div className="flex items-center justify-between text-xs text-slate-600">
                   <span className="truncate">{p.file.name}</span>
-                  <button type="button" onClick={() => remove(type)} aria-label={t('wizard.removePhoto', { type: label })} className="text-slate-400 hover:text-red-600"><X className="h-4 w-4" /></button>
+                  <button type="button" onClick={() => remove(type)} aria-label={t('wizard.removePhoto', { type: label })} className="text-slate-400 hover:text-red-600 dark:hover:text-red-400"><X className="h-4 w-4" /></button>
                 </div>
               )}
               {p && accessories.length > 0 && (
@@ -293,7 +293,7 @@ function AssetPicker({ draft, setDraft, errors }: {
           ))}
         </div>
       )}
-      {errors.assetId && <p className="text-xs text-red-600">{errors.assetId}</p>}
+      {errors.assetId && <p className="text-xs text-red-600 dark:text-red-400">{errors.assetId}</p>}
       {selected && (
         <div className="rounded-lg bg-slate-50 p-3 text-sm">
           <p className="font-semibold text-slate-900">{t('wizard.selected', { name: selected.name })}</p>
@@ -351,7 +351,7 @@ function AccessoryPicker({ draft, setDraft }: { draft: GenericDraft; setDraft: (
           {t('wizard.addAccessories')} <span className="font-normal text-slate-500">{t('wizard.addAccessoriesHint')}</span>
         </p>
         {draft.accessories.length > 0 && (
-          <button type="button" onClick={() => setDraft({ ...draft, accessories: [] })} className="text-xs font-medium text-slate-500 hover:text-red-600">
+          <button type="button" onClick={() => setDraft({ ...draft, accessories: [] })} className="text-xs font-medium text-slate-500 hover:text-red-600 dark:hover:text-red-400">
             {t('wizard.clearCount', { count: draft.accessories.length })}
           </button>
         )}
@@ -368,7 +368,7 @@ function AccessoryPicker({ draft, setDraft }: { draft: GenericDraft; setDraft: (
                 {handoverConditions(a.chosenCondition).map((c) => <option key={c} value={c}>{conditionLabel(t, c)}</option>)}
               </Select>
               <button type="button" onClick={() => setDraft({ ...draft, accessories: draft.accessories.filter((x) => x.id !== a.id) })}
-                aria-label={t('wizard.remove', { code: a.code })} className="rounded-full p-1 text-slate-400 hover:bg-white hover:text-red-600"><X className="h-4 w-4" /></button>
+                aria-label={t('wizard.remove', { code: a.code })} className="rounded-full p-1 text-slate-400 hover:bg-white hover:text-red-600 dark:hover:text-red-400"><X className="h-4 w-4" /></button>
             </li>
           ))}
         </ul>
@@ -491,12 +491,12 @@ export default function GenericAssignPage() {
       <ol className="mb-1 flex flex-wrap items-center gap-1 text-xs">
         {STEP_TITLES.map((label, i) => (
           <li key={label} className="flex items-center gap-1">
-            <button type="button" onClick={() => i < step && setStep(i)} className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+            <button type="button" onClick={() => i < step && setStep(i)} className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300' : 'bg-slate-100 text-slate-500'}`}>
               {i < step ? <Check className="h-3 w-3" /> : <span className="h-3 w-3 rounded-full bg-current opacity-40" />}
               <span className="hidden sm:inline">{i + 1}. {label}</span>
               <span className="sm:hidden">{i + 1}</span>
             </button>
-            {i < STEP_TITLES.length - 1 && <span className="h-px w-3 bg-slate-300" />}
+            {i < STEP_TITLES.length - 1 && <span className="h-px w-3 bg-slate-300 dark:bg-slate-600" />}
           </li>
         ))}
       </ol>
@@ -596,7 +596,7 @@ export default function GenericAssignPage() {
               ) : undefined)}
             </dl>
             {create.isError && (
-              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
                 {errorText(create.error, t)}
               </div>
             )}
@@ -619,7 +619,7 @@ export default function GenericAssignPage() {
           </div>
         </div>
         {Object.keys(errors).length > 0 && (
-          <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
             <p className="font-semibold">{t('wizard.fixFields')}</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">
               {Object.values(errors).map((m, i) => <li key={i}>{m}</li>)}

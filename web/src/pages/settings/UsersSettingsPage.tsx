@@ -12,7 +12,7 @@ import { useAuthStore } from '@/store/auth'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
-import { Badge, Button, EmptyState, Field, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, Field, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
 import { FailState, Pager, roleLabel, sortTitle } from './settingsUi'
 
 const ROLES: Role[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER']
@@ -65,13 +65,23 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={title}>
-      <form onSubmit={submit} className="card mt-4 w-full max-w-lg gap-4">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={t('common:close')}>✕</Button>
-        </div>
-        <div className="grid gap-4 px-5 py-4">
+    <Dialog
+      title={title}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={<>
+        {error instanceof Error && (
+          <ApiErrorBanner
+            className="me-auto px-3 py-2 text-xs"
+            error={error}
+            onDismiss={() => { setError(null); setFieldErrors({}) }}
+          />
+        )}
+        <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? t('saveChanges') : t('users.createUser')}</Button>
+      </>}
+    >
+        <div className="grid gap-4">
           {isEdit ? (
             <Field label={t('users.username')} hint={t('users.usernameLockedHint')}>
               <Input value={user.username} disabled className="bg-slate-50 font-mono text-xs" />
@@ -119,19 +129,7 @@ function UserFormModal({ user, onClose, currentUserId }: { user: User | null; on
             </Field>
           )}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error instanceof Error && (
-            <ApiErrorBanner
-              className="me-auto px-3 py-2 text-xs"
-              error={error}
-              onDismiss={() => { setError(null); setFieldErrors({}) }}
-            />
-          )}
-          <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button type="submit" variant="primary" loading={save.isPending}>{isEdit ? t('saveChanges') : t('users.createUser')}</Button>
-        </div>
-      </form>
-    </div>
+    </Dialog>
   )
 }
 
@@ -158,13 +156,24 @@ function ResetPasswordModal({ user, onClose }: { user: User; onClose: () => void
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8" role="dialog" aria-modal aria-label={t('users.resetAria', { name: user.fullName })}>
-      <form onSubmit={submit} className="card mt-4 w-full max-w-md gap-4">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">{t('users.resetTitle')}</h2>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose} aria-label={t('common:close')}>✕</Button>
-        </div>
-        <div className="grid gap-4 px-5 py-4">
+    <Dialog
+      title={t('users.resetTitle')}
+      onClose={onClose}
+      onSubmit={submit}
+      width="max-w-md"
+      footer={<>
+        {error instanceof Error && (
+          <ApiErrorBanner
+            className="me-auto px-3 py-2 text-xs"
+            error={error}
+            onDismiss={() => { setError(null); setFieldError(undefined) }}
+          />
+        )}
+        <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button type="submit" variant="primary" loading={reset.isPending}>{t('users.setPassword')}</Button>
+      </>}
+    >
+        <div className="grid gap-4">
           <p className="text-sm text-slate-600">
             <Trans ns="settings" i18nKey="users.resetIntro" values={{ name: user.fullName }}
               components={{ name: <b /> }} />
@@ -173,19 +182,7 @@ function ResetPasswordModal({ user, onClose }: { user: User; onClose: () => void
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('users.passwordPlaceholder')} autoFocus invalid={!!fieldError} />
           </Field>
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-4">
-          {error instanceof Error && (
-            <ApiErrorBanner
-              className="me-auto px-3 py-2 text-xs"
-              error={error}
-              onDismiss={() => { setError(null); setFieldError(undefined) }}
-            />
-          )}
-          <Button type="button" variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button type="submit" variant="primary" loading={reset.isPending}>{t('users.setPassword')}</Button>
-        </div>
-      </form>
-    </div>
+    </Dialog>
   )
 }
 
@@ -208,7 +205,7 @@ function DeleteUserButton({ user, currentUserId, onMessage }: { user: User; curr
     }
   }
   return (
-    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={handle} loading={del.isPending} disabled={isSelf} aria-label={t('users.deleteAria', { name: user.fullName })}>
+    <Button size="sm" variant="ghost" className="text-red-600 hover:bg-red-50 dark:hover:bg-red-500/15 dark:text-red-400" onClick={handle} loading={del.isPending} disabled={isSelf} aria-label={t('users.deleteAria', { name: user.fullName })}>
       <Trash2 className="h-4 w-4" />
     </Button>
   )
@@ -265,7 +262,7 @@ export default function UsersSettingsPage() {
         actions={<Button variant="primary" onClick={() => setForm('new')}><Plus className="h-4 w-4" /> {t('users.newUser')}</Button>}
       />
       {message && (
-        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${message.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900' : 'border-emerald-200 bg-emerald-50 text-emerald-900'}`}>
+        <div className={`mb-4 flex items-center gap-2 rounded-lg border px-4 py-3 text-xs ${message.kind === 'warn' ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200' : 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'}`}>
           {message.text}
           <button className="ms-auto text-slate-400 hover:text-slate-600" onClick={() => setMessage(null)} aria-label={t('common:dismiss')}>✕</button>
         </div>
@@ -275,11 +272,11 @@ export default function UsersSettingsPage() {
           <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('users.searchPlaceholder')} className="ps-9" maxLength={100} aria-label={t('users.searchAria')} />
         </div>
-        <Select value={role} onChange={(e) => f.set({ role: e.target.value, page: '' })} aria-label={t('users.roleFilterAria')}>
+        <Select value={role} onChange={(e) => f.set({ role: e.target.value, page: ''})} aria-label={t('users.roleFilterAria')}>
           <option value="">{t('users.anyRole')}</option>
           {ROLES.map((r) => <option key={r} value={r}>{roleLabel(t, r)}</option>)}
         </Select>
-        <Select value={active} onChange={(e) => f.set({ isActive: e.target.value, page: '' })} aria-label={t('users.statusFilterAria')}>
+        <Select value={active} onChange={(e) => f.set({ isActive: e.target.value, page: ''})} aria-label={t('users.statusFilterAria')}>
           <option value="">{t('users.anyStatus')}</option>
           <option value="true">{t('users.active')}</option>
           <option value="false">{t('users.inactive')}</option>
@@ -287,7 +284,7 @@ export default function UsersSettingsPage() {
       </div>
       <div className="card overflow-hidden">
         {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? (
-          <div className="p-4"><FailState error={list.error} onRetry={() => list.refetch()} /></div>
+          <div className="p-4"><FailState bare error={list.error} onRetry={() => list.refetch()} /></div>
         ) : !list.data?.items.length ? (
           <EmptyState title={t('users.noUsers')} action={<Button variant="secondary" size="sm" onClick={() => setForm('new')}><Plus className="h-4 w-4" /> {t('users.newUser')}</Button>} />
         ) : (

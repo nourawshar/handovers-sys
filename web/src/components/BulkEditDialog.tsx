@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, CheckCircle2, Pencil, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Pencil } from 'lucide-react'
 import { useBulkEditAssets, useRooms } from '@/api/hooks'
 import type { BulkEditPatch, BulkEditResult } from '@/api/types'
 import { CONDITIONS } from '@/api/types'
-import { Button, Field, SearchableSelect, Select } from '@/components/ui'
+import { Button, Dialog, Field, SearchableSelect, Select } from '@/components/ui'
 import { errorText } from '@/api/client'
 import { useEnum } from '@/pages/assets/assetUi'
 
@@ -82,39 +82,27 @@ export default function BulkEditDialog({ ids, onClose, onSaved }: Props) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-8"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="bulk-edit-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !bulk.isPending) onClose()
-      }}
+    <Dialog
+      title={t('edit.title', { count: ids.length })}
+      subtitle={t('edit.subtitle')}
+      onClose={() => { if (!bulk.isPending) onClose() }}
+      width="max-w-xl"
+      footer={result ? (
+        <Button onClick={onClose}>{t('common:close')}</Button>
+      ) : (
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={bulk.isPending}>{t('common:cancel')}</Button>
+          <Button onClick={submit} loading={bulk.isPending} disabled={summary.length === 0}>
+            <Pencil className="h-4 w-4" /> {t('edit.save', { count: ids.length })}
+          </Button>
+        </>
+      )}
     >
-      <div className="card w-full max-w-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
-          <div>
-            <h2 id="bulk-edit-title" className="text-base font-semibold text-slate-900">
-              {t('edit.title', { count: ids.length })}
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500">{t('edit.subtitle')}</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={bulk.isPending}
-            aria-label={t('common:close')}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
         {result ? (
-          <div className="space-y-4 px-5 py-4">
-            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-              <div className="text-sm text-emerald-900">
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 dark:border-emerald-500/30 dark:bg-emerald-500/15">
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <div className="text-sm text-emerald-900 dark:text-emerald-200">
                 <p className="font-medium">{t('edit.updated', { count: result.updated })}</p>
                 {result.unchanged > 0 && (
                   <p className="mt-0.5 text-xs">{t('edit.unchanged', { count: result.unchanged })}</p>
@@ -123,28 +111,24 @@ export default function BulkEditDialog({ ids, onClose, onSaved }: Props) {
             </div>
 
             {result.skipped.length > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
-                <p className="flex items-center gap-2 text-sm font-medium text-amber-900">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-500/30 dark:bg-amber-500/15">
+                <p className="flex items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
                   <AlertTriangle className="h-4 w-4 shrink-0" /> {t('edit.skippedTitle', { count: result.skipped.length })}
                 </p>
-                <p className="mt-1 text-xs text-amber-800">{t('edit.skippedHint')}</p>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{t('edit.skippedHint')}</p>
                 <ul className="mt-2 space-y-2">
                   {result.skipped.map((row) => (
-                    <li key={row.id} className="text-xs text-amber-900">
+                    <li key={row.id} className="text-xs text-amber-900 dark:text-amber-200">
                       <span className="font-mono font-semibold" dir="ltr">{row.code}</span> — {row.name}
-                      <span className="mt-0.5 block text-amber-800">{row.reason}</span>
+                      <span className="mt-0.5 block text-amber-800 dark:text-amber-300">{row.reason}</span>
                     </li>
                   ))}
                 </ul>
               </div>
             )}
-
-            <div className="flex justify-end">
-              <Button onClick={onClose}>{t('common:close')}</Button>
-            </div>
           </div>
         ) : (
-          <div className="space-y-4 px-5 py-4">
+          <div className="space-y-4">
             <div>
               <Field label={t('common:room')}>
                 <SearchableSelect
@@ -225,18 +209,10 @@ export default function BulkEditDialog({ ids, onClose, onSaved }: Props) {
             </div>
 
             {error && (
-              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error}</p>
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{error}</p>
             )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Button variant="secondary" onClick={onClose} disabled={bulk.isPending}>{t('common:cancel')}</Button>
-              <Button onClick={submit} loading={bulk.isPending} disabled={summary.length === 0}>
-                <Pencil className="h-4 w-4" /> {t('edit.save', { count: ids.length })}
-              </Button>
-            </div>
           </div>
         )}
-      </div>
-    </div>
+    </Dialog>
   )
 }

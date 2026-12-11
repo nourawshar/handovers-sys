@@ -348,9 +348,9 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
 
       {/* Unknown code → the server's own sentence, inline, in red. */}
       {errorText && (
-        <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+        <div role="alert" className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
           <span className="min-w-0 flex-1">{errorText}</span>
-          <button type="button" onClick={() => setErrorText(null)} aria-label={t('common:dismiss')} className="shrink-0 rounded p-0.5 text-red-500 hover:bg-red-100">
+          <button type="button" onClick={() => setErrorText(null)} aria-label={t('common:dismiss')} className="shrink-0 rounded p-0.5 text-red-500 hover:bg-red-100 dark:hover:bg-red-500/20">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -376,11 +376,11 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
         </div>
 
         {!secure ? (
-          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">{t('camera.httpsNotice')}</p>
+          <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">{t('camera.httpsNotice')}</p>
         ) : (
           <>
             {camera === 'error' && (
-              <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
                 <span className="min-w-0 flex-1">{cameraError}</span>
                 <Button size="sm" variant="secondary" onClick={() => void startCamera()}>{t('camera.retry')}</Button>
               </div>
@@ -401,7 +401,7 @@ export default function ScanPanel({ heading = true, autoFocus = true, className 
 
             {camera === 'running'
               ? <p className="mt-2 text-xs text-slate-500">{t('camera.holdSteady')}</p>
-              : camera !== 'error' && <p className="mt-3 text-sm text-slate-500">{t('camera.offHint')}</p>}
+              : camera !== 'error'&& <p className="mt-3 text-sm text-slate-500">{t('camera.offHint')}</p>}
           </>
         )}
 

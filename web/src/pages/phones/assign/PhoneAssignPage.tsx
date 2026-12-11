@@ -347,7 +347,7 @@ function PhonePicker({ draft, setDraft, errors }: {
           ))}
         </div>
       )}
-      {errors.phoneAssetId && <p className="text-xs text-red-600">{errors.phoneAssetId}</p>}
+      {errors.phoneAssetId && <p className="text-xs text-red-600 dark:text-red-400">{errors.phoneAssetId}</p>}
       {selected && (
         <div className="space-y-3 rounded-lg bg-slate-50 p-3 text-sm">
           <div>
@@ -397,7 +397,7 @@ function PhotoStep({ photos, setPhotos }: {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500">{t('phone.photoHelp')}</p>
-      {localErr && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{localErr}</div>}
+      {localErr && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">{localErr}</div>}
       <input ref={inputRef} type="file" accept={ACCEPT} capture="environment" className="hidden"
         onChange={(e) => add(photos.length ? (photos[0].type === 'FRONT' ? 'BACK' : 'FRONT') : 'FRONT', e.target.files)} />
       <div className="grid cursor-pointer gap-4 sm:grid-cols-2" onClick={() => inputRef.current?.click()}>
@@ -405,7 +405,7 @@ function PhotoStep({ photos, setPhotos }: {
           const pick = photos.find((p) => p.type === type)
           const label = t('field.photoType', { type: photoTypeLabel(t, type) })
           return (
-            <div key={type} className={`flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
+            <div key={type} className={`flex aspect-square flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border-2 border-dashed text-sm transition ${pick ? 'border-emerald-400 bg-emerald-50/40 dark:border-emerald-500/50 dark:bg-emerald-500/10' : 'border-slate-300 text-slate-400 hover:border-slate-400'}`}>
               {pick ? (
                 <img src={pick.url} alt={label} className="h-full w-full object-cover" />
               ) : (
@@ -555,12 +555,12 @@ export default function PhoneAssignPage() {
         <ol className="mb-1 flex flex-wrap items-center gap-1 text-xs">
           {STEP_TITLES.map((label, i) => (
             <li key={label} className="flex items-center gap-1">
-              <button type="button" onClick={() => i < step && setStep(i)} className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+              <button type="button" onClick={() => i < step && setStep(i)} className={`flex items-center gap-1 rounded-full px-2 py-1 font-medium transition ${i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300' : 'bg-slate-100 text-slate-500'}`}>
                 {i < step ? <Check className="h-3 w-3" /> : <span className="h-3 w-3 rounded-full bg-current opacity-40" />}
                 <span className="hidden sm:inline">{i + 1}. {label}</span>
                 <span className="sm:hidden">{i + 1}</span>
               </button>
-              {i < STEP_TITLES.length - 1 && <span className="h-px w-3 bg-slate-300" />}
+              {i < STEP_TITLES.length - 1 && <span className="h-px w-3 bg-slate-300 dark:bg-slate-600" />}
             </li>
           ))}
         </ol>
@@ -587,7 +587,7 @@ export default function PhoneAssignPage() {
               onToggleLock={setIdentityLocked}
             />
             {identityLocked && isCallCenter && !rooms.data?.length && (
-              <p className="text-xs text-amber-700">{t('identity.noRoomsLoaded')}</p>
+              <p className="text-xs text-amber-700 dark:text-amber-300">{t('identity.noRoomsLoaded')}</p>
             )}
           </div>
         )}
@@ -623,7 +623,7 @@ export default function PhoneAssignPage() {
               )}
             </Field>
             <p className="text-xs text-slate-500">{t('phone.waOptional')}</p>
-            {errors['wa1.phoneNumber'] && <p className="text-xs text-red-600">{errors['wa1.phoneNumber']}</p>}
+            {errors['wa1.phoneNumber'] && <p className="text-xs text-red-600 dark:text-red-400">{errors['wa1.phoneNumber']}</p>}
             <WaFields title={t('phone.waTitleMain')} wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupEmailOptions={gmailOptions} />
             </>)}
           </div>
@@ -726,7 +726,7 @@ export default function PhoneAssignPage() {
               }}
             />
             {create.isError && (
-              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
                 {errorText(create.error, t)}
               </div>
             )}
@@ -749,7 +749,7 @@ export default function PhoneAssignPage() {
           </div>
         </div>
         {Object.keys(errors).length > 0 && (
-          <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
             <p className="font-semibold">{t('wizard.fixFields')}</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">
               {Object.values(errors).map((m, i) => <li key={i}>{m}</li>)}

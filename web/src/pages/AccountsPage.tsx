@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router-dom'
-import { Eye, EyeOff, Pencil, Plus, Search, ShieldAlert, Trash2, X } from 'lucide-react'
+import { Eye, EyeOff, Pencil, Plus, Search, ShieldAlert, Trash2 } from 'lucide-react'
 import { decryptAccount, useAccounts, useDeleteAccount, useSaveAccount } from '@/api/hooks'
 import type { Account, AccountSavePayload } from '@/api/types'
 import { ApiError } from '@/api/client'
@@ -10,7 +10,7 @@ import { isAdmin } from '@/lib/permissions'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { fmtDate } from '@/lib/utils'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, Select, Spinner, TableWrap, Textarea } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, Select, Spinner, TableWrap, Textarea } from '@/components/ui'
 
 const REVEAL_MS = 30_000
 
@@ -46,7 +46,7 @@ function PasswordCell({ account, canDecrypt }: { account: Account; canDecrypt: b
       {canDecrypt && (plain === null
         ? <Button size="sm" variant="ghost" loading={busy} onClick={reveal} aria-label={t('accounts.reveal')}><Eye className="h-4 w-4" /></Button>
         : <Button size="sm" variant="ghost" onClick={() => setPlain(null)} aria-label={t('accounts.hide')}><EyeOff className="h-4 w-4" /></Button>)}
-      {err && <span className="text-xs text-red-600">{err}</span>}
+      {err && <span className="text-xs text-red-600 dark:text-red-400">{err}</span>}
     </div>
   )
 }
@@ -86,12 +86,16 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={isEdit ? t('accounts.form.titleEdit') : t('accounts.form.titleNew')}>
-      <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">{isEdit ? t('accounts.form.titleEdit') : t('accounts.form.titleNew')}</h2>
-          <button onClick={onClose} aria-label={t('common:close')} className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
-        </div>
+    <Dialog
+      title={isEdit ? t('accounts.form.titleEdit') : t('accounts.form.titleNew')}
+      onClose={onClose}
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button onClick={submit} loading={save.isPending} disabled={!identifier.trim() || (passwordRequired && !password)}>
+          {isEdit ? t('accounts.form.save') : t('accounts.form.create')}
+        </Button>
+      </>}
+    >
         <div className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('accounts.form.kind')} required>
@@ -127,16 +131,9 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
           <Field label={t('accounts.form.notes')}>
             <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t('accounts.form.notesPlaceholder')} />
           </Field>
-          {err && <p className="text-sm text-red-600">{err}</p>}
+          {err && <p className="text-sm text-red-600 dark:text-red-400">{err}</p>}
         </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button onClick={submit} loading={save.isPending} disabled={!identifier.trim() || (passwordRequired && !password)}>
-            {isEdit ? t('accounts.form.save') : t('accounts.form.create')}
-          </Button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -168,7 +165,7 @@ function DeleteAccountButton({ account }: { account: Account }) {
     <div>
       <Button size="sm" variant="danger" onClick={confirm} loading={del.isPending}><Trash2 className="h-3.5 w-3.5" /> {t('common:delete')}</Button>
       {msg && (
-        <p className={`mt-1 text-xs ${msg.tone === 'ok' ? 'text-emerald-600' : msg.tone === 'warn' ? 'text-amber-600' : 'text-red-600'}`}>{msg.text}</p>
+        <p className={`mt-1 text-xs ${msg.tone === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : msg.tone === 'warn' ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`}>{msg.text}</p>
       )}
     </div>
   )
@@ -212,7 +209,7 @@ export default function AccountsPage() {
         subtitle={t('accounts.subtitle')}
         actions={admin && <Button onClick={() => setForm('new')}><Plus className="h-4 w-4" /> {t('accounts.new')}</Button>}
       />
-      <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+      <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
         <span>{t('accounts.auditNote', { seconds: REVEAL_MS / 1000 })}</span>
       </div>
@@ -221,7 +218,7 @@ export default function AccountsPage() {
           {t('accounts.adminNote')}
         </p>
       ) : (
-        <p className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
+        <p className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
           {t('accounts.itOnlyNote')}
         </p>
       )}
@@ -230,16 +227,16 @@ export default function AccountsPage() {
           <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('accounts.searchPlaceholder')} className="ps-9" maxLength={100} aria-label={t('accounts.searchAria')} />
         </div>
-        <Select value={kind} onChange={(e) => f.set({ kind: e.target.value, page: '' })} aria-label={t('accounts.kindAria')}>
+        <Select value={kind} onChange={(e) => f.set({ kind: e.target.value, page: ''})} aria-label={t('accounts.kindAria')}>
           <option value="">{t('accounts.allKinds')}</option>
           {(['GMAIL', 'BITRIX', 'OTHER', 'WHATSAPP'] as const).map((k) => <option key={k} value={k}>{t(`accountKind.${k}`)}</option>)}
         </Select>
-        <Select value={active} onChange={(e) => f.set({ isActive: e.target.value, page: '' })} aria-label={t('accounts.activeAria')}>
+        <Select value={active} onChange={(e) => f.set({ isActive: e.target.value, page: ''})} aria-label={t('accounts.activeAria')}>
           <option value="">{t('accounts.activeAny')}</option><option value="true">{t('accounts.activeYes')}</option><option value="false">{t('accounts.activeNo')}</option>
         </Select>
       </div>
       <div className="card overflow-hidden">
-        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('accounts.emptyTitle')} hint={admin ? t('accounts.emptyHintAdmin') : undefined} /> : (
+        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState bare error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('accounts.emptyTitle')} hint={admin ? t('accounts.emptyHintAdmin') : undefined} /> : (
           <>
             <TableWrap>
               <thead className="bg-slate-50"><tr>
@@ -256,7 +253,7 @@ export default function AccountsPage() {
                   <tr key={a.id} className="hover:bg-slate-50">
                     <td className="td">
                       <Badge tone={a.kind === 'WHATSAPP' ? 'green' : 'blue'}>{t(`accountKind.${a.kind}`, { defaultValue: a.kind })}</Badge>
-                      {a.kind === 'WHATSAPP' && <div className="mt-0.5 text-xs text-slate-400">{t('accounts.waAuto')}</div>}
+                      {a.kind === 'WHATSAPP'&& <div className="mt-0.5 text-xs text-slate-400">{t('accounts.waAuto')}</div>}
                       {a.subcategory && <div className="mt-0.5 text-xs text-slate-400">{a.subcategory}</div>}
                     </td>
                     <td className="td font-medium"><span dir="ltr">{a.identifier}</span></td>

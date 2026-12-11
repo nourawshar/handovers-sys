@@ -115,7 +115,7 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
 
   if (!employee) {
     return (
-      <div className={`rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 ${className ?? ''}`}>
+      <div className={`rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500${className ?? ''}`}>
         {t('identity.pickFirst')}
       </div>
     )
@@ -123,7 +123,7 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
 
   if (locked) {
     return (
-      <div className={`grid gap-4 sm:grid-cols-2 ${className ?? ''}`}>
+      <div className={`grid gap-4 sm:grid-cols-2${className ?? ''}`}>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm sm:col-span-2">
           <p className="text-slate-700">
             {t('identity.departmentLabel')} <span className="font-medium text-slate-900">{deptName || t('identity.noneOnRecord')}</span>
@@ -137,18 +137,18 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
           </button>
         </div>
         {!deptName && (
-          <p className="text-xs text-amber-700 sm:col-span-2">{t('identity.noDepartment')}</p>
+          <p className="text-xs text-amber-700 sm:col-span-2 dark:text-amber-300">{t('identity.noDepartment')}</p>
         )}
-        {errors.departmentTeamId && <p className="text-xs text-red-600 sm:col-span-2">{errors.departmentTeamId}</p>}
+        {errors.departmentTeamId && <p className="text-xs text-red-600 sm:col-span-2 dark:text-red-400">{errors.departmentTeamId}</p>}
         {isCallCenter && (
           <Field label={t('field.workIdentityName')} hint={t('field.workIdentityHint')} required error={errors.name}>
             <Input value={value.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="sofia" aria-label={t('field.workIdentityName')} />
           </Field>
         )}
         {isCallCenter && !roomCode && (
-          <p className="text-xs text-amber-700 sm:col-span-2">{t('identity.noRoom')}</p>
+          <p className="text-xs text-amber-700 sm:col-span-2 dark:text-amber-300">{t('identity.noRoom')}</p>
         )}
-        {isCallCenter && errors.roomId && <p className="text-xs text-red-600 sm:col-span-2">{errors.roomId}</p>}
+        {isCallCenter && errors.roomId && <p className="text-xs text-red-600 sm:col-span-2 dark:text-red-400">{errors.roomId}</p>}
         {!isCallCenter && (
           <p className="text-sm text-slate-500 sm:col-span-2">{t('identity.noSeat')}</p>
         )}
@@ -157,7 +157,7 @@ export function WorkIdentityFields({ value, onChange, errors, className, employe
   }
 
   return (
-    <div className={`grid gap-4 sm:grid-cols-2 ${className ?? ''}`}>
+    <div className={`grid gap-4 sm:grid-cols-2${className ?? ''}`}>
       <Field label={t('common:department')} required error={errors.departmentTeamId}>
         <SearchableSelect
           options={departmentOptions}

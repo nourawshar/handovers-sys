@@ -5,6 +5,38 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Handovers - IT Asset Management</title>
+    <!--
+      Phase 19 FE-19B — the theme, applied BEFORE the first paint.
+
+      This has to be an inline blocking script (not a module, not React): a user who chose Dark must
+      never see a white frame while the bundle loads. It reads the same key the ThemeSwitcher writes
+      ('hvs:theme', one of light|dark|system), resolves System against the OS, and puts `.dark` plus
+      `color-scheme` on <html> so the browser paints the dark background on the very first frame.
+      Keep this in sync with src/components/layout/ThemeSwitcher.tsx.
+    -->
+    <script>
+      (function () {
+        var KEY = 'hvs:theme';
+        var mode = 'system';
+        try {
+          var stored = localStorage.getItem(KEY);
+          if (stored === 'light' || stored === 'dark' || stored === 'system') mode = stored;
+        } catch (e) {
+          /* storage blocked (private mode): behave like a first visit */
+        }
+        var systemDark = false;
+        try {
+          systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        } catch (e) {
+          /* matchMedia unavailable: stay light */
+        }
+        var dark = mode === 'dark' || (mode === 'system' && systemDark);
+        var el = document.documentElement;
+        el.classList.toggle('dark', dark);
+        el.dataset.theme = mode;
+        el.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

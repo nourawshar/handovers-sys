@@ -119,7 +119,7 @@ export default function AssignmentDrawer({ assignmentId, onClose }: AssignmentDr
         {isLoading ? (
           <div className="p-5"><Spinner label={t('common:loading')} /></div>
         ) : isError || !data ? (
-          <div className="p-5"><AssetError error={error} onRetry={() => refetch()} /></div>
+          <div className="p-5"><AssetError bare error={error} onRetry={() => refetch()} /></div>
         ) : (
           <div className="flex-1 space-y-6 overflow-y-auto p-5">
             <div className="card p-5">
@@ -145,7 +145,7 @@ export default function AssignmentDrawer({ assignmentId, onClose }: AssignmentDr
 
             <div className="card p-5">
               <h2 className="mb-3 text-sm font-semibold text-slate-900">{t('drawer.timelineTitle')}</h2>
-              {tl.isLoading ? <Spinner label={t('common:loading')} /> : tl.isError ? <AssetError error={tl.error} onRetry={() => tl.refetch()} /> : tl.data?.items.length === 0 ? (
+              {tl.isLoading ? <Spinner label={t('common:loading')} /> : tl.isError ? <AssetError bare error={tl.error} onRetry={() => tl.refetch()} /> : tl.data?.items.length === 0 ? (
                 <EmptyState title={t('drawer.assignmentEmptyTitle')} hint={t('drawer.assignmentEmptyHint')} />
               ) : (
                 <>

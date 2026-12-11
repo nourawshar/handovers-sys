@@ -106,15 +106,15 @@ export default function ReportsPage() {
       />
 
       {exported && (
-        <p role="status" className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+        <p role="status" className="mb-4 flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
           {/* The file name is data: it stays left-to-right inside the Arabic sentence. */}
           <Trans ns="settings" i18nKey="reports.exported" values={{ file: exportMutation.data ?? '' }}
             components={{ file: <span dir="ltr" className="code" /> }} />
-          <button className="ms-auto text-emerald-600" onClick={() => exportMutation.reset()} aria-label={t('common:dismiss')}>✕</button>
+          <button className="ms-auto text-emerald-600 dark:text-emerald-400" onClick={() => exportMutation.reset()} aria-label={t('common:dismiss')}>✕</button>
         </p>
       )}
       {exportError && (
-        <p role="alert" className="mb-4 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+        <p role="alert" className="mb-4 flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-500/15 dark:text-red-300">
           {t('reports.exportFailed', { message: errorText(exportMutation.error, t) })}
           <button className="ms-auto text-red-500" onClick={() => exportMutation.reset()} aria-label={t('common:dismiss')}>✕</button>
         </p>
@@ -138,7 +138,7 @@ export default function ReportsPage() {
       <p className="mb-4 text-sm text-slate-500">{t(`reports.descriptions.${report}`)}</p>
 
       {isLeader && (
-        <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800">
+        <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300">
           {/* The room code stays LTR inside the Arabic sentence. */}
           <Trans ns="settings" i18nKey="reports.leaderNote" values={{ room: user?.room?.code ?? '—' }}
             components={{ room: <span dir="ltr" className="font-semibold" /> }} />
@@ -200,7 +200,7 @@ export default function ReportsPage() {
 
       <div className="card overflow-hidden">
         {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? (
-          <div className="p-4"><FailState error={list.error} onRetry={() => list.refetch()} /></div>
+          <div className="p-4"><FailState bare error={list.error} onRetry={() => list.refetch()} /></div>
         ) : !list.data?.items.length ? (
           <EmptyState title={t('reports.noRows')} hint={t('reports.noRowsHint')} />
         ) : (

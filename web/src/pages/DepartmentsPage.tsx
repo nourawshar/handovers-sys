@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Pencil, Plus, X } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { useDeleteDepartment, useDepartments, useSaveDepartment } from '@/api/hooks'
 import type { Department } from '@/api/types'
 import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
+import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 
 const DEPT_TYPES = ['CALLCENTER', 'HOSPITAL'] as const
@@ -41,12 +41,15 @@ function DepartmentFormModal({ dept, departments, onClose }: { dept: Department 
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label={isEdit ? t('departments.form.titleEdit') : t('departments.form.titleNew')}>
-      <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">{isEdit ? t('departments.form.titleEdit') : t('departments.form.titleNew')}</h2>
-          <button onClick={onClose} aria-label={t('common:close')} className="rounded p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><X className="h-5 w-5" /></button>
-        </div>
+    <Dialog
+      title={isEdit ? t('departments.form.titleEdit') : t('departments.form.titleNew')}
+      onClose={onClose}
+      width="max-w-md"
+      footer={<>
+        <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
+        <Button onClick={submit} loading={save.isPending} disabled={!name.trim()}>{isEdit ? t('departments.form.save') : t('departments.form.create')}</Button>
+      </>}
+    >
         <div className="grid gap-4">
           <Field label={t('departments.form.name')} required error={fieldErrors.name}>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('departments.form.namePlaceholder')} autoFocus invalid={!!fieldErrors.name} />
@@ -64,12 +67,7 @@ function DepartmentFormModal({ dept, departments, onClose }: { dept: Department 
           </Field>
           <ApiErrorBanner error={err} onDismiss={() => setErr(null)} title={isEdit ? t('departments.form.saveError') : t('departments.form.createError')} />
         </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-          <Button onClick={submit} loading={save.isPending} disabled={!name.trim()}>{isEdit ? t('departments.form.save') : t('departments.form.create')}</Button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -147,7 +145,7 @@ export function DepartmentsPage() {
                         </p>
                       </div>
                       {admin && (
-                        <div className="mt-auto flex gap-2 border-t border-slate-100 pt-3">
+                        <div className="mt-auto flex gap-2 border-t border-slate-100 pt-3 dark:border-slate-700">
                           <Button size="sm" variant="secondary" onClick={() => setForm(d)}><Pencil className="h-3.5 w-3.5" /> {t('common:edit')}</Button>
                           <DeleteDepartmentButton dept={d} />
                         </div>

@@ -345,13 +345,13 @@ function PurgeScreen() {
     <div className={keepActive ? 'grid gap-4 lg:grid-cols-2' : 'space-y-4'}>
       <div>
         {keepActive && (
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-red-700" data-testid="purge-column-willDelete">
+          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-red-700 dark:text-red-300" data-testid="purge-column-willDelete">
             {t('purge.columns.willDelete')}
           </p>
         )}
         {/* The plan. Red, because this is the number of rows that stop existing. */}
-        <div className="h-full rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3">
-          <p className="text-sm font-semibold text-red-900" data-testid="purge-will-delete">
+        <div className="h-full rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 dark:border-red-500/40 dark:bg-red-500/15">
+          <p className="text-sm font-semibold text-red-900 dark:text-red-200" data-testid="purge-will-delete">
             {preview.willDelete > 0
               ? t(entity === 'assignments' ? 'purge.preview.deletesAssignments' : 'purge.preview.deletesAssets', {
                   count: preview.willDelete,
@@ -360,46 +360,46 @@ function PurgeScreen() {
           </p>
           {preview.sample.length > 0 && (
             <>
-              <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-red-800">
+              <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-red-800 dark:text-red-300">
                 {t('purge.preview.sampleTitle')}
               </p>
               <ul className="mt-1 flex flex-wrap gap-1.5">
                 {preview.sample.map((label) => (
-                  <li key={label} className="rounded bg-white px-1.5 py-0.5 font-mono text-xs text-red-900 ring-1 ring-red-200" dir="auto">
+                  <li key={label} className="rounded bg-white px-1.5 py-0.5 font-mono text-xs text-red-900 ring-1 ring-red-200 dark:text-red-200 dark:ring-red-500/30" dir="auto">
                     {label}
                   </li>
                 ))}
               </ul>
             </>
           )}
-          <p className="mt-2 text-xs text-red-800">{t('purge.preview.staleNote')}</p>
+          <p className="mt-2 text-xs text-red-800 dark:text-red-300">{t('purge.preview.staleNote')}</p>
         </div>
       </div>
 
       {/* What the keep-list protects, with the server's own reason (Phase 16). */}
       {keepActive && (
-        <div className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50">
-          <div className="border-b border-emerald-200 px-4 py-2.5">
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-700" data-testid="purge-column-kept">
+        <div className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-500/30 dark:bg-emerald-500/15">
+          <div className="border-b border-emerald-200 px-4 py-2.5 dark:border-emerald-500/30">
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300" data-testid="purge-column-kept">
               {t('purge.columns.kept')}
             </p>
-            <p className="text-sm font-semibold text-emerald-900" data-testid="purge-kept-total">
+            <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200" data-testid="purge-kept-total">
               {keptTotal > 0 ? t('purge.kept.title', { count: keptTotal }) : t('purge.kept.noneTitle')}
             </p>
-            <p className="text-xs text-emerald-800">
+            <p className="text-xs text-emerald-800 dark:text-emerald-300">
               {keptTotal > 0 ? t('purge.kept.hint') : t('purge.kept.none')}
             </p>
           </div>
           {keptTotal > 0 && (
             <>
               {keptGroups.length > 0 && (
-                <ul className="space-y-1 border-b border-emerald-200 px-4 py-2.5">
-                  <li className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                <ul className="space-y-1 border-b border-emerald-200 px-4 py-2.5 dark:border-emerald-500/30">
+                  <li className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
                     {t('purge.kept.reasonsTitle')}
                   </li>
                   {keptGroups.map((g) => (
-                    <li key={g.reason} className="flex items-start gap-2 text-xs text-emerald-900">
-                      <span className="rounded bg-white px-1.5 font-mono font-semibold ring-1 ring-emerald-200">{g.count}</span>
+                    <li key={g.reason} className="flex items-start gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+                      <span className="rounded bg-white px-1.5 font-mono font-semibold ring-1 ring-emerald-200 dark:ring-emerald-500/30">{g.count}</span>
                       <span dir="auto">{g.reason}</span>
                     </li>
                   ))}
@@ -412,12 +412,12 @@ function PurgeScreen() {
                       <span className="font-mono text-xs font-semibold text-emerald-950" dir="auto">{row.label}</span>
                       <StatusLabel value={row.status} />
                     </div>
-                    <p className="mt-0.5 text-xs text-emerald-800" dir="auto">{row.reason}</p>
+                    <p className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300" dir="auto">{row.reason}</p>
                   </li>
                 ))}
               </ul>
               {keptTotal > preview.kept.length && (
-                <p className="border-t border-emerald-200 px-4 py-2 text-xs text-emerald-800">
+                <p className="border-t border-emerald-200 px-4 py-2 text-xs text-emerald-800 dark:border-emerald-500/30 dark:text-emerald-300">
                   {t('purge.kept.moreRows', { shown: preview.kept.length, total: keptTotal })}
                 </p>
               )}
@@ -433,7 +433,7 @@ function PurgeScreen() {
       <PageHeader title={t('purge.title')} subtitle={t('purge.subtitle')} />
 
       {/* Permanent, always above the controls: the same sentence whether or not a preview exists. */}
-      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
         <ShieldAlert className="h-4 w-4 shrink-0" />
         <span>{t('purge.banner.text')}</span>
         <Link to="/settings/backup" className="font-semibold underline underline-offset-2 hover:text-amber-950">
@@ -620,7 +620,7 @@ function PurgeScreen() {
             />
           </div>
           {nothingPicked && (
-            <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="mt-3 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{t('purge.keep.warnEmpty')}</span>
             </p>
@@ -629,16 +629,16 @@ function PurgeScreen() {
       )}
 
       {error && (
-        <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+        <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
       {done && (
-        <section className="card mb-4 border-emerald-200 p-4">
+        <section className="card mb-4 border-emerald-200 p-4 dark:border-emerald-500/30">
           <div className="flex items-start gap-3">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div className="space-y-1 text-sm text-slate-800">
               <p className="font-semibold text-slate-900">{t('purge.done.title')}</p>
               <p data-testid="purge-done-deleted">{t('purge.done.deleted', { count: done.deleted })}</p>
@@ -656,7 +656,7 @@ function PurgeScreen() {
         <section className="space-y-4">
           {/* ACTIVE handovers are never deleted here — return them first, from the list filtered to ACTIVE. */}
           {preview.activeCandidates > 0 && activeHint && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200">
               <Info className="h-4 w-4 shrink-0" />
               <span data-testid="purge-active-hint">{t(hintKey, { count: hintCount })}</span>
               <Link
@@ -673,12 +673,12 @@ function PurgeScreen() {
           {previewColumns}
 
           {/* What the guardrails keep, with the server's own reason. */}
-          <div className="overflow-hidden rounded-xl border border-amber-200 bg-amber-50">
-            <div className="border-b border-amber-200 px-4 py-2.5">
-              <p className="text-sm font-semibold text-amber-900">
+          <div className="overflow-hidden rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/15">
+            <div className="border-b border-amber-200 px-4 py-2.5 dark:border-amber-500/30">
+              <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
                 {t('purge.blocked.title', { count: preview.blockedTotal })}
               </p>
-              <p className="text-xs text-amber-800">
+              <p className="text-xs text-amber-800 dark:text-amber-300">
                 {preview.blockedTotal > 0 ? t('purge.blocked.hint') : t('purge.blocked.none')}
               </p>
             </div>
@@ -690,13 +690,13 @@ function PurgeScreen() {
                       <span className="font-mono text-xs font-semibold text-amber-950" dir="auto">{row.label}</span>
                       <StatusLabel value={row.status} />
                     </div>
-                    <p className="mt-0.5 text-xs text-amber-800">{row.reason}</p>
+                    <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">{row.reason}</p>
                   </li>
                 ))}
               </ul>
             )}
             {preview.blockedTotal > preview.blocked.length && (
-              <p className="border-t border-amber-200 px-4 py-2 text-xs text-amber-800">
+              <p className="border-t border-amber-200 px-4 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:text-amber-300">
                 {t('purge.blocked.moreRows', { shown: preview.blocked.length, total: preview.blockedTotal })}
               </p>
             )}
@@ -718,7 +718,7 @@ function PurgeScreen() {
                 aria-label={t('purge.confirm.label')}
               />
             </Field>
-            {mismatch && <p className="mt-2 text-xs text-red-600">{t('purge.confirm.typedWrong')}</p>}
+            {mismatch && <p className="mt-2 text-xs text-red-600 dark:text-red-400">{t('purge.confirm.typedWrong')}</p>}
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Button
                 variant="danger"
@@ -753,7 +753,7 @@ export default function PurgePage() {
       <>
         <PageHeader title={t('purge.title')} subtitle={t('purge.subtitle')} />
         <div className="card flex items-start gap-3 px-5 py-6">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
           <div>
             <p className="text-sm font-semibold text-slate-900">{t('purge.adminOnlyTitle')}</p>
             <p className="mt-1 text-sm text-slate-600">{t('purge.adminOnlyBody')}</p>

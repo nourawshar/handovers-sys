@@ -53,5 +53,12 @@
   "accessDenied": "تم رفض الوصول",
   "accessDeniedBody": "صلاحيتك لا تسمح بعرض هذه الصفحة.",
   "pageNotFound": "الصفحة غير موجودة",
-  "backToDashboard": "العودة إلى لوحة التحكم"
+  "backToDashboard": "العودة إلى لوحة التحكم",
+  "theme": {
+    "label": "المظهر",
+    "choose": "اختر المظهر",
+    "light": "فاتح",
+    "dark": "داكن",
+    "system": "النظام"
+  }
 }
