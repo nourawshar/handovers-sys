@@ -22,6 +22,12 @@
  * changes the code and never touches assignments, photos, accounts or history; it writes only the cells the sheet
  * fills in, so an empty cell can never blank a stored value. Employees stay create-only — an employee that already
  * exists is a row error (the unique key is full name + department).
+ *
+ * Phase 24 §3 (card BE-24C): a phone sheet also carries the phone record's own columns — Color, Model, Make and
+ * Storage (Renk / Model / Marka / Hafıza, اللون …). They are recognised ONLY when the sheet is imported for a phone
+ * category (the same phone-like rule the asset form uses) and they write `phoneDetail`, never a custom field; on any
+ * other category the header is reported as an ignored column instead of writing a phone detail onto a monitor. An
+ * update refreshes them like any other cell and still never rewrites the IMEI.
  */
 const ExcelJS = require('exceljs');
 const prisma = require('../db');
@@ -132,6 +138,47 @@ const ASSET_COLUMNS = [
     inTemplate: false,
     labels: { en: 'Code', tr: 'Kod', ar: 'الرمز' },
     aliases: ['Asset code', 'Kod', 'Demirbaş kodu', 'Demirbas kodu', 'Stok kodu', 'رمز الأصل', 'الرمز'],
+  },
+];
+
+/**
+ * The phone record's own columns (Phase 24 §3, card BE-24C). `phoneDetail` is not an asset column: it is the
+ * structured phone record (IMEI, colour, model, make, storage) the /phones page and the handover receipt read, and
+ * until this card a sheet's `Color` / `Model` / `Make` / `Storage` matched nothing and were dropped without a word.
+ *
+ * They are printed in this table AFTER the base columns but are only ever added to a sheet's column list when the
+ * sheet is imported for a phone category (`isPhoneCategory`), see `columnsFor`. `phoneField` is the PhoneDetail
+ * column each one writes; `max` mirrors the phone form's own limits (assets.routes.js `phoneBody`), so a value that
+ * would be refused by the form is refused here too instead of failing later in Prisma.
+ */
+const PHONE_COLUMNS = [
+  {
+    key: 'phoneColor',
+    phoneField: 'color',
+    max: 50,
+    labels: { en: 'Color', tr: 'Renk', ar: 'اللون' },
+    aliases: ['Colour', 'Renk', 'اللون'],
+  },
+  {
+    key: 'phoneModel',
+    phoneField: 'model',
+    max: 100,
+    labels: { en: 'Model', tr: 'Model', ar: 'الموديل' },
+    aliases: ['Model', 'الموديل', 'الطراز'],
+  },
+  {
+    key: 'phoneMake',
+    phoneField: 'make',
+    max: 100,
+    labels: { en: 'Make', tr: 'Marka', ar: 'العلامة' },
+    aliases: ['Brand', 'Marka', 'العلامة', 'الماركة', 'العلامة التجارية'],
+  },
+  {
+    key: 'phoneStorage',
+    phoneField: 'storage',
+    max: 50,
+    labels: { en: 'Storage', tr: 'Hafıza', ar: 'التخزين' },
+    aliases: ['Memory', 'Hafıza', 'Hafiza', 'Depolama', 'Depolama alanı', 'التخزين', 'السعة', 'الذاكرة'],
   },
 ];
 
@@ -381,6 +428,22 @@ const norm = (v) =>
  */
 const normHeader = (v) => norm(String(v ?? '').replace(/_/g, ' '));
 
+/**
+ * Does this category carry a phone detail? There is no phone flag in the schema, so the rule follows the asset
+ * form's own (web/src/pages/assets/assetSchema.ts `isPhoneCategory`): the category — or the parent it inherits its
+ * columns from — is named after phones. Two differences from that rule, both deliberate: `Headphones` is NOT a
+ * phone (it contains "phone" but carries no phoneDetail and no IMEI), and the Turkish/Arabic words count too so a
+ * renamed category still works. `Chargers` and its children are excluded for the same reason (a charger legally
+ * has a "Model" of its own).
+ */
+const PHONE_NAME_RE = /phone|telefon|هاتف|جوال/;
+const NOT_PHONE_NAME_RE = /headphone|charger|şarj|sarj|شاحن|سماعة|kulaklık|kulaklik/;
+function isPhoneCategory(cat) {
+  if (!cat) return false;
+  if (NOT_PHONE_NAME_RE.test(norm(cat.name))) return false;
+  return PHONE_NAME_RE.test(norm(cat.name)) || (cat.parent ? PHONE_NAME_RE.test(norm(cat.parent.name)) : false);
+}
+
 const isoDate = (d) =>
   `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 
@@ -409,10 +472,16 @@ function cellText(cell) {
 const headerText = (col) => `${col.label}${col.required ? '*' : ''}`;
 
 /**
- * The columns of one sheet: the base columns (all of them when parsing, the template ones when printing) plus
- * one column per custom field of the category, labelled with the field's own label.
+ * The columns of one sheet: the base columns (all of them when parsing, the template ones when printing), the
+ * phone-detail columns when this is a phone sheet, plus one column per custom field of the category, labelled with
+ * the field's own label.
+ *
+ * `phone` is only set by the import path (`analyze`) — the phone columns write `phoneDetail`, so a sheet imported
+ * for any other category must not match them: the header falls through to `columns.unknown` and is reported as
+ * ignored. The template does not print them either (the phone fields live in the phone form, not in a spreadsheet
+ * column list), so `buildTemplate` never asks for them.
  */
-function columnsFor({ type, fields = [], lang = 'en', forTemplate }) {
+function columnsFor({ type, fields = [], lang = 'en', forTemplate, phone }) {
   const base = (type === 'assets' ? ASSET_COLUMNS : EMPLOYEE_COLUMNS).filter((c) => !forTemplate || c.inTemplate !== false);
   const cols = base.map((c) => ({
     key: c.key,
@@ -421,6 +490,9 @@ function columnsFor({ type, fields = [], lang = 'en', forTemplate }) {
     label: c.labels[lang] ?? c.labels.en,
     required: !!c.required,
   }));
+  if (type === 'assets' && phone)
+    for (const c of PHONE_COLUMNS)
+      cols.push({ key: c.key, kind: 'base', def: c, label: c.labels[lang] ?? c.labels.en, required: false });
   if (type === 'assets')
     for (const f of fields) cols.push({ key: `cf:${f.id}`, kind: 'field', def: f, label: f.label, required: !!f.required });
   return cols;
@@ -852,6 +924,9 @@ async function loadContext({ type, categoryId }) {
   ]);
   ctx.category = defs.category;
   ctx.fields = defs.fields;
+  // A phone sheet carries the phone-detail columns (Color/Model/Make/Storage); any other category does not, so the
+  // header is reported as ignored instead of writing a phone detail onto a monitor (Phase 24 §3).
+  ctx.isPhone = isPhoneCategory(defs.category);
   ctx.matchScope = new Set([categoryId, ...children.map((c) => c.id)]);
   ctx.assetByCode = new Map(assets.map((a) => [a.code, a])); // the unique index is global, so this map is too
   ctx.assetsBySerial = new Map(); // scope only: a serial number is not unique in the database
@@ -863,6 +938,10 @@ async function loadContext({ type, categoryId }) {
     else ctx.assetsBySerial.set(key, [a]);
   }
   ctx.imeiOwners = new Map(phones.map((p) => [p.imei, p.asset])); // imei is unique in the database
+  // Which matched assets already own a phone detail: their colour/model/make/storage are UPDATEd, never a second
+  // phone record. An asset without one can only get it from a sheet that carries its IMEI (PhoneDetail.imei is
+  // required and unique).
+  ctx.phoneDetailAssetIds = new Set(phones.map((p) => p.asset.id));
   ctx.assignedIds = new Set(activeItems.map((i) => i.assetId));
   ctx.codesSeen = new Map(); // code → row number
   ctx.serialsSeen = new Map(); // normalized serial → row number
@@ -887,10 +966,12 @@ function prepareFieldValue(field, text) {
 /**
  * One asset row: validation plus the upsert decision (Phase 24 §2).
  *
- * @returns {{ values: object, errors: object[], filled: object, skip: object|null, match: object|null,
- *   matchedBy: string|null, restore: boolean, archive: boolean }}
+ * @returns {{ values: object, errors: object[], warnings: object[], filled: object, skip: object|null,
+ *   match: object|null, matchedBy: string|null, restore: boolean, archive: boolean }}
  *   `values`    the parsed record (what a create writes, or the values an update may write);
  *   `errors`    one entry per invalid cell, as before;
+ *   `warnings`  things the sheet says that this row cannot store but that must not block it (a phone column with no
+ *               IMEI to hang the phone record on) — shown on the preview row;
  *   `filled`    which cells carried a value — an update writes exactly those and never blanks a stored field
  *               (`condition`/`quantity` left empty also mean "no information", never the create defaults);
  *   `skip`      the row repeats a code/serial/imei that an earlier row of this file already claimed: only the
@@ -904,6 +985,7 @@ function prepareFieldValue(field, text) {
 function validateAssetRow(cells, ctx, rowNumber, opts) {
   const { matchExisting, restoreArchived } = opts;
   const errors = [];
+  const warnings = [];
   const values = {};
   const custom = {};
   const filled = {};
@@ -914,6 +996,9 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
   /** A row error carries its own translatable identity: `{ column, message, key, params }` (Phase 15). */
   const err = (column, key, params) => errors.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
   const errRaw = (column, message) => errors.push({ column: ctx.header(column), message });
+  /** A warning never blocks the row: the asset is still created/updated, but the sheet said something it cannot
+   *  store (a phone column with no IMEI). The preview shows it on the row. */
+  const warn = (column, message) => warnings.push({ column: ctx.header(column), message });
 
   const name = text('name');
   if (!name) err('name', K.importNameRequired);
@@ -1009,6 +1094,38 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
     }
   } else values.imei = null;
 
+  // Phone detail columns (Phase 24 §3, card BE-24C): Color / Model / Make / Storage are cells of this row only when
+  // the sheet was imported for a phone category — `columnsFor` gave them a key there, on any other category the
+  // header never reaches `cells` and the preview reports it as an ignored column. An empty cell means "not
+  // provided": an update keeps the stored value, it never blanks it.
+  const phone = {};
+  const phoneCols = [];
+  for (const col of PHONE_COLUMNS) {
+    const v = text(col.key);
+    if (!v) continue;
+    if (v.length > col.max) {
+      // The phone form's own limit (assets.routes.js `phoneBody`) — better said here than as a 500 from Prisma.
+      errRaw(col.key, `${col.labels.en} is too long (max ${col.max} characters)`);
+      continue;
+    }
+    phone[col.phoneField] = v;
+    phoneCols.push(col);
+  }
+  if (phoneCols.length) {
+    values.phone = phone;
+    // PhoneDetail.imei is required and unique: the phone record can only be written when this row brings an IMEI or
+    // the matched asset already owns one. Without either the values cannot be stored — that is reported on the row
+    // as a warning, not as an error: refusing the whole asset would lose the phone itself (the owner's own workbook
+    // has 12 phones whose IMEI is not known yet, and they must still import).
+    const storable = (match && ctx.phoneDetailAssetIds.has(match.id)) || !!values.imei;
+    if (storable) for (const col of phoneCols) filled[col.key] = true;
+    else
+      warn(
+        phoneCols[0].key,
+        'the phone details (color / model / make / storage) were not stored — a phone record needs an IMEI, and this row has none.',
+      );
+  }
+
   const condition = text('condition').toUpperCase();
   if (!condition) values.condition = 'GOOD';
   else if (!CONDITIONS.includes(condition)) err('condition', K.importConditionInvalid, { options: CONDITIONS.join(', ') });
@@ -1075,7 +1192,7 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
   // still says DISPOSED is not asking for a restore — it keeps the asset archived.
   const restore = !!(match && restoreArchived && match.status === 'DISPOSED' && !(filled.condition && values.condition === 'DISPOSED'));
 
-  return { values, errors, filled, skip, match, matchedBy, restore, archive };
+  return { values, errors, warnings, filled, skip, match, matchedBy, restore, archive };
 }
 
 function validateEmployeeRow(cells, ctx, rowNumber) {
@@ -1174,12 +1291,23 @@ function updatePlan(ctx, row) {
   const entries = ctx.fields
     .filter((f) => values.customFields?.[f.key] !== undefined && values.customFields[f.key] !== null)
     .map((f) => ({ fieldId: f.id, key: f.key, value: values.customFields[f.key] }));
-  return { data, entries, fields: [...Object.keys(data), ...entries.map((e) => e.key)] };
+  // The phone record (Phase 24 §3): only the cells the sheet filled — an empty colour column never clears a stored
+  // colour, and the IMEI is never part of this plan (an import does not rewrite it).
+  const phone = {};
+  for (const col of PHONE_COLUMNS)
+    if (filled[col.key]) phone[col.phoneField] = values.phone[col.phoneField];
+  return {
+    data,
+    entries,
+    phone,
+    fields: [...Object.keys(data), ...entries.map((e) => e.key), ...Object.keys(phone).map((f) => `phone.${f}`)],
+  };
 }
 
 /** A preview row as the client reads it: the internal match/filled/plan objects stay on the server. */
 function publicRow(r) {
   const out = { row: r.row, action: r.action, values: r.values, errors: r.errors };
+  if (r.warnings?.length) out.warnings = r.warnings;
   if (r.action === 'skipped') out.reason = r.reason;
   if (r.action === 'update') {
     out.asset = r.asset;
@@ -1198,7 +1326,7 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
   };
   const ctx = await loadContext({ type, categoryId });
   const sheet = await loadSheet(buffer);
-  const cols = columnsFor({ type, fields: ctx.fields ?? [], lang: 'en', forTemplate: false });
+  const cols = columnsFor({ type, fields: ctx.fields ?? [], lang: 'en', forTemplate: false, phone: ctx.isPhone });
   const { byCol, headerByKey, matched, unknown } = mapHeaders(sheet, cols);
   ctx.header = (key) => headerByKey.get(key) ?? key;
 
@@ -1216,6 +1344,7 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
     if (!hasValue) continue; // fully empty row (styled but unused) — not a record
     const parsed = type === 'assets' ? validateAssetRow(cells, ctx, r, opts) : validateEmployeeRow(cells, ctx, r);
     const entry = { row: r, values: parsed.values, errors: parsed.errors };
+    if (parsed.warnings?.length) entry.warnings = parsed.warnings;
     if (parsed.errors.length) entry.action = 'error'; // an invalid cell outranks "skipped": it needs fixing
     else if (parsed.skip) {
       entry.action = 'skipped';
@@ -1249,6 +1378,8 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
  * each as `{ header, suggestion }` — `suggestion` is the nearest known header of this sheet or null (Phase 24 §1).
  * `summary` counts the row classes: `willCreate`, `willUpdate`, `willRestore` (the part of the updates that
  * brings an archived asset back), `errors` and `skipped` (a row that repeats an earlier row of the same file).
+ * A row may also carry `warnings` — sheet values it cannot store but that never block it (a phone column with no
+ * IMEI): the row is still a create/update, the warning explains what was left out.
  *
  * @param {{ type: string, categoryId?: string, buffer: Buffer, matchExisting?: 'update'|'reject',
  *   restoreArchived?: boolean }} opts
@@ -1286,7 +1417,8 @@ async function createAssetRow(tx, ctx, values) {
       status: values.condition === 'DISPOSED' ? 'DISPOSED' : 'AVAILABLE',
       roomId: values.roomId ?? null,
       notes: values.notes ?? null,
-      ...(values.imei ? { phoneDetail: { create: { imei: values.imei } } } : {}),
+      // The phone record, IMEI first (it is required and unique) plus whatever hardware columns the sheet filled.
+      ...(values.imei ? { phoneDetail: { create: { imei: values.imei, ...values.phone } } } : {}),
     },
   });
   const entries = [];
@@ -1310,6 +1442,13 @@ async function updateAssetRow(tx, ctx, r, actor) {
     select: { id: true, code: true, status: true, condition: true },
   });
   await assetSvc.writeCustomFields(tx, asset.id, plan.entries);
+  // The phone record (Phase 24 §3): the matched asset's own phoneDetail is refreshed in place — an import never
+  // rewrites its IMEI. An asset that has no phone record yet gets one from the sheet's IMEI (validation guarantees
+  // one is there: PhoneDetail.imei is required).
+  if (Object.keys(plan.phone).length) {
+    if (ctx.phoneDetailAssetIds.has(asset.id)) await tx.phoneDetail.update({ where: { assetId: asset.id }, data: plan.phone });
+    else await tx.phoneDetail.create({ data: { assetId: asset.id, imei: r.values.imei, ...plan.phone } });
+  }
   await tx.auditLog.create({
     data: {
       actorId: actor?.id ?? null,
@@ -1333,7 +1472,8 @@ async function updateAssetRow(tx, ctx, r, actor) {
  * ones that repeat an earlier row of the same file.
  *
  * @returns {{ created: number, updated: number, restored: number,
- *   errors: Array<{row:number, errors:Array}>, skipped: Array<{row:number, reason:string}> }}
+ *   errors: Array<{row:number, errors:Array}>, skipped: Array<{row:number, reason:string}>,
+ *   warnings: Array<{row:number, warnings:Array}> }}
  */
 async function apply({ type, categoryId, buffer, matchExisting, restoreArchived, actor }) {
   const { ctx, rows } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived });
@@ -1341,6 +1481,9 @@ async function apply({ type, categoryId, buffer, matchExisting, restoreArchived,
   const updates = rows.filter((r) => r.action === 'update');
   const errors = rows.filter((r) => r.action === 'error').map(({ row, errors: rowErrors }) => ({ row, errors: rowErrors }));
   const skipped = rows.filter((r) => r.action === 'skipped').map(({ row, reason }) => ({ row, reason }));
+  // Rows that were applied but could not store something the sheet said (a phone column with no IMEI): the apply
+  // reports them exactly like the preview, so a client that skips the preview still learns about it.
+  const warnings = rows.filter((r) => r.warnings?.length).map(({ row, warnings: rowWarnings }) => ({ row, warnings: rowWarnings }));
 
   if (creates.length || updates.length) {
     await prisma.$transaction(
@@ -1371,6 +1514,9 @@ async function apply({ type, categoryId, buffer, matchExisting, restoreArchived,
     restored: updates.filter((r) => r.restore).length,
     errors,
     skipped,
+    // Omitted when there is nothing to say, so a caller that compares the payload of a clean import keeps the
+    // phase-14 shape.
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 
