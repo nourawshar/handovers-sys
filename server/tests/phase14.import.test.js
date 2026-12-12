@@ -226,10 +226,11 @@ test('GET /import/template?type=assets (Phones) — Data / readme / lists, base 
   assert.equal(example.getCell(1).font.italic, true);
   assert.equal(data.getRow(1).getCell(1).font.bold, true);
 
-  // readme: the category, every column, required-vs-optional and the "never update" sentence.
+  // readme: the category, every column, required-vs-optional and the upsert sentence (Phase 24 §2 — an import
+  // now refreshes a matched asset instead of never updating).
   const text = sheetText(readme);
   assert.match(text, /Category: Phones \(code prefix PHN\)/);
-  assert.match(text, /Rows are created, never updated/);
+  assert.match(text, /CREATED or UPDATED/);
   assert.match(text, /Required columns are marked with \*/);
   for (const label of headersOf(data)) assert.ok(text.includes(label), `readme explains "${label}"`);
   // The optional Code column is not printed, but the readme still explains it (the parser accepts it).
@@ -305,8 +306,9 @@ function assetsSheet() {
       ['', '', imei(3), 'BROKEN', 1, '', `${PREFIX} Phone C`, '', '', '', ''],
       // row 5 — unknown room code
       ['', 'ZZ9', imei(4), 'GOOD', 1, '', `${PREFIX} Phone D`, '', '', '', ''],
-      // row 6 — IMEI that already belongs to the seeded PHN-000001
-      ['', '', '356938035643809', 'GOOD', 1, '', `${PREFIX} Phone E`, '', '', '', ''],
+      // row 6 — an IMEI that is not 14–17 digits (Phase 24 §2: a well-formed IMEI that already exists is an
+      // update now, not an error, so the "one error per problem" row uses a broken one instead)
+      ['', '', 'IMEI-ABC', 'GOOD', 1, '', `${PREFIX} Phone E`, '', '', '', ''],
     ],
   );
 }
@@ -317,7 +319,8 @@ test('POST /import/preview — columns matched by header text (any order), custo
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const { rows, columns, summary } = r.body.data;
 
-  assert.deepEqual(summary, { rows: 5, willCreate: 2, errors: 3 });
+  // Phase 24 §2: the summary now counts every row class (this sheet has nothing to update or skip).
+  assert.deepEqual(summary, { rows: 5, willCreate: 2, willUpdate: 0, willRestore: 0, errors: 3, skipped: 0 });
   // Phase 24 §1: an unknown header carries its "did you mean" — null here, "Extra column" is not close to anything.
   assert.deepEqual(
     columns.unknown,
@@ -349,12 +352,12 @@ test('POST /import/preview — columns matched by header text (any order), custo
   assert.equal(errOn(5, 'Room').length, 1, JSON.stringify(rows[3]));
   assert.match(errOn(5, 'Room')[0].message, /Unknown room code "ZZ9"/);
   assert.equal(errOn(6, 'IMEI').length, 1, JSON.stringify(rows[4]));
-  assert.match(errOn(6, 'IMEI')[0].message, /already belongs to asset PHN-000001/);
+  assert.match(errOn(6, 'IMEI')[0].message, /IMEI must be 14-17 digits/);
   // A bad row does not take the good ones with it.
   assert.deepEqual(rows[2].values.customFields, {});
 });
 
-test('POST /import/preview — a duplicate IMEI inside the file is a row error too', async () => {
+test('POST /import/preview — a duplicate IMEI inside the file is skipped, not applied twice', async () => {
   const a = await as('admin');
   const sheet = await makeWorkbook(
     ['Name*', 'IMEI'],
@@ -365,10 +368,13 @@ test('POST /import/preview — a duplicate IMEI inside the file is a row error t
   );
   const r = await a.upload('/import/preview', sheet, { type: 'assets', categoryId: phones.id });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const { rows } = r.body.data;
-  assert.deepEqual(rows.map((x) => x.action), ['create', 'error']);
-  assert.equal(rows[1].errors[0].column, 'IMEI');
-  assert.match(rows[1].errors[0].message, /appears twice in this file/);
+  const { rows, summary } = r.body.data;
+  // Phase 24 §2: a duplicate inside the file is the 'skipped' class — the first row owns the IMEI.
+  assert.deepEqual(rows.map((x) => x.action), ['create', 'skipped']);
+  assert.match(rows[1].reason, /IMEI .* appears twice in this file \(row 2\)/);
+  assert.deepEqual(rows[1].errors, []);
+  assert.equal(summary.skipped, 1);
+  assert.equal(summary.willCreate, 1);
 });
 
 test('POST /import/preview — request-level refusals: assets need a category, the workbook needs Name*, the file must be .xlsx', async () => {
@@ -413,13 +419,16 @@ test('a required custom column missing from the sheet is refused by name', async
 
 /* ───────────────────────────── 3. apply ───────────────────────────── */
 
-test('POST /import/apply — creates exactly the valid rows, reports the skipped ones, writes one audit row', async () => {
+test('POST /import/apply — creates exactly the valid rows, reports the invalid ones, writes one audit row', async () => {
   const a = await as('admin');
   const sheet = await assetsSheet();
   const r = await a.upload('/import/apply', sheet, { type: 'assets', categoryId: phones.id });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.data.created, 2);
-  assert.equal(r.body.data.skipped, 3);
+  assert.equal(r.body.data.updated, 0);
+  assert.equal(r.body.data.restored, 0);
+  // Phase 24 §2: `errors` are invalid rows, `skipped` is the file-duplicate class — this sheet has none of those.
+  assert.deepEqual(r.body.data.skipped, []);
   assert.deepEqual(r.body.data.errors.map((e) => e.row), [4, 5, 6]);
   assert.equal(r.body.data.errors[0].errors[0].column, 'Condition');
 
@@ -449,20 +458,25 @@ test('POST /import/apply — creates exactly the valid rows, reports the skipped
   assert.ok(log, 'an audit row is written');
   assert.equal(log.meta.type, 'assets');
   assert.equal(log.meta.created, 2);
-  assert.equal(log.meta.skipped, 3);
+  assert.equal(log.meta.updated, 0);
+  assert.equal(log.meta.skipped, 0);
+  assert.equal(log.meta.errors, 3);
 
-  // Running the same sheet again creates nothing: existing rows are never updated from a sheet.
+  // Running the same sheet again creates nothing and duplicates nothing: Phase 24 §2 matches the rows on their
+  // IMEI and refreshes those two assets instead of refusing them (or creating copies).
   const again = await a.upload('/import/apply', sheet, { type: 'assets', categoryId: phones.id });
   assert.equal(again.status, 200, JSON.stringify(again.body));
   assert.equal(again.body.data.created, 0, JSON.stringify(again.body.data));
-  assert.equal(again.body.data.skipped, 5);
-  assert.equal(await prisma.asset.count({ where: { name: { startsWith: PREFIX } } }), 2, 'still two, nothing updated or duplicated');
+  assert.equal(again.body.data.updated, 2);
+  assert.deepEqual(again.body.data.skipped, []);
+  assert.deepEqual(again.body.data.errors.map((e) => e.row), [4, 5, 6]);
+  assert.equal(await prisma.asset.count({ where: { name: { startsWith: PREFIX } } }), 2, 'still two, nothing duplicated');
 });
 
-test('POST /import/apply — the optional Code column is honoured, and a duplicate code inside the file is a row error', async () => {
+test('POST /import/apply — the optional Code column is honoured, and a duplicate code inside the file is skipped', async () => {
   const a = await as('admin');
-  // Two rows with the same user-supplied code: the preview catches it (the spec's duplicate-code rule), so only
-  // the first row is a create and the second is skipped — nothing is renamed or merged behind the owner's back.
+  // Two rows with the same user-supplied code: the preview reports the repeat as skipped, so only the first row
+  // is applied — nothing is renamed or merged behind the owner's back.
   const sheet = await makeWorkbook(
     ['Name*', 'Code'],
     [
@@ -472,12 +486,13 @@ test('POST /import/apply — the optional Code column is honoured, and a duplica
   );
   const preview = await a.upload('/import/preview', sheet, { type: 'assets', categoryId: phones.id });
   assert.equal(preview.status, 200, JSON.stringify(preview.body));
-  assert.deepEqual(preview.body.data.rows.map((x) => x.action), ['create', 'error']);
-  assert.equal(preview.body.data.rows[1].errors[0].column, 'Code');
-  assert.match(preview.body.data.rows[1].errors[0].message, /appears twice in this file/);
+  assert.deepEqual(preview.body.data.rows.map((x) => x.action), ['create', 'skipped']);
+  assert.match(preview.body.data.rows[1].reason, /Code "P14-DUP-1" appears twice in this file \(row 2\)/);
 
   const applied = await a.upload('/import/apply', sheet, { type: 'assets', categoryId: phones.id });
   assert.equal(applied.body.data.created, 1);
+  assert.equal(applied.body.data.updated, 0);
+  assert.deepEqual(applied.body.data.skipped.map((s) => s.row), [3]);
   const asset = await prisma.asset.findUnique({ where: { code: 'P14-DUP-1' } });
   assert.equal(asset.name, `${PREFIX} Code A`, 'the explicit code is used as given');
 });
@@ -495,7 +510,7 @@ test('GET /import/template?type=employees&lang=tr — Turkish headers, and the f
   assert.deepEqual(headersOf(data), ['Ad soyad*', 'Departman*', 'Oda', 'Telefon', 'Kurum içi e-posta', 'Durum', 'Notlar']);
   const readme = sheetText(wb.getWorksheet('readme'));
   assert.match(readme, /Excel içe aktarma — personel/);
-  assert.match(readme, /asla güncellenmez/);
+  assert.match(readme, /GÜNCELLENİR/); // Phase 24 §2: the readme no longer promises "never updated"
   assert.ok(sheetText(wb.getWorksheet('lists')).includes('ON_LEAVE'));
 
   // Type over the grey example row, add a second row whose status is the INACTIVE alias.
@@ -506,12 +521,16 @@ test('GET /import/template?type=employees&lang=tr — Turkish headers, and the f
 
   const preview = await a.upload('/import/preview', filled, { type: 'employees' });
   assert.equal(preview.status, 200, JSON.stringify(preview.body));
-  assert.deepEqual(preview.body.data.summary, { rows: 2, willCreate: 2, errors: 0 }, JSON.stringify(preview.body.data.rows));
+  assert.deepEqual(
+    preview.body.data.summary,
+    { rows: 2, willCreate: 2, willUpdate: 0, willRestore: 0, errors: 0, skipped: 0 },
+    JSON.stringify(preview.body.data.rows),
+  );
   assert.equal(preview.body.data.rows[1].values.status, 'LEFT', 'INACTIVE is accepted as LEFT');
 
   const applied = await a.upload('/import/apply', filled, { type: 'employees' });
   assert.equal(applied.status, 200, JSON.stringify(applied.body));
-  assert.deepEqual(applied.body.data, { created: 2, skipped: 0, errors: [] });
+  assert.deepEqual(applied.body.data, { created: 2, updated: 0, restored: 0, errors: [], skipped: [] });
 
   const dept = await prisma.departmentTeam.findFirst({ where: { name: 'Call Center' } });
   const room = await prisma.room.findUnique({ where: { code: 'TR1' } });
@@ -527,7 +546,7 @@ test('GET /import/template?type=employees&lang=tr — Turkish headers, and the f
   assert.equal(elif.roomId, null);
 });
 
-test('POST /import/preview?type=employees — unknown department, duplicate name+room and an existing employee are row errors', async () => {
+test('POST /import/preview?type=employees — unknown department, duplicate name+room and an existing employee: errors and a skip', async () => {
   const a = await as('admin');
   const sheet = await makeWorkbook(
     ['Full name*', 'Department*', 'Room', 'Status'],
@@ -541,9 +560,11 @@ test('POST /import/preview?type=employees — unknown department, duplicate name
   const r = await a.upload('/import/preview', sheet, { type: 'employees' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const { rows, summary } = r.body.data;
-  assert.deepEqual(summary, { rows: 4, willCreate: 1, errors: 3 });
-  assert.equal(rows[1].errors[0].column, 'Full name*');
-  assert.match(rows[1].errors[0].message, /already appears on row 2/);
+  // Phase 24 §2: the repeated person is the 'skipped' class; the unknown department and the existing employee
+  // stay errors (employees are never updated by an import).
+  assert.deepEqual(summary, { rows: 4, willCreate: 1, willUpdate: 0, willRestore: 0, errors: 2, skipped: 1 });
+  assert.deepEqual(rows.map((x) => x.action), ['create', 'skipped', 'error', 'error']);
+  assert.match(rows[1].reason, /already appears on row 2/);
   assert.equal(rows[2].errors[0].column, 'Department*');
   assert.match(rows[2].errors[0].message, /Unknown department "No Such Department"/);
   assert.equal(rows[3].errors[0].column, 'Full name*');

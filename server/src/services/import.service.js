@@ -14,8 +14,14 @@
  * from a column that is simply not ours (`Rate`, `Price` → no suggestion). Matching is text-based only — case,
  * spaces and underscores do not matter, the column's position never does.
  *
- * Nothing here updates a record. A valid row is always a NEW Asset / Employee; existing rows are only read:
- * an IMEI, an asset code or an employee (full name + department) that already exists is a row error.
+ * Phase 24 §2 (docs/PHASE_24_IMPORT_COLUMNS.md): an asset import is an UPSERT. A row is matched against the
+ * existing inventory by `code` → `serialNumber` → `imei` (in that order, inside the sheet's category and its direct
+ * subcategories) and, with the default `matchExisting: 'update'`, refreshes the stored record instead of being
+ * refused; `matchExisting: 'reject'` keeps the phase-14 refusal (`importCodeExists`). A match on an archived
+ * (DISPOSED) asset is still an update, and `restoreArchived: true` flips it back to AVAILABLE. An update never
+ * changes the code and never touches assignments, photos, accounts or history; it writes only the cells the sheet
+ * fills in, so an empty cell can never blank a stored value. Employees stay create-only — an employee that already
+ * exists is a row error (the unique key is full name + department).
  */
 const ExcelJS = require('exceljs');
 const prisma = require('../db');
@@ -232,10 +238,10 @@ const TEXT = {
       'This template was generated WITHOUT a category, so it holds the base columns only. The custom columns depend on the category — choose the category and download the template again to get them.',
     bullets: [
       'Fill the "Data" sheet. Row 1 is the header — keep the header texts as they are. Row 2 is a grey example: delete it or type over it.',
-      'Every row is CREATED as a new record. Rows are created, never updated — an import never changes an existing record; edit those in the app.',
+      'Every row is CREATED or UPDATED. An asset whose code, serial number or IMEI is already in the system is refreshed with the values in this sheet — never duplicated. Leave a cell empty to keep what is stored; nothing is ever deleted.',
       'Columns are matched by their header text, so the order does not matter. Unknown headers are reported in the preview.',
       'Required columns are marked with *. The "lists" sheet holds the allowed values.',
-      'Preview the file first: the server shows every row as create or error before anything is written.',
+      'Preview the file first: the server shows every row as create, update, skipped or error before anything is written.',
     ],
     columnsTitle: 'Columns',
     thColumn: 'Column',
@@ -257,7 +263,7 @@ const TEXT = {
       quantity: 'A whole number 0–100000. Leave empty for 1. Use more than 1 for bulk consumables.',
       room: 'The room code, e.g. TR1. Leave empty when the asset has no fixed location; an unknown code is an error.',
       notes: 'Free text, up to 5000 characters.',
-      code: 'Optional column, not printed in this template — add it to use your own asset codes. Without it the server generates the code (e.g. PHN-000123). It must be unique inside the file and new to the system.',
+      code: 'Optional column, not printed in this template — add it to use your own asset codes. Without it the server generates the code (e.g. PHN-000123). It must be unique inside the file; a code that already exists is the asset the row updates — an import never changes a code.',
     },
     employeeColumns: {
       fullName: "The employee's full name. Up to 150 characters.",
@@ -276,10 +282,10 @@ const TEXT = {
       'Bu şablon bir kategori SEÇİLMEDEN oluşturuldu, bu yüzden yalnızca temel sütunları içerir. Özel sütunlar kategoriye bağlıdır — kategoriyi seçip şablonu yeniden indirin.',
     bullets: [
       'Data sayfasını doldurun. 1. satır başlıktır — başlık metinlerini olduğu gibi bırakın. 2. satır gri bir örnektir: silin veya üzerine yazın.',
-      'Her satır YENİ bir kayıt olarak oluşturulur. Satırlar oluşturulur, asla güncellenmez — içe aktarma mevcut bir kaydı değiştirmez; onları uygulamadan düzenleyin.',
+      'Her satır OLUŞTURULUR veya GÜNCELLENİR. Kodu, seri numarası veya IMEI sistemde zaten varsa demirbaş bu sayfadaki değerlerle yenilenir — asla çoğaltılmaz. Bir hücreyi boş bırakırsanız kayıtlı değer korunur; hiçbir şey silinmez.',
       'Sütunlar başlık metnine göre eşleştirilir; sıraları önemli değildir. Tanınmayan başlıklar önizlemede raporlanır.',
       'Zorunlu sütunlar * ile işaretlidir. "lists" sayfası izin verilen değerleri içerir.',
-      'Önce önizleyin: sunucu her satırı oluşturulacak veya hatalı olarak gösterir; hiçbir şey yazılmadan önce.',
+      'Önce önizleyin: sunucu her satırı oluşturulacak, güncellenecek, atlanacak veya hatalı olarak gösterir; hiçbir şey yazılmadan önce.',
     ],
     columnsTitle: 'Sütunlar',
     thColumn: 'Sütun',
@@ -301,7 +307,7 @@ const TEXT = {
       quantity: '0–100000 arası tam sayı. Boş bırakılırsa 1. Sarf malzemelerinde 1’den büyük değer kullanın.',
       room: 'Oda kodu, örn. TR1. Sabit konumu yoksa boş bırakın; bilinmeyen kod hatadır.',
       notes: 'Serbest metin, en fazla 5000 karakter.',
-      code: 'İsteğe bağlı sütun (bu şablonda yok) — kendi demirbaş kodlarınızı kullanmak için ekleyin. Yoksa kodu sunucu üretir (örn. PHN-000123). Dosya içinde benzersiz ve sistemde yeni olmalı.',
+      code: 'İsteğe bağlı sütun (bu şablonda yok) — kendi demirbaş kodlarınızı kullanmak için ekleyin. Yoksa kodu sunucu üretir (örn. PHN-000123). Dosya içinde benzersiz olmalı; sistemde zaten olan bir kod, satırın güncellediği demirbaştır — içe aktarma bir kodu asla değiştirmez.',
     },
     employeeColumns: {
       fullName: 'Personelin tam adı. En fazla 150 karakter.',
@@ -320,10 +326,10 @@ const TEXT = {
       'أُنشئ هذا القالب دون اختيار فئة، لذا يحوي الأعمدة الأساسية فقط. الأعمدة المخصصة تعتمد على الفئة — اختر الفئة ونزّل القالب مرة أخرى.',
     bullets: [
       'املأ ورقة "Data". الصف الأول هو العناوين — اترك نصوصها كما هي. الصف الثاني مثال رمادي: احذفه أو اكتب فوقه.',
-      'كل صف يُنشأ كسجل جديد. الصفوف تُنشأ ولا تُحدَّث أبدًا — الاستيراد لا يغيّر أي سجل موجود؛ عدّلها من التطبيق.',
+      'كل صف يُنشأ أو يُحدَّث. الأصل الذي يوجد رمزه أو رقمه التسلسلي أو IMEI في النظام يُحدَّث بالقيم في هذه الورقة — ولا يُكرَّر أبدًا. اترك الخلية فارغة للإبقاء على القيمة المحفوظة؛ لا يُحذف أي شيء.',
       'تُطابَق الأعمدة بنص العنوان، لذا ترتيبها غير مهم. العناوين غير المعروفة تُبلَّغ في المعاينة.',
       'الأعمدة الإلزامية معلَّمة بـ *. ورقة "lists" تحوي القيم المسموحة.',
-      'اعرض الملف أولًا: يعرض الخادم كل صف كإنشاء أو خطأ قبل كتابة أي شيء.',
+      'اعرض الملف أولًا: يعرض الخادم كل صف كإنشاء أو تحديث أو تخطٍّ أو خطأ قبل كتابة أي شيء.',
     ],
     columnsTitle: 'الأعمدة',
     thColumn: 'العمود',
@@ -345,7 +351,7 @@ const TEXT = {
       quantity: 'عدد صحيح من 0 إلى 100000. اتركه فارغًا لـ 1. استخدم قيمة أكبر من 1 للمواد الاستهلاكية.',
       room: 'رمز الغرفة، مثال TR1. اتركه فارغًا إذا لم يكن للأصل موقع ثابت؛ الرمز غير المعروف خطأ.',
       notes: 'نص حر، بحد أقصى 5000 حرف.',
-      code: 'عمود اختياري (غير موجود في هذا القالب) — أضفه لاستخدام رموز الأصول الخاصة بك. بدونه يولّد الخادم الرمز (مثال PHN-000123). يجب أن يكون فريدًا داخل الملف وجديدًا في النظام.',
+      code: 'عمود اختياري (غير موجود في هذا القالب) — أضفه لاستخدام رموز الأصول الخاصة بك. بدونه يولّد الخادم الرمز (مثال PHN-000123). يجب أن يكون فريدًا داخل الملف؛ والرمز الموجود في النظام هو الأصل الذي يُحدِّثه الصف — لا يغيّر الاستيراد الرمز أبدًا.',
     },
     employeeColumns: {
       fullName: 'الاسم الكامل للموظف. بحد أقصى 150 حرفًا.',
@@ -530,7 +536,9 @@ function exampleValue(col, t) {
     case 'name':
       return 'Samsung Galaxy A12';
     case 'serialNumber':
-      return 'R58N30ABCDE';
+      // Not a real serial: since Phase 24 a row that matches an existing serial is an UPDATE, so the grey example
+      // row must never point at the seeded inventory by accident.
+      return 'EXAMPLE-SERIAL-1';
     case 'imei':
       return '351234567890123';
     case 'condition':
@@ -803,15 +811,61 @@ async function loadContext({ type, categoryId }) {
     ], { key: K.importCategoryRequired });
   const defs = await assetSvc.fieldDefsFor(categoryId);
   if (!defs) throw keyed.badRequest(K.categoryNotFound, undefined, [{ path: 'categoryId', message: errorText(K.categoryNotFound) }]);
-  const [assets, phones] = await Promise.all([
-    prisma.asset.findMany({ select: { code: true } }),
-    prisma.phoneDetail.findMany({ select: { imei: true, asset: { select: { code: true } } } }),
+  // A sheet is imported for one category, so a row may only refresh an asset of that category or of one of its
+  // direct subcategories (they inherit the parent's columns, so the sheet's fields mean the same thing there).
+  // An asset of any other category is never written — the sample row's own category must be selected for it.
+  const children = await prisma.assetCategory.findMany({ where: { parentId: categoryId }, select: { id: true } });
+  const [assets, phones, activeItems] = await Promise.all([
+    prisma.asset.findMany({
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        serialNumber: true,
+        condition: true,
+        status: true,
+        qty: true,
+        roomId: true,
+        notes: true,
+        categoryId: true,
+        category: { select: { name: true } },
+      },
+    }),
+    prisma.phoneDetail.findMany({
+      select: {
+        imei: true,
+        asset: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            condition: true,
+            status: true,
+            categoryId: true,
+            category: { select: { name: true } },
+          },
+        },
+      },
+    }),
+    // An active handover blocks archiving (same rule as DELETE /assets/:id) — and an import never touches it.
+    prisma.assignmentItem.findMany({ where: { isActive: true }, select: { assetId: true } }),
   ]);
   ctx.category = defs.category;
   ctx.fields = defs.fields;
-  ctx.existingCodes = new Set(assets.map((a) => a.code));
-  ctx.existingImeis = new Map(phones.map((p) => [p.imei, p.asset.code]));
+  ctx.matchScope = new Set([categoryId, ...children.map((c) => c.id)]);
+  ctx.assetByCode = new Map(assets.map((a) => [a.code, a])); // the unique index is global, so this map is too
+  ctx.assetsBySerial = new Map(); // scope only: a serial number is not unique in the database
+  for (const a of assets) {
+    if (!a.serialNumber || !ctx.matchScope.has(a.categoryId)) continue;
+    const key = norm(a.serialNumber);
+    const list = ctx.assetsBySerial.get(key);
+    if (list) list.push(a);
+    else ctx.assetsBySerial.set(key, [a]);
+  }
+  ctx.imeiOwners = new Map(phones.map((p) => [p.imei, p.asset])); // imei is unique in the database
+  ctx.assignedIds = new Set(activeItems.map((i) => i.assetId));
   ctx.codesSeen = new Map(); // code → row number
+  ctx.serialsSeen = new Map(); // normalized serial → row number
   ctx.imeisSeen = new Map(); // imei → row number
   return ctx;
 }
@@ -830,10 +884,32 @@ function prepareFieldValue(field, text) {
   return text;
 }
 
-function validateAssetRow(cells, ctx, rowNumber) {
+/**
+ * One asset row: validation plus the upsert decision (Phase 24 §2).
+ *
+ * @returns {{ values: object, errors: object[], filled: object, skip: object|null, match: object|null,
+ *   matchedBy: string|null, restore: boolean, archive: boolean }}
+ *   `values`    the parsed record (what a create writes, or the values an update may write);
+ *   `errors`    one entry per invalid cell, as before;
+ *   `filled`    which cells carried a value — an update writes exactly those and never blanks a stored field
+ *               (`condition`/`quantity` left empty also mean "no information", never the create defaults);
+ *   `skip`      the row repeats a code/serial/imei that an earlier row of this file already claimed: only the
+ *               first row is applied and this one is reported as skipped, not refused;
+ *   `match`     the existing asset this row updates — `code` → `serialNumber` → `imei`, in that order. An
+ *               explicit Code column is authoritative: when it is present the row never falls through to the
+ *               serial. A matched DISPOSED asset is still a match (restored only with `restoreArchived`);
+ *   `restore`   this row brings a matched archived asset back to AVAILABLE;
+ *   `archive`   the sheet's Condition says DISPOSED on a live asset — the archive button's rule applies.
+ */
+function validateAssetRow(cells, ctx, rowNumber, opts) {
+  const { matchExisting, restoreArchived } = opts;
   const errors = [];
   const values = {};
   const custom = {};
+  const filled = {};
+  let skip = null;
+  let match = null;
+  let matchedBy = null;
   const text = (key) => cells.get(key)?.text ?? '';
   /** A row error carries its own translatable identity: `{ column, message, key, params }` (Phase 15). */
   const err = (column, key, params) => errors.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
@@ -842,49 +918,114 @@ function validateAssetRow(cells, ctx, rowNumber) {
   const name = text('name');
   if (!name) err('name', K.importNameRequired);
   else if (name.length > 200) err('name', K.importNameTooLong);
-  else values.name = name;
-
-  const serialNumber = text('serialNumber');
-  if (serialNumber.length > 100) err('serialNumber', K.importSerialTooLong);
-  else values.serialNumber = serialNumber || null;
+  else {
+    values.name = name;
+    filled.name = true;
+  }
 
   // Optional user-supplied code column — the template does not print it, but a sheet that adds it is accepted.
+  // The code decides the match when it is present: an existing code is the asset this row updates, a new code is
+  // the code of the asset it creates. It is never rewritten.
   const code = text('code');
-  if (code) {
+  const codeGiven = code !== '';
+  if (codeGiven) {
     if (code.length > 50) err('code', K.importCodeTooLong);
     else if (!CODE_RE.test(code)) err('code', K.importCodeCharset);
-    else if (ctx.codesSeen.has(code)) err('code', K.importCodeDuplicateInFile, { code, row: ctx.codesSeen.get(code) });
-    else if (ctx.existingCodes.has(code)) err('code', K.importCodeExists, { code });
+    else if (ctx.codesSeen.has(code))
+      skip = { column: 'code', reason: errorText(K.importCodeDuplicateInFile, { code, row: ctx.codesSeen.get(code) }) };
     else {
       ctx.codesSeen.set(code, rowNumber);
-      values.code = code;
+      const existing = ctx.assetByCode.get(code);
+      if (!existing) {
+        values.code = code;
+        filled.code = true;
+      } else if (!ctx.matchScope.has(existing.categoryId))
+        errRaw(
+          'code',
+          `Code "${code}" belongs to the asset "${existing.name}" in category "${existing.category.name}" — download this sheet for that category.`,
+        );
+      else if (matchExisting === 'reject') err('code', K.importCodeExists, { code });
+      else {
+        match = existing;
+        matchedBy = 'code';
+      }
     }
   }
 
-  // IMEI belongs to the phone record; it must be digits, unused in the file and unused in the database.
+  const serialNumber = text('serialNumber');
+  if (serialNumber.length > 100) err('serialNumber', K.importSerialTooLong);
+  else if (!serialNumber) values.serialNumber = null;
+  else if (ctx.serialsSeen.has(norm(serialNumber)))
+    skip = skip ?? {
+      column: 'serialNumber',
+      reason: `Serial number "${serialNumber}" appears twice in this file (row ${ctx.serialsSeen.get(norm(serialNumber))})`,
+    };
+  else {
+    ctx.serialsSeen.set(norm(serialNumber), rowNumber);
+    values.serialNumber = serialNumber;
+    filled.serialNumber = true;
+    // No Code column: the serial number is the next thing that identifies an existing asset (a serial is not
+    // unique in the database, so an ambiguous one is a row error rather than a guess).
+    if (!codeGiven) {
+      const candidates = ctx.assetsBySerial.get(norm(serialNumber)) ?? [];
+      if (candidates.length > 1)
+        errRaw(
+          'serialNumber',
+          `Serial number "${serialNumber}" matches ${candidates.length} assets (${candidates.map((a) => a.code).join(', ')}) — add the Code column to say which one.`,
+        );
+      else if (candidates.length === 1) {
+        if (matchExisting === 'reject') errRaw('serialNumber', `Serial number "${serialNumber}" already belongs to asset ${candidates[0].code}`);
+        else {
+          match = candidates[0];
+          matchedBy = 'serialNumber';
+        }
+      }
+    }
+  }
+
+  // IMEI belongs to the phone record. It never moves between assets: an IMEI owned by another asset is a row
+  // error, and an update never rewrites an asset's IMEI (the card's field list has no imei in it).
   const imeiText = text('imei');
   if (imeiText) {
     const imei = imeiText.replace(/[\s-]/g, '');
     if (!/^\d{14,17}$/.test(imei)) err('imei', K.importImeiDigits);
-    else if (ctx.imeisSeen.has(imei)) err('imei', K.importImeiDuplicateInFile, { imei, row: ctx.imeisSeen.get(imei) });
-    else if (ctx.existingImeis.has(imei)) err('imei', K.importImeiExists, { assetCode: ctx.existingImeis.get(imei) });
+    else if (ctx.imeisSeen.has(imei))
+      skip = skip ?? { column: 'imei', reason: errorText(K.importImeiDuplicateInFile, { imei, row: ctx.imeisSeen.get(imei) }) };
     else {
       ctx.imeisSeen.set(imei, rowNumber);
-      values.imei = imei;
+      const owner = ctx.imeiOwners.get(imei);
+      if (owner && match && match.id === owner.id) {
+        // The matched asset already owns this IMEI: nothing to do.
+      } else if (owner) {
+        const adoptable = !match && !codeGiven && matchExisting !== 'reject' && ctx.matchScope.has(owner.categoryId);
+        if (adoptable) {
+          match = owner;
+          matchedBy = 'imei';
+        } else err('imei', K.importImeiExists, { assetCode: owner.code });
+      } else {
+        values.imei = imei;
+        filled.imei = true;
+      }
     }
   } else values.imei = null;
 
   const condition = text('condition').toUpperCase();
   if (!condition) values.condition = 'GOOD';
   else if (!CONDITIONS.includes(condition)) err('condition', K.importConditionInvalid, { options: CONDITIONS.join(', ') });
-  else values.condition = condition;
+  else {
+    values.condition = condition;
+    filled.condition = true;
+  }
 
   const qtyCell = cells.get('quantity');
   if (!qtyCell || qtyCell.text === '') values.quantity = 1;
   else {
     const qty = typeof qtyCell.raw === 'number' ? qtyCell.raw : Number(qtyCell.text.replace(',', '.'));
     if (!Number.isInteger(qty) || qty < 0 || qty > 100000) err('quantity', K.importQuantityInvalid);
-    else values.quantity = qty;
+    else {
+      values.quantity = qty;
+      filled.quantity = true;
+    }
   }
 
   const roomCode = text('room');
@@ -894,6 +1035,7 @@ function validateAssetRow(cells, ctx, rowNumber) {
     else {
       values.room = room.code;
       values.roomId = room.id;
+      filled.room = true;
     }
   } else {
     values.room = null;
@@ -902,7 +1044,10 @@ function validateAssetRow(cells, ctx, rowNumber) {
 
   const notes = text('notes');
   if (notes.length > 5000) err('notes', K.importNotesTooLong);
-  else values.notes = notes || null;
+  else {
+    values.notes = notes || null;
+    filled.notes = notes !== '';
+  }
 
   for (const field of ctx.fields) {
     const raw = cells.get(`cf:${field.id}`)?.text ?? '';
@@ -918,7 +1063,19 @@ function validateAssetRow(cells, ctx, rowNumber) {
     }
   }
   values.customFields = custom;
-  return { values, errors };
+
+  // The sheet's own Condition says DISPOSED on a live asset: archive it, with the archive button's guardrail —
+  // an asset inside an active handover is refused (return it first). Never a delete.
+  let archive = false;
+  if (match && filled.condition && values.condition === 'DISPOSED' && match.status !== 'DISPOSED') {
+    if (ctx.assignedIds.has(match.id)) err('condition', K.assetAssignedReturnFirst);
+    else archive = true;
+  }
+  // restoreArchived: a matched archived asset comes back as AVAILABLE with the sheet's condition. A sheet that
+  // still says DISPOSED is not asking for a restore — it keeps the asset archived.
+  const restore = !!(match && restoreArchived && match.status === 'DISPOSED' && !(filled.condition && values.condition === 'DISPOSED'));
+
+  return { values, errors, filled, skip, match, matchedBy, restore, archive };
 }
 
 function validateEmployeeRow(cells, ctx, rowNumber) {
@@ -969,20 +1126,76 @@ function validateEmployeeRow(cells, ctx, rowNumber) {
   if (notes.length > 5000) err('notes', K.importNotesTooLong);
   else values.notes = notes || null;
 
+  // Duplicates inside the file are skipped, not refused: the same person twice is a copy/paste slip, and the
+  // first row already carries everything the sheet says. An employee that exists in the database stays a row
+  // error — employees are never updated by an import (Phase 24 §2 only upserts assets).
+  let skip = null;
   if (values.fullName) {
-    // Duplicates inside the file: the same person in the same room twice is a copy/paste slip.
     const key = `${norm(values.fullName)}|${norm(values.room ?? '')}`;
-    if (ctx.fileEmployeeKeys.has(key)) err('fullName', K.importEmployeeDuplicateInFile, { name: values.fullName, row: ctx.fileEmployeeKeys.get(key) });
+    if (ctx.fileEmployeeKeys.has(key))
+      skip = { column: 'fullName', reason: errorText(K.importEmployeeDuplicateInFile, { name: values.fullName, row: ctx.fileEmployeeKeys.get(key) }) };
     else ctx.fileEmployeeKeys.set(key, rowNumber);
     // The database's own unique key is (fullName, departmentTeamId) — surface it as a row error, not a 409 later.
     if (values.departmentTeamId && ctx.existingEmployees.has(`${norm(values.fullName)}|${values.departmentTeamId}`))
       err('fullName', K.importEmployeeExists, { department: values.department });
   }
-  return { values, errors };
+  return { values, errors, skip };
 }
 
-/** Parse + validate the whole sheet. Shared by the preview and the apply so both always agree. */
-async function analyze({ type, categoryId, buffer }) {
+/**
+ * The UPDATE side of a matched row (Phase 24 §2): the Prisma `data` and the custom-field entries. Shared by the
+ * preview (which reports `fields`) and the apply (which writes them).
+ *
+ * Only the cells the sheet filled are written. An update never changes `code`, never writes the IMEI, and never
+ * touches assignments, photos, accounts or history. `status` moves only on a restore (DISPOSED → AVAILABLE) or an
+ * archive by the sheet's own DISPOSED condition — an asset living inside an active handover keeps its status.
+ */
+function updatePlan(ctx, row) {
+  const { values, filled, match, restore, archive } = row;
+  const data = {};
+  if (filled.name) data.name = values.name;
+  if (filled.serialNumber) data.serialNumber = values.serialNumber;
+  if (filled.quantity) data.qty = values.quantity;
+  if (filled.condition) {
+    if (restore) {
+      data.condition = values.condition; // the sheet's condition, never DISPOSED here
+      data.status = 'AVAILABLE';
+    } else if (archive) {
+      data.condition = 'DISPOSED';
+      data.status = 'DISPOSED';
+    } else if (match.status !== 'DISPOSED') data.condition = values.condition;
+    // else: an archived asset keeps DISPOSED/DISPOSED until restoreArchived asks for it back
+  } else if (restore) {
+    data.condition = 'GOOD'; // no condition column: a restored asset comes back in the default state
+    data.status = 'AVAILABLE';
+  }
+  if (filled.room) data.roomId = values.roomId;
+  if (filled.notes) data.notes = values.notes;
+  const entries = ctx.fields
+    .filter((f) => values.customFields?.[f.key] !== undefined && values.customFields[f.key] !== null)
+    .map((f) => ({ fieldId: f.id, key: f.key, value: values.customFields[f.key] }));
+  return { data, entries, fields: [...Object.keys(data), ...entries.map((e) => e.key)] };
+}
+
+/** A preview row as the client reads it: the internal match/filled/plan objects stay on the server. */
+function publicRow(r) {
+  const out = { row: r.row, action: r.action, values: r.values, errors: r.errors };
+  if (r.action === 'skipped') out.reason = r.reason;
+  if (r.action === 'update') {
+    out.asset = r.asset;
+    out.matchedBy = r.matchedBy;
+    out.restore = r.restore;
+    out.fields = r.fields;
+  }
+  return out;
+}
+
+/** Parse + validate the whole sheet and classify every row. Shared by the preview and the apply so both agree. */
+async function analyze({ type, categoryId, buffer, matchExisting, restoreArchived }) {
+  const opts = {
+    matchExisting: matchExisting === 'reject' ? 'reject' : 'update',
+    restoreArchived: restoreArchived === true || restoreArchived === 'true',
+  };
   const ctx = await loadContext({ type, categoryId });
   const sheet = await loadSheet(buffer);
   const cols = columnsFor({ type, fields: ctx.fields ?? [], lang: 'en', forTemplate: false });
@@ -1001,8 +1214,29 @@ async function analyze({ type, categoryId, buffer }) {
       cells.set(key, { raw: cellRaw(cell), text });
     }
     if (!hasValue) continue; // fully empty row (styled but unused) — not a record
-    const { values, errors } = type === 'assets' ? validateAssetRow(cells, ctx, r) : validateEmployeeRow(cells, ctx, r);
-    rows.push({ row: r, action: errors.length ? 'error' : 'create', values, errors });
+    const parsed = type === 'assets' ? validateAssetRow(cells, ctx, r, opts) : validateEmployeeRow(cells, ctx, r);
+    const entry = { row: r, values: parsed.values, errors: parsed.errors };
+    if (parsed.errors.length) entry.action = 'error'; // an invalid cell outranks "skipped": it needs fixing
+    else if (parsed.skip) {
+      entry.action = 'skipped';
+      entry.reason = parsed.skip.reason;
+    } else if (parsed.match) {
+      entry.action = 'update';
+      const plan = updatePlan(ctx, parsed);
+      entry.match = parsed.match;
+      entry.matchedBy = parsed.matchedBy;
+      entry.restore = parsed.restore;
+      entry.asset = {
+        id: parsed.match.id,
+        code: parsed.match.code,
+        name: parsed.match.name,
+        status: parsed.match.status,
+        condition: parsed.match.condition,
+      };
+      entry.plan = plan;
+      entry.fields = plan.fields;
+    } else entry.action = 'create';
+    rows.push(entry);
   }
   return { ctx, rows, matched, unknown, sheet: sheet.name };
 }
@@ -1013,19 +1247,28 @@ async function analyze({ type, categoryId, buffer }) {
  * POST /import/preview — what would happen, per row, without writing anything.
  * `columns.matched` holds the headers that mapped to a column; `columns.unknown` holds the ones that did not,
  * each as `{ header, suggestion }` — `suggestion` is the nearest known header of this sheet or null (Phase 24 §1).
+ * `summary` counts the row classes: `willCreate`, `willUpdate`, `willRestore` (the part of the updates that
+ * brings an archived asset back), `errors` and `skipped` (a row that repeats an earlier row of the same file).
+ *
+ * @param {{ type: string, categoryId?: string, buffer: Buffer, matchExisting?: 'update'|'reject',
+ *   restoreArchived?: boolean }} opts
  */
-async function preview({ type, categoryId, buffer }) {
-  const { ctx, rows, matched, unknown } = await analyze({ type, categoryId, buffer });
+async function preview({ type, categoryId, buffer, matchExisting, restoreArchived }) {
+  const { ctx, rows, matched, unknown } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived });
+  const count = (action) => rows.filter((r) => r.action === action).length;
   const summary = {
     rows: rows.length,
-    willCreate: rows.filter((r) => r.action === 'create').length,
-    errors: rows.filter((r) => r.action === 'error').length,
+    willCreate: count('create'),
+    willUpdate: count('update'),
+    willRestore: rows.filter((r) => r.action === 'update' && r.restore).length,
+    errors: count('error'),
+    skipped: count('skipped'),
   };
   return {
     type,
     category: ctx.category ? { id: ctx.category.id, name: ctx.category.name, codePrefix: ctx.category.codePrefix } : null,
     columns: { matched, unknown },
-    rows,
+    rows: rows.map(publicRow),
     summary,
   };
 }
@@ -1056,19 +1299,53 @@ async function createAssetRow(tx, ctx, values) {
 }
 
 /**
- * POST /import/apply — create the valid rows only, in one transaction (the whole file, never per row half-way:
- * an unexpected database error rolls the import back and leaves the table as it was).
- * @returns {{ created: number, skipped: number, errors: Array<{row:number, errors:Array}> }}
+ * The asset half of an apply: refresh the matched row and write its own audit line. One transaction, one row at
+ * a time; nothing is deleted and nothing cascades.
  */
-async function apply({ type, categoryId, buffer }) {
-  const { ctx, rows } = await analyze({ type, categoryId, buffer });
-  const valid = rows.filter((r) => r.action === 'create');
-  const errors = rows.filter((r) => r.action === 'error').map(({ row, errors: rowErrors }) => ({ row, errors: rowErrors }));
+async function updateAssetRow(tx, ctx, r, actor) {
+  const plan = r.plan ?? updatePlan(ctx, r);
+  const asset = await tx.asset.update({
+    where: { id: r.match.id },
+    data: plan.data,
+    select: { id: true, code: true, status: true, condition: true },
+  });
+  await assetSvc.writeCustomFields(tx, asset.id, plan.entries);
+  await tx.auditLog.create({
+    data: {
+      actorId: actor?.id ?? null,
+      ip: actor?.ip ?? null,
+      action: 'import.update',
+      targetType: 'Asset',
+      targetId: asset.id,
+      meta: { code: asset.code, matchedBy: r.matchedBy, restored: r.restore, fields: plan.fields },
+    },
+  });
+  return asset;
+}
 
-  if (valid.length) {
+/**
+ * POST /import/apply — write the valid rows in one transaction (the whole file, never per row half-way: an
+ * unexpected database error rolls the import back and leaves the inventory as it was).
+ *
+ * Assets: `create` rows become new assets, `update` rows refresh the matched asset (code → serialNumber → imei).
+ * `restored` is the part of `updated` that came back from DISPOSED to AVAILABLE. Every changed asset gets its own
+ * `import.update` audit row; the route adds the summary row. Employees are create-only — skipped rows are the
+ * ones that repeat an earlier row of the same file.
+ *
+ * @returns {{ created: number, updated: number, restored: number,
+ *   errors: Array<{row:number, errors:Array}>, skipped: Array<{row:number, reason:string}> }}
+ */
+async function apply({ type, categoryId, buffer, matchExisting, restoreArchived, actor }) {
+  const { ctx, rows } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived });
+  const creates = rows.filter((r) => r.action === 'create');
+  const updates = rows.filter((r) => r.action === 'update');
+  const errors = rows.filter((r) => r.action === 'error').map(({ row, errors: rowErrors }) => ({ row, errors: rowErrors }));
+  const skipped = rows.filter((r) => r.action === 'skipped').map(({ row, reason }) => ({ row, reason }));
+
+  if (creates.length || updates.length) {
     await prisma.$transaction(
       async (tx) => {
-        for (const r of valid) {
+        for (const r of creates) {
           if (type === 'assets') await createAssetRow(tx, ctx, r.values);
           else
             await tx.employee.create({
@@ -1083,11 +1360,18 @@ async function apply({ type, categoryId, buffer }) {
               },
             });
         }
+        for (const r of updates) await updateAssetRow(tx, ctx, r, actor);
       },
       { timeout: 60000, maxWait: 15000 },
     );
   }
-  return { created: valid.length, skipped: errors.length, errors };
+  return {
+    created: creates.length,
+    updated: updates.length,
+    restored: updates.filter((r) => r.restore).length,
+    errors,
+    skipped,
+  };
 }
 
 module.exports = { buildTemplate, preview, apply, LANGS, columnsFor, suggestHeader };
