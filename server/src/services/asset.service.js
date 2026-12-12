@@ -2,20 +2,86 @@
 const prisma = require('../db');
 const { badRequest } = require('../utils/errors');
 
+/** A code prefix as the generator accepts it (2–5 capital letters) — the prefix becomes part of an SQL identifier. */
+const PREFIX_RE = /^[A-Z]{2,5}$/;
+/** An asset code the generator could have produced: `<prefix>-<digits>` (PHN-000122). Case is tolerated. */
+const CODE_RE = /^([A-Za-z]{2,5})-(\d{1,12})$/;
+/** Assignment codes use the single letter A (contract §7.1) and their own sequence. */
+const ASSIGNMENT_CODE_RE = /^A-(\d{1,12})$/;
+const ASSIGNMENT_SEQ = 'assignment_code_seq';
+
 /** Next human-friendly code for a prefix, e.g. PHN-000123 (per-prefix PostgreSQL sequence, created on demand). */
 async function nextCode(prefix, tx = prisma) {
-  if (!/^[A-Z]{2,5}$/.test(prefix)) throw new Error(`Invalid code prefix: ${prefix}`);
+  if (!PREFIX_RE.test(prefix)) throw new Error(`Invalid code prefix: ${prefix}`);
   const seq = `asset_code_seq_${prefix.toLowerCase()}`; // safe: validated above
   await tx.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS "${seq}" START 1`);
   const [{ n }] = await tx.$queryRawUnsafe(`SELECT nextval('"${seq}"')::int AS n`);
   return `${prefix}-${String(n).padStart(6, '0')}`;
 }
 
+/** Raise a sequence to at least `min`. Never lowers it: a number already handed out must never be handed out again. */
+async function raiseSequence(tx, seq, min) {
+  await tx.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS "${seq}" START 1`);
+  await tx.$queryRawUnsafe(`SELECT setval('"${seq}"', GREATEST($1::bigint, (SELECT last_value FROM "${seq}")))`, min);
+}
+
 /** Make sure a sequence is at least `min` (used by the seed when explicit codes are inserted). */
-async function bumpSequence(prefix, min) {
-  const seq = `asset_code_seq_${prefix.toLowerCase()}`;
-  await prisma.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS "${seq}" START 1`);
-  await prisma.$queryRawUnsafe(`SELECT setval('"${seq}"', GREATEST($1::bigint, (SELECT last_value FROM "${seq}")))`, min);
+async function bumpSequence(prefix, min, tx = prisma) {
+  if (!PREFIX_RE.test(prefix)) throw new Error(`Invalid code prefix: ${prefix}`);
+  return raiseSequence(tx, `asset_code_seq_${prefix.toLowerCase()}`, min);
+}
+
+/** Highest numeric suffix per prefix among `codes`. Anything the generator could not produce is ignored. */
+function highestPerPrefix(codes) {
+  const highest = new Map();
+  for (const raw of codes) {
+    const m = CODE_RE.exec(String(raw ?? '').trim());
+    if (!m) continue;
+    const n = Number(m[2]);
+    if (!Number.isSafeInteger(n)) continue;
+    const prefix = m[1].toUpperCase();
+    if (n > (highest.get(prefix) ?? 0)) highest.set(prefix, n);
+  }
+  return highest;
+}
+
+/** Highest assignment number among `codes` (A-000134 → 134); 0 when there is none. */
+function highestAssignmentNumber(codes) {
+  let highest = 0;
+  for (const raw of codes) {
+    const m = ASSIGNMENT_CODE_RE.exec(String(raw ?? '').trim());
+    if (!m) continue;
+    const n = Number(m[1]);
+    if (Number.isSafeInteger(n) && n > highest) highest = n;
+  }
+  return highest;
+}
+
+/**
+ * Phase 23 BE-23A — move the per-prefix counters up to the codes the DATABASE already holds.
+ *
+ * A restore keeps the codes (PHN-000122, A-000134) but the counters are not part of a backup, and an Excel import
+ * can install codes nobody generated (ADP-000090). Either way the next created record must continue after the
+ * highest code in use, or it collides with a code that is already printed on a label. The numbers are read from
+ * the database (never from the file), a counter is only ever raised, and an empty table is a no-op — so this is
+ * safe to run twice and safe to run on a fresh database.
+ *
+ * @param {import('@prisma/client').Prisma.TransactionClient|import('@prisma/client').PrismaClient} [tx]
+ * @returns {Promise<{ assets: Record<string, number>, assignment: number }>} the highest number each counter covers
+ */
+async function syncSequencesFromDb(tx = prisma) {
+  // Sequential on purpose: inside an interactive transaction every statement shares one connection.
+  const assets = await tx.asset.findMany({ select: { code: true } });
+  const assignments = await tx.assignment.findMany({ select: { assignmentCode: true } });
+
+  const synced = {};
+  for (const [prefix, highest] of highestPerPrefix(assets.map((a) => a.code))) {
+    await bumpSequence(prefix, highest, tx);
+    synced[prefix] = highest;
+  }
+  const assignment = highestAssignmentNumber(assignments.map((a) => a.assignmentCode));
+  if (assignment > 0) await raiseSequence(tx, ASSIGNMENT_SEQ, assignment);
+  return { assets: synced, assignment };
 }
 
 /** Field definitions that apply to a category: its own plus the parent category's (subcategory inherits). */
@@ -105,4 +171,13 @@ function shapeCustomFields(fields, values) {
   return map;
 }
 
-module.exports = { nextCode, bumpSequence, fieldDefsFor, resolveCustomFields, writeCustomFields, shapeCustomFields, coerceFieldValue };
+module.exports = {
+  nextCode,
+  bumpSequence,
+  syncSequencesFromDb,
+  fieldDefsFor,
+  resolveCustomFields,
+  writeCustomFields,
+  shapeCustomFields,
+  coerceFieldValue,
+};

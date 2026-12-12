@@ -34,6 +34,10 @@
  * `returnRecord.returnedById` keep a user id only when that user still exists, `photo.uploadedById` is the admin.
  * An account whose `passwordEnc` cannot be decrypted with this deployment's CREDENTIALS_ENC_KEY (or that travelled
  * without one) is restored with an empty password and a warning — never a 500.
+ *
+ * Phase 23 BE-23A: the counters are not part of the file. Once the groups are committed, `syncSequencesFromDb` raises
+ * every per-prefix counter (and the assignment counter) to the highest code the database holds, so restoring
+ * `PHN-000122` / `A-000134` makes the next new phone `PHN-000123` and the next handover `A-000135`.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -849,6 +853,17 @@ async function apply({ buffer, passphrase, decisions: rawDecisions, actorId }) {
         message: `The ${group.entities.join(' + ')} group was rolled back: ${e.message}`,
       });
     }
+  }
+
+  // Phase 23 BE-23A — a restore keeps the codes (PHN-000122, A-000134) but the per-prefix counters are not part of
+  // the file, so move every counter up to the highest code the DATABASE now holds: the next created record must
+  // continue after the highest code in use, never collide with one on a label already printed. Read from the
+  // database, not from the file, and idempotent — a restore that wrote no codes changes nothing.
+  try {
+    result.sequences = await assetSvc.syncSequencesFromDb();
+  } catch (e) {
+    // The rows are committed and are the valuable part; a counter that could not move is reported, not hidden.
+    result.warnings.push(`The code counters could not be advanced, so the next new code may collide: ${e.message}`);
   }
 
   return result;

@@ -9,6 +9,10 @@
  *
  * Nothing here updates a record. A valid row is always a NEW Asset / Employee; existing rows are only read:
  * an IMEI, an asset code or an employee (full name + department) that already exists is a row error.
+ *
+ * Phase 23 BE-23A: the write transaction ends by raising every per-prefix code counter to the highest code the
+ * database holds, so a sheet with an explicit `Code` column (`ADP-000090`) makes the next generated adapter
+ * `ADP-000091` instead of a duplicate of a code that is already on a label.
  */
 const ExcelJS = require('exceljs');
 const prisma = require('../db');
@@ -823,6 +827,10 @@ async function apply({ type, categoryId, buffer }) {
               },
             });
         }
+        // Phase 23 BE-23A — the optional Code column installs codes nobody generated (ADP-000090), and the
+        // per-prefix counter has never seen them: raise each counter to the highest code now in the database, in
+        // the same transaction, so the next adapter created in the app is ADP-000091 and never a duplicate.
+        if (type === 'assets') await assetSvc.syncSequencesFromDb(tx);
       },
       { timeout: 60000, maxWait: 15000 },
     );
