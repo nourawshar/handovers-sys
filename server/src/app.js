@@ -58,6 +58,7 @@ function createApp() {
   api.use('/admin', require('./routes/admin.routes')); // Phase 15 BE-A — safe purge (preview + apply, ADMIN only)
   api.use('/search', require('./routes/search.routes')); // Phase 15 BE-W — global search for the command palette
   api.use('/attention', require('./routes/attention.routes')); // Phase 15 BE-W — dashboard "Needs attention" panel
+  api.use('/dashboard', require('./routes/dashboard.routes')); // Phase 20 BE-20A — the whole dashboard in one request (/dashboard/summary)
   api.use('/', require('./routes/lookups.routes')); // /work-identities (read-only)
   app.use('/api/v1', api);
 
