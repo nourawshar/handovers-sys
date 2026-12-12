@@ -241,13 +241,13 @@ test('summary: the documented shape — an ADMIN sees everything and every numbe
     assert.ok(Array.isArray(group.items), `${key}.items`);
     assert.ok(group.items.length <= 5, `${key} returns at most 5 items`);
     assert.equal(group.seeAllHref, SEE_ALL[key], `${key}.seeAllHref`);
-    // Every item href carries the group's own filter, so a row keeps the list its card stands for (spec §1).
-    const query = SEE_ALL[key].slice(SEE_ALL[key].indexOf('?') + 1);
+    // A row opens that record, so its href stays clean; the filters belong to the "see all" link only —
+    // the detail page's Back button already returns to the filtered list through history.
     const base = key === 'poorCondition' || key === 'missingPhotos' ? '/assets/' : '/assignments/';
     for (const item of group.items) {
       assert.deepEqual(Object.keys(item).sort(), ATTENTION_ITEM_KEYS, `${key} item shape`);
       assert.ok(item.href.startsWith(base), `${key} item ${item.id} links to ${base}…`);
-      assert.ok(item.href.includes(`?${query}`), `${key} item ${item.id} carries the filters (${item.href})`);
+      assert.ok(!item.href.includes('?'), `${key} item ${item.id} href carries no list filters (${item.href})`);
     }
   }
 
@@ -345,8 +345,8 @@ test('summary: the documented shape — an ADMIN sees everything and every numbe
   assertVisible(data, 'poorCondition', f.damaged.id, 'the DAMAGED asset is listed');
   assertVisible(data, 'missingPhotos', f.phone.id, 'the ASSIGNED asset without a photo is listed');
   assertVisible(data, 'unreturnedOpen', f.account.id, 'the account the return left behind is listed');
-  assert.equal(data.attention.missingPhotos.items.find((i) => i.id === f.phone.id)?.href, `/assets/${f.phone.id}?missingPhoto=1`);
-  assert.equal(data.attention.unreturnedOpen.items.find((i) => i.id === f.account.id)?.href, `/assignments/${f.returnedAssignment.id}/return-record?status=RETURNED&unreturned=1`);
+  assert.equal(data.attention.missingPhotos.items.find((i) => i.id === f.phone.id)?.href, `/assets/${f.phone.id}`);
+  assert.equal(data.attention.unreturnedOpen.items.find((i) => i.id === f.account.id)?.href, `/assignments/${f.returnedAssignment.id}/return-record`);
 });
 
 test('summary: the whole JSON for a dashboard with at least one of everything', async () => {

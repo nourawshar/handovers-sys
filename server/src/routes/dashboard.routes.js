@@ -230,7 +230,7 @@ async function loadBackups(scope, now) {
 const assetItem = (group) => (a, extra = {}) => ({
   id: a.id,
   label: `${a.code} — ${a.name}`,
-  href: `/assets/${a.id}?${GROUP_FILTER[group]}`,
+  href: `/assets/${a.id}`,
   meta: { room: a.room?.code ?? null, holder: a.currentHolder?.fullName ?? null, ...extra },
 });
 
@@ -255,7 +255,7 @@ async function overdueReturns(scope) {
     }),
   ]);
   const items = rows.map((a) =>
-    assignmentItem(a, { expectedReturnAt: a.expectedReturnAt }, `/assignments/${a.id}?${GROUP_FILTER.overdueReturns}`),
+    assignmentItem(a, { expectedReturnAt: a.expectedReturnAt }, `/assignments/${a.id}`),
   );
   return { count, items, seeAllHref: GROUP_SEE_ALL.overdueReturns };
 }
@@ -265,7 +265,7 @@ function staleBackups(staleRows) {
   const items = staleRows.slice(0, ITEM_LIMIT).map((r) => ({
     id: r.assignmentId,
     label: `${r.assignmentCode} — ${r.employee}`,
-    href: `/assignments/${r.assignmentId}?${GROUP_FILTER.staleBackups}`,
+    href: `/assignments/${r.assignmentId}`,
     meta: {
       assignmentCode: r.assignmentCode,
       employee: r.employee,
@@ -300,7 +300,7 @@ async function unreturnedOpen(scope) {
     id: entry.assetId ?? entry.accountId,
     label: `${entry.code ?? entry.name} — ${a.assignmentCode}`,
     // Owed items are settled on the return record of their assignment.
-    href: `/assignments/${a.id}/return-record?${GROUP_FILTER.unreturnedOpen}`,
+    href: `/assignments/${a.id}/return-record`,
     meta: {
       assignmentCode: a.assignmentCode,
       employee: a.employee.fullName,
