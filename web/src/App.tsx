@@ -26,6 +26,7 @@ import LogsPage from '@/pages/settings/LogsPage'
 import BackupPage from '@/pages/settings/BackupPage'
 import ImportPage from '@/pages/import/ImportPage'
 import PurgePage from '@/pages/settings/PurgePage'
+import NumberingPage from '@/pages/settings/NumberingPage'
 import ReportsPage from '@/pages/reports/ReportsPage'
 import { Forbidden, NotFound } from '@/pages/Placeholders'
 
@@ -61,6 +62,8 @@ export default function App() {
                     <Route path="/reports" element={<RequireRole access="reports"><ReportsPage /></RequireRole>} />
           <Route path="/settings/categories" element={<RequireRole access="settings.categories"><CategoriesSettingsPage /></RequireRole>} />
           <Route path="/settings/users" element={<RequireRole access="settings.users"><UsersSettingsPage /></RequireRole>} />
+          {/* Phase 23 FE-23 — the code counters. ADMIN only, and the page says why instead of redirecting. */}
+          <Route path="/settings/numbering" element={<NumberingPage />} />
           <Route path="/settings/logs" element={<RequireRole access="settings.logs"><LogsPage /></RequireRole>} />
           {/* Phase 14 FE-B — ADMIN only, but the page itself says so instead of redirecting (a
               non-admin may land here from a bookmark and deserves the reason, not "/forbidden"). */}
