@@ -50,13 +50,22 @@
  * Neither is ever deleted. `keep` is meaningless for accounts — there is no department, room or employee on a
  * login — so ANY keep block, including the empty `{}` a shared UI state object sends for the other entities, is a
  * 400 that says so; the other two entities keep their Phase 16 behaviour unchanged.
+ *
+ * Phase 23 BE-23B — Settings → Numbering (docs/PHASE_23_CODE_SEQUENCES.md §2), appended at the end of this file:
+ *
+ *   GET  /admin/numbering          → [{ prefix, next, lastUsed, items }] for every asset code prefix, then "A"
+ *   POST /admin/numbering/:prefix  { next } → the same row, after that prefix's sequence was set to `next`
+ *
+ * Setting is refused (409, the max in `details.max`) at or below the highest code in use and answered 404 for a
+ * prefix nobody knows; every change writes one `numbering.update` audit row with the old and the new value.
  */
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
-const { asyncHandler, badRequest, forbidden } = require('../utils/errors');
+const { asyncHandler, badRequest, forbidden, notFound, conflict } = require('../utils/errors');
 const { validate } = require('../middleware/validate');
 const { removeFile } = require('../services/upload.service');
+const { audit } = require('../services/audit.service');
 
 const router = express.Router();
 
@@ -567,6 +576,138 @@ router.post(
 
     await Promise.all(result.photoPaths.map((p) => removeFile(p))); // files never belong to the transaction
     res.json({ data: { entity, deleted: result.deleted, blocked: result.blocked, kept: result.kept } });
+  }),
+);
+
+/* ───────────────────────────── Phase 23 BE-23B — Settings → Numbering ───────────────────────────── */
+
+/**
+ * docs/PHASE_23_CODE_SEQUENCES.md §2. One row per code prefix:
+ *
+ *   { prefix, next, lastUsed, items }
+ *
+ *   lastUsed  the highest number the database actually holds for the prefix (0 when it holds none)
+ *   items     how many codes carry the prefix
+ *   next      the number the next created code will take — read as the true nextval() (never consumed here),
+ *             so a sequence that was never used answers 1 and the panel can never skip a number by looking
+ *   order     every asset prefix alphabetically, then "A" (assignments) last — it numbers handovers, not assets
+ *
+ * The prefixes are the categories' `codePrefix` values (that is what asset codes are built from in
+ * assets.routes.js / import.service.js / backupRestore.service.js) plus any prefix still present in an existing
+ * Asset code — renaming a category leaves its old codes behind, and a prefix the panel could not see would be a
+ * sequence the owner cannot advance. The one-letter assignment prefix "A" (contract §7.1) is added last.
+ *
+ * POST sets the sequence so that the *next* created code is exactly the number typed. `next` at or below
+ * `lastUsed` is a 409 (that refusal is the duplicate this panel exists to prevent) whose details carry the
+ * ceiling as `{ prefix, max, requested }`; an unknown prefix is a 404. Strictly ADMIN by the router-wide guard
+ * above, and one audit row `numbering.update` carries the old and the new value.
+ */
+
+const ASSIGNMENT_CODE_PREFIX = 'A';
+/** asset.service's sequence naming (asset_code_seq_phn); the assignment sequence keeps its own name. */
+const SEQUENCE_FOR = (prefix) => (prefix === ASSIGNMENT_CODE_PREFIX ? 'assignment_code_seq' : `asset_code_seq_${prefix.toLowerCase()}`);
+
+/** SQL for the highest trailing number of `column` — codes are "<PREFIX>-000123", and `.padStart(6)` never
+ *  truncates, so only the trailing digits count. A code that does not end in digits adds no maximum. */
+const highestCodeNumber = (column) => `COALESCE(MAX((substring(upper(${column}) from '([0-9]+)$'))::bigint), 0)::text`;
+
+/** What a prefix holds right now: the highest code number in use and how many rows carry it. */
+async function prefixUsage(prefix) {
+  const [row] =
+    prefix === ASSIGNMENT_CODE_PREFIX
+      ? await prisma.$queryRawUnsafe(
+          `SELECT COUNT(*)::int AS "items", ${highestCodeNumber('"assignmentCode"')} AS "lastUsed" FROM "Assignment" WHERE upper("assignmentCode") LIKE $1`,
+          `${prefix}-%`,
+        )
+      : await prisma.$queryRawUnsafe(
+          `SELECT COUNT(*)::int AS "items", ${highestCodeNumber('code')} AS "lastUsed" FROM "Asset" WHERE upper(code) LIKE $1`,
+          `${prefix}-%`,
+        );
+  return { items: row.items, lastUsed: Number(row.lastUsed) };
+}
+
+/** The value the next nextval() will hand out, read WITHOUT consuming it (1 when the sequence does not exist). */
+async function sequenceNext(seq) {
+  const [state] = await prisma.$queryRawUnsafe('SELECT to_regclass($1) IS NOT NULL AS "exists"', `"${seq}"`);
+  if (!state.exists) return 1;
+  const [row] = await prisma.$queryRawUnsafe(`SELECT last_value::text AS "lastValue", is_called AS "isCalled" FROM "${seq}"`);
+  const lastValue = Number(row.lastValue);
+  // is_called = false means the sequence was just set and the next nextval() returns last_value itself.
+  return row.isCalled ? lastValue + 1 : lastValue;
+}
+
+/**
+ * Point a sequence at `next`, so the very next nextval() returns exactly it: setval(..., false) leaves the value
+ * "not yet called". NOT bumpSequence() on purpose — that helper only advances (GREATEST) and leaves is_called =
+ * true, i.e. it can only promise "the next value is min + 1", which cannot honour a number the owner typed when
+ * the sequence already sits higher (a deleted asset leaves the sequence ahead of the codes in the table).
+ */
+async function setSequence(seq, next) {
+  await prisma.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS "${seq}" START 1`);
+  await prisma.$queryRawUnsafe(`SELECT setval('"${seq}"', $1::bigint, false)`, next);
+}
+
+/** Every prefix the panel knows (and every prefix POST accepts): the categories', any prefix still in an Asset
+ *  code, then "A". */
+async function knownPrefixes() {
+  const [categories, fromCodes] = await Promise.all([
+    prisma.assetCategory.findMany({ select: { codePrefix: true } }),
+    prisma.$queryRawUnsafe(
+      `SELECT DISTINCT split_part(upper(code), '-', 1) AS "prefix" FROM "Asset" WHERE upper(code) ~ '^[A-Z]{2,5}-[0-9]+$'`,
+    ),
+  ]);
+  const assets = [...new Set([...categories.map((c) => c.codePrefix), ...fromCodes.map((r) => r.prefix)])]
+    // A category cannot declare the one-letter assignment prefix (2–5 letters are required); a legacy row that
+    // does is shadowed by "A", whose sequence belongs to Assignment — numbering it as an asset prefix would lie.
+    .filter((p) => p && p !== ASSIGNMENT_CODE_PREFIX)
+    .sort();
+  return [...assets, ASSIGNMENT_CODE_PREFIX];
+}
+
+/** One panel row. */
+async function numberingRow(prefix) {
+  const [usage, next] = await Promise.all([prefixUsage(prefix), sequenceNext(SEQUENCE_FOR(prefix))]);
+  return { prefix, next, lastUsed: usage.lastUsed, items: usage.items };
+}
+
+const numberingParams = z.object({ prefix: z.string().trim().toUpperCase().min(1).max(16) });
+/** `next` is the number itself (91 → the next ADP is ADP-000091), not an offset. A UI input may send "91". */
+const numberingBody = z.object({ next: z.coerce.number().int().min(1).max(999999999) }).strict();
+
+router.get(
+  '/numbering',
+  asyncHandler(async (req, res) => {
+    const prefixes = await knownPrefixes();
+    res.json({ data: await Promise.all(prefixes.map(numberingRow)) });
+  }),
+);
+
+router.post(
+  '/numbering/:prefix',
+  validate({ params: numberingParams, body: numberingBody }),
+  asyncHandler(async (req, res) => {
+    const { prefix } = req.params;
+    const { next } = req.body;
+
+    if (!(await knownPrefixes()).includes(prefix)) throw notFound(`Code prefix "${prefix}"`);
+
+    const seq = SEQUENCE_FOR(prefix);
+    const before = await sequenceNext(seq);
+    const { items, lastUsed } = await prefixUsage(prefix);
+
+    // Never below a code that exists: reusing a number that is already on a printed sticker is the collision
+    // this whole phase is about. The ceiling travels in details so the UI can print the server's number.
+    if (next <= lastUsed) {
+      const highest = `${prefix}-${String(lastUsed).padStart(6, '0')}`;
+      throw conflict(
+        `Cannot set the next ${prefix} to ${next}: the highest ${prefix} code in use is ${highest} — the next number must be above ${lastUsed}`,
+        { prefix, max: lastUsed, requested: next },
+      );
+    }
+
+    await setSequence(seq, next);
+    await audit(req, 'numbering.update', 'CodeSequence', prefix, { prefix, old: before, new: next });
+    res.json({ data: { prefix, next, lastUsed, items } });
   }),
 );
 
