@@ -2,13 +2,14 @@ import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  AlertTriangle, CheckCircle2, Download, FileSpreadsheet, FileUp, Info, Loader2, RefreshCw, ShieldAlert,
+  AlertTriangle, Check, CheckCircle2, Copy, Download, FileSpreadsheet, FileUp, Info, Loader2, RefreshCw, ShieldAlert,
 } from 'lucide-react'
 import {
   useCategories, useCategoryFields, useImportApply, useImportPreview, useImportTemplateDownload,
 } from '@/api/hooks'
 import type {
-  CategoryField, ImportApplyResult, ImportPreview, ImportPreviewRow, ImportRowError, ImportType,
+  CategoryField, ImportApplyResult, ImportPreview, ImportPreviewRow, ImportPreviewSummary, ImportRowAction,
+  ImportRowError, ImportType, ImportUnknownColumn,
 } from '@/api/types'
 import { ApiError, errorText, fieldErrorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
@@ -17,13 +18,20 @@ import { Badge, Button, Field, PageHeader, Select, TableWrap, Tabs } from '@/com
 
 /**
  * Phase 14 FE-X — Settings → Import from Excel.
+ * Phase 24 FE-24 — the ignored columns are loud, every row says what will happen to it, and the two upsert
+ * switches decide whether a row that matches a stored asset refreshes it or is refused.
  *
  * Two sheets (assets, employees), same shape: download the template for the current language, fill it,
- * upload it, look at every row, then create the valid ones. Invariants this screen keeps:
+ * upload it, look at every row, then write the valid ones. Invariants this screen keeps:
  *  - the template is a real download (`GET` → blob → object URL → `<a download>`), named by the server;
  *  - the category comes first for assets — it decides the custom columns of the template;
- *  - nothing is written by the preview: every row shows what would be created, and a row the server
- *    refused keeps its red cell naming the column and the server's own message;
+ *  - nothing is written by the preview: every row shows what would be created or updated, and a row the
+ *    server refused keeps its red cell naming the column and the server's own message;
+ *  - a column the importer did not understand is never silently dropped: the preview names it, offers the
+ *    server's "did you mean" suggestion and tells the owner exactly which header to rename in the sheet,
+ *    and lists the columns that matched nothing separately (`Rate`, `Price`);
+ *  - the switches are part of the request, so changing one re-checks the file rather than leaving a stale plan
+ *    on screen;
  *  - the chosen file lives in component state, so an error never clears the picker (check it again);
  *  - every string comes from `t()` (namespace `import`, en/tr/ar).
  */
@@ -72,6 +80,36 @@ const HEADER_ALIASES: Record<ImportType, Record<string, readonly string[]>> = {
 const normalizeHeader = (value: string) =>
   value.replace(/\*+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase()
 
+/**
+ * Clipboard with a fallback. The clinic machines reach this app over plain HTTP, where `navigator.clipboard`
+ * is absent (it needs a secure context), so a plain "copy this" button would do nothing at all there — a hidden
+ * textarea and `execCommand` cover that case. Returns whether the text actually landed on the clipboard.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fall through to the textarea below
+  }
+  try {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const copied = document.execCommand('copy')
+    area.remove()
+    return copied
+  } catch {
+    return false
+  }
+}
+
 /** Bytes → "12 KB". Digits stay Latin in every language (`fmtNum`). */
 function fmtBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '—'
@@ -91,6 +129,195 @@ function columnKeyFor(type: ImportType, header: string, fields: CategoryField[])
   return field ? `cf:${field.id}` : null
 }
 
+/** The badge a preview row carries: what the apply will do with it (Phase 24 §2). */
+const ACTION_TONE: Record<ImportRowAction, 'green' | 'blue' | 'violet' | 'red' | 'amber'> = {
+  create: 'green',
+  update: 'blue',
+  error: 'red',
+  skipped: 'amber',
+}
+
+/** A switch that reads as one: the label plus the one sentence saying what turning it on does. */
+function Switch({
+  checked, onChange, label, consequence, disabled, disabledHint,
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+  label: string
+  consequence: string
+  disabled?: boolean
+  disabledHint?: string
+}) {
+  return (
+    <div className={cn('flex items-start gap-3', disabled && 'opacity-60')}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={cn(
+          'relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+          'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600',
+          checked ? 'bg-brand-600' : 'bg-slate-300 dark:bg-slate-600',
+          disabled && 'cursor-not-allowed',
+        )}
+      >
+        <span
+          className={cn(
+            'inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform',
+            checked ? 'translate-x-[1.15rem]' : 'translate-x-0.5',
+          )}
+        />
+      </button>
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{label}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{disabled && disabledHint ? disabledHint : consequence}</p>
+      </div>
+    </div>
+  )
+}
+
+/** The "12 rows read · 12 new · 3 updated · 1 error" line above the table. */
+function CountsLine({ summary }: { summary: ImportPreviewSummary }) {
+  const { t } = useTranslation(['import'])
+  const parts: { text: string; tone: string }[] = [
+    { text: t('preview.rowsRead', { count: summary.rows }), tone: 'text-slate-600 dark:text-slate-300' },
+    { text: t('preview.willCreate', { count: summary.willCreate }), tone: 'text-emerald-700 dark:text-emerald-300' },
+    { text: t('preview.willUpdate', { count: summary.willUpdate }), tone: 'text-sky-700 dark:text-sky-300' },
+  ]
+  if (summary.willRestore > 0) parts.push({ text: t('preview.willRestore', { count: summary.willRestore }), tone: 'text-violet-700 dark:text-violet-300' })
+  if (summary.skipped > 0) parts.push({ text: t('preview.willSkip', { count: summary.skipped }), tone: 'text-amber-700 dark:text-amber-300' })
+  if (summary.errors > 0) parts.push({ text: t('preview.withErrors', { count: summary.errors }), tone: 'text-red-700 dark:text-red-300' })
+
+  return (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+      {parts.map((part, i) => (
+        <span key={part.text} className="flex items-center gap-2">
+          {i > 0 && <span aria-hidden className="text-slate-300 dark:text-slate-600">·</span>}
+          <span className={cn('font-medium', part.tone)}>{part.text}</span>
+        </span>
+      ))}
+    </p>
+  )
+}
+
+/**
+ * Phase 24 §1 — the columns the importer did not understand, loudly.
+ *
+ * There is no mapping-override parameter on the API (BE-24B), so a header the server can *almost* read gets
+ * the exact rename to make in row 1 of the sheet, one copyable sentence, and a re-check; a header that matched
+ * nothing is listed apart as "ignored" so the owner can see why that column's data never arrives.
+ */
+function IgnoredColumns({ unknown }: { unknown: ImportUnknownColumn[] }) {
+  const { t } = useTranslation(['import'])
+  /** Which instruction was acted on, and whether the clipboard took it or the sentence was selected instead. */
+  const [feedback, setFeedback] = useState<{ id: string; kind: 'ok' | 'manual' } | null>(null)
+  if (unknown.length === 0) return null
+
+  const fixable = unknown.filter((u) => u.suggestion)
+  const ignored = unknown.filter((u) => !u.suggestion)
+
+  const copy = async (id: string, text: string, sentence: HTMLElement | null) => {
+    if (await copyText(text)) {
+      setFeedback({ id, kind: 'ok' })
+      window.setTimeout(() => setFeedback((current) => (current?.id === id ? null : current)), 2000)
+      return
+    }
+    if (sentence) {
+      const range = document.createRange()
+      range.selectNodeContents(sentence)
+      const selection = window.getSelection()
+      selection?.removeAllRanges()
+      selection?.addRange(range)
+    }
+    setFeedback({ id, kind: 'manual' })
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 dark:border-amber-500/40 dark:bg-amber-500/15">
+      <p className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        {t('upload.ignored.title')}
+      </p>
+
+      {fixable.length > 0 && (
+        <div className="mt-2 space-y-2">
+          <p className="text-xs font-medium uppercase tracking-wide text-amber-800 dark:text-amber-300">
+            {t('upload.ignored.renameTitle')}
+          </p>
+          {fixable.map((column) => {
+            const instruction = t('upload.ignored.renameInstruction', {
+              header: column.header,
+              suggestion: column.suggestion ?? '',
+            })
+            return (
+              <div
+                key={column.header}
+                className="rounded-md bg-white/70 px-2.5 py-2 dark:bg-slate-900/40"
+              >
+                <p className="flex flex-wrap items-center gap-1.5 text-xs text-amber-900 dark:text-amber-200">
+                  <span dir="auto" className="font-semibold">{column.header}</span>
+                  <span aria-hidden className="text-amber-700 dark:text-amber-400">→</span>
+                  <span dir="auto">{t('upload.ignored.didYouMean')}</span>
+                  <span dir="auto" className="font-semibold">{column.suggestion}</span>
+                  <span aria-hidden className="text-amber-700 dark:text-amber-400">?</span>
+                </p>
+                <div className="mt-1 flex flex-wrap items-start gap-2">
+                  <p
+                    data-instruction
+                    dir="auto"
+                    className="min-w-0 flex-1 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90"
+                  >
+                    {instruction}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      // The sentence is in the same block; on a refused clipboard it gets selected so the
+                      // owner can press Ctrl+C straight away instead of fighting a button that did nothing.
+                      const sentence = event.currentTarget.parentElement?.querySelector('[data-instruction]') as HTMLElement | null
+                      void copy(column.header, instruction, sentence)
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 dark:text-amber-200 dark:hover:bg-amber-500/20"
+                  >
+                    {feedback?.id === column.header && feedback.kind === 'ok'
+                      ? <><Check className="h-3.5 w-3.5" /> {t('upload.ignored.copied')}</>
+                      : feedback?.id === column.header && feedback.kind === 'manual'
+                        ? <><AlertTriangle className="h-3.5 w-3.5" /> {t('upload.ignored.selectManually')}</>
+                        : <><Copy className="h-3.5 w-3.5" /> {t('upload.ignored.copyInstruction')}</>}
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {ignored.length > 0 && (
+        <div className="mt-2 space-y-1.5">
+          <p className="text-xs font-medium uppercase tracking-wide text-amber-800 dark:text-amber-300">
+            {t('upload.ignored.nothingTitle')}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {ignored.map((column) => (
+              <span
+                key={column.header}
+                dir="auto"
+                className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-inset ring-amber-300 dark:bg-slate-900/40 dark:text-slate-200 dark:ring-amber-500/40"
+              >
+                {column.header}
+              </span>
+            ))}
+          </div>
+          <p className="text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90">{t('upload.ignored.nothingHint')}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface GroupedErrors {
   byKey: Map<string, ImportRowError[]>
   other: ImportRowError[]
@@ -98,7 +325,8 @@ interface GroupedErrors {
 
 /**
  * The preview table: row number, the parsed values, and — for a row the server refused — a red cell on
- * the offending column carrying the server's message as-is.
+ * the offending column carrying the server's message as-is. The last cell is what the apply would do with
+ * the row: create, update (naming the asset it matched and how), update-and-restore, skipped or error.
  */
 function PreviewTable({ type, preview, fields }: { type: ImportType; preview: ImportPreview; fields: CategoryField[] }) {
   const { t } = useTranslation(['import', 'common'])
@@ -141,6 +369,11 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
     const custom = row.values.customFields
     if (!field || !custom || typeof custom !== 'object') return undefined
     return (custom as Record<string, unknown>)[field.key]
+  }
+
+  const actionLabel = (row: ImportPreviewRow): string => {
+    if (row.action === 'update') return row.restore ? t('preview.updateRestore') : t('preview.update')
+    return t(`preview.${row.action}`)
   }
 
   return (
@@ -187,10 +420,21 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
                   ))}
                 </td>
               )}
-              <td className="td whitespace-nowrap align-top">
-                <Badge tone={row.action === 'create' ? 'green' : 'red'}>
-                  {row.action === 'create' ? t('preview.create') : t('preview.error')}
-                </Badge>
+              <td className="td align-top">
+                <div className="flex flex-col items-start gap-1">
+                  <Badge tone={ACTION_TONE[row.action]}>{actionLabel(row)}</Badge>
+                  {row.action === 'update' && row.asset && (
+                    <span className="text-xs text-slate-500" dir="ltr">{row.asset.code}</span>
+                  )}
+                  {row.action === 'update' && row.matchedBy && (
+                    <span className="text-[11px] text-slate-400">
+                      {t('preview.matchedBy', { by: t(`preview.by.${row.matchedBy}`) })}
+                    </span>
+                  )}
+                  {row.action === 'skipped' && row.reason && (
+                    <span className="max-w-[14rem] text-xs text-amber-700 dark:text-amber-300" dir="auto">{row.reason}</span>
+                  )}
+                </div>
               </td>
             </tr>
           )
@@ -200,7 +444,7 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
   )
 }
 
-/** One sheet: template → upload → preview → import → result. */
+/** One sheet: template → upload → switches → preview → import → result. */
 function ImportSection({ type }: { type: ImportType }) {
   const { t, i18n } = useTranslation(['import', 'common'])
   const isAssets = type === 'assets'
@@ -220,6 +464,10 @@ function ImportSection({ type }: { type: ImportType }) {
   const [fileError, setFileError] = useState<string | null>(null)
   const [templateError, setTemplateError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** Phase 24 §2 — the two switches: refresh what exists (on), and bring archived matches back (off). */
+  const [matchExisting, setMatchExisting] = useState(true)
+  const [restoreArchived, setRestoreArchived] = useState(false)
+  const [copiedResult, setCopiedResult] = useState(false)
 
   // The column set follows the FILE (the category it was checked against), not the picker below.
   const previewFields = useCategoryFields(isAssets ? preview?.category?.id : undefined)
@@ -282,13 +530,25 @@ function ImportSection({ type }: { type: ImportType }) {
     }
   }
 
-  const runPreview = async () => {
+  /**
+   * Reads the sheet with the current switches. `overrides` exists because a switch must take effect at once:
+   * `setState` has not flushed when the re-check fires, so the caller passes the value it just chose.
+   */
+  const runPreview = async (overrides?: { matchExisting?: boolean; restoreArchived?: boolean }) => {
     setError(null)
     setFileError(null)
     if (!file) { setFileError(t('upload.errorNoFile')); return }
     if (isAssets && !categoryId) { setError(t('template.categoryRequired')); return }
+    const useMatch = overrides?.matchExisting ?? matchExisting
+    const useRestore = overrides?.restoreArchived ?? restoreArchived
     try {
-      const next = await previewMutation.mutateAsync({ file, type, categoryId: isAssets ? categoryId : undefined })
+      const next = await previewMutation.mutateAsync({
+        file,
+        type,
+        categoryId: isAssets ? categoryId : undefined,
+        matchExisting: useMatch ? 'update' : 'reject',
+        restoreArchived: isAssets && useMatch ? useRestore : false,
+      })
       setPreview(next)
       setConfirming(false)
       setApplied(null)
@@ -299,6 +559,23 @@ function ImportSection({ type }: { type: ImportType }) {
     }
   }
 
+  /** Switching re-checks the file: the counts and the badges depend on it, so a stale plan may never be applied. */
+  const changeMatchExisting = (next: boolean) => {
+    setMatchExisting(next)
+    if (!next) setRestoreArchived(false)
+    setConfirming(false)
+    setError(null)
+    if (file && preview) void runPreview({ matchExisting: next, restoreArchived: next ? restoreArchived : false })
+    else if (preview) setPreview(null)
+  }
+
+  const changeRestoreArchived = (next: boolean) => {
+    setRestoreArchived(next)
+    setConfirming(false)
+    setError(null)
+    if (file && preview) void runPreview({ restoreArchived: next, matchExisting })
+  }
+
   const runApply = async () => {
     if (!file) return
     setError(null)
@@ -307,10 +584,13 @@ function ImportSection({ type }: { type: ImportType }) {
         file,
         type,
         categoryId: preview?.category?.id ?? (isAssets ? categoryId : undefined),
+        matchExisting: matchExisting ? 'update' : 'reject',
+        restoreArchived: isAssets && matchExisting ? restoreArchived : false,
       })
       setApplied({ result, name: file.name, at: new Date().toISOString() })
       setPreview(null)
       setConfirming(false)
+      setCopiedResult(false)
     } catch (err) {
       // Keep file + preview on screen so the owner can retry without picking the file again.
       setConfirming(false)
@@ -325,14 +605,80 @@ function ImportSection({ type }: { type: ImportType }) {
     setConfirming(false)
     setError(null)
     setFileError(null)
+    setCopiedResult(false)
     if (fileInput.current) fileInput.current.value = ''
+  }
+
+  /** The result's error rows as plain text: what gets copied or downloaded when the owner reports a file. */
+  const resultText = (result: ImportApplyResult, name: string): string => {
+    const lines = [
+      `${t('result.title')} — ${name}`,
+      `${t('result.created')}: ${result.created} · ${t('result.updated')}: ${result.updated} · ${t('result.restored')}: ${result.restored} · ${t('result.errors')}: ${result.errors.length}`,
+      '',
+    ]
+    if (result.errors.length > 0) {
+      lines.push([t('preview.row'), t('result.column'), t('result.message')].join(' | '))
+      for (const rowError of result.errors) {
+        for (const e of rowError.errors) lines.push([rowError.row, e.column, errorText(e, t)].join(' | '))
+      }
+      lines.push('')
+    }
+    if (result.skipped.length > 0) {
+      lines.push(t('result.skippedTitle'))
+      for (const row of result.skipped) lines.push([row.row, row.reason].join(' | '))
+    }
+    return lines.join('\n')
+  }
+
+  const copyResult = async () => {
+    if (!applied) return
+    if (!(await copyText(resultText(applied.result, applied.name)))) return
+    setCopiedResult(true)
+    window.setTimeout(() => setCopiedResult(false), 2000)
+  }
+
+  const downloadResult = () => {
+    if (!applied) return
+    const blob = new Blob([resultText(applied.result, applied.name)], { type: 'text/plain;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${applied.name.replace(/\.xlsx$/i, '')}-import-errors.txt`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  /** The confirm block's bullet list: exactly the rows that will land, by class. */
+  const wouldDo = (summary: ImportPreviewSummary): string[] => {
+    const lines: string[] = []
+    if (summary.willCreate > 0) lines.push(t('preview.willCreate', { count: summary.willCreate }))
+    if (summary.willUpdate > 0) lines.push(t('preview.willUpdate', { count: summary.willUpdate }))
+    if (summary.willRestore > 0) lines.push(t('preview.willRestore', { count: summary.willRestore }))
+    if (summary.skipped > 0) lines.push(t('preview.willSkip', { count: summary.skipped }))
+    if (summary.errors > 0) lines.push(t('preview.withErrors', { count: summary.errors }))
+    return lines
   }
 
   const busyDownload = templateDownload.isPending
   const busyPreview = previewMutation.isPending
   const busyApply = applyMutation.isPending
   const willCreate = preview?.summary.willCreate ?? 0
+  const willUpdate = preview?.summary.willUpdate ?? 0
+  const willWrite = willCreate + willUpdate
   const listPath = isAssets ? '/assets' : '/employees'
+  const resultStats = applied
+    ? ([
+      { key: 'result.created', value: applied.result.created, tone: 'text-emerald-700 dark:text-emerald-300' },
+      { key: 'result.updated', value: applied.result.updated, tone: 'text-sky-700 dark:text-sky-300' },
+      { key: 'result.restored', value: applied.result.restored, tone: 'text-violet-700 dark:text-violet-300', hint: 'result.restoredHint' },
+      { key: 'result.errors', value: applied.result.errors.length, tone: 'text-red-700 dark:text-red-300' },
+      ...(applied.result.skipped.length > 0
+        ? [{ key: 'result.skipped', value: applied.result.skipped.length, tone: 'text-amber-700 dark:text-amber-300' }]
+        : []),
+    ] as { key: string; value: number; tone: string; hint?: string }[])
+    : []
 
   return (
     <>
@@ -439,7 +785,7 @@ function ImportSection({ type }: { type: ImportType }) {
         </div>
       </section>
 
-      {/* ── 2. Upload + preview + import, or the result ──────────────────── */}
+      {/* ── 2. Upload + switches + preview + import, or the result ───────── */}
       <section className="card">
         <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
@@ -459,48 +805,75 @@ function ImportSection({ type }: { type: ImportType }) {
 
         {applied ? (
           <div className="space-y-4 px-5 py-4">
-            <div className="grid grid-cols-3 gap-2">
-              {([
-                ['result.created', applied.result.created, 'text-emerald-700 dark:text-emerald-300'],
-                ['result.skipped', applied.result.skipped, 'text-slate-700'],
-                ['result.errors', applied.result.errors.length, 'text-red-700 dark:text-red-300'],
-              ] as const).map(([key, value, tone]) => (
-                <div key={key} className="rounded-lg border border-slate-200 px-3 py-2">
-                  <p className={cn('text-lg font-semibold', tone)}>{fmtNum(value)}</p>
-                  <p className="text-xs text-slate-500">{t(key)}</p>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {resultStats.map((stat) => (
+                <div key={stat.key} className="rounded-lg border border-slate-200 px-3 py-2">
+                  <p className={cn('text-lg font-semibold', stat.tone)}>{fmtNum(stat.value)}</p>
+                  <p className="text-xs text-slate-500">{t(stat.key)}</p>
+                  {stat.hint && <p className="mt-0.5 text-[11px] leading-tight text-slate-400">{t(stat.hint)}</p>}
                 </div>
               ))}
             </div>
 
-            {applied.result.errors.length === 0 ? (
+            {applied.result.errors.length === 0 && applied.result.skipped.length === 0 ? (
               <p className="flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" /> {t('result.allGood')}
               </p>
             ) : (
-              <div>
-                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('result.errorsTitle')}</p>
-                <TableWrap>
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <th className="th">{t('preview.row')}</th>
-                      <th className="th">{t('result.column')}</th>
-                      <th className="th">{t('result.message')}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {applied.result.errors.map((rowError) => (
-                      <tr key={rowError.row}>
-                        <td className="td text-xs font-semibold text-slate-500" dir="ltr">{fmtNum(rowError.row)}</td>
-                        <td className="td text-sm text-slate-800">
-                          {rowError.errors.map((e) => <div key={e.column} dir="auto">{e.column}</div>)}
-                        </td>
-                        <td className="td text-xs text-red-700 dark:text-red-300">
-                          {rowError.errors.map((e) => <div key={`${e.column}:${e.message}`}>{errorText(e, t)}</div>)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </TableWrap>
+              <div className="space-y-3">
+                {applied.result.errors.length > 0 && (
+                  <div>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t('result.errorsTitle')}</p>
+                      <div className="flex items-center gap-1">
+                        <Button variant="secondary" onClick={copyResult}>
+                          {copiedResult
+                            ? <><Check className="h-3.5 w-3.5" /> {t('result.copied')}</>
+                            : <><Copy className="h-3.5 w-3.5" /> {t('result.copy')}</>}
+                        </Button>
+                        <Button variant="secondary" onClick={downloadResult}>
+                          <Download className="h-3.5 w-3.5" /> {t('result.download')}
+                        </Button>
+                      </div>
+                    </div>
+                    <TableWrap>
+                      <thead className="bg-slate-50">
+                        <tr>
+                          <th className="th">{t('preview.row')}</th>
+                          <th className="th">{t('result.column')}</th>
+                          <th className="th">{t('result.message')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {applied.result.errors.map((rowError) => (
+                          <tr key={rowError.row}>
+                            <td className="td text-xs font-semibold text-slate-500" dir="ltr">{fmtNum(rowError.row)}</td>
+                            <td className="td text-sm text-slate-800">
+                              {rowError.errors.map((e, i) => <div key={`${e.column}:${i}`} dir="auto">{e.column}</div>)}
+                            </td>
+                            <td className="td text-xs text-red-700 dark:text-red-300">
+                              {rowError.errors.map((e, i) => <div key={`${e.column}:${e.message}:${i}`}>{errorText(e, t)}</div>)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </TableWrap>
+                  </div>
+                )}
+
+                {applied.result.skipped.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('result.skippedTitle')}</p>
+                    <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
+                      {applied.result.skipped.map((row) => (
+                        <li key={row.row} className="flex gap-2">
+                          <span className="shrink-0 font-semibold" dir="ltr">{fmtNum(row.row)}</span>
+                          <span className="min-w-0" dir="auto">{row.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
@@ -541,8 +914,32 @@ function ImportSection({ type }: { type: ImportType }) {
               </Field>
             </div>
 
+            {/* Phase 24 §2 — what a row that matches a stored asset does. Employees are create-only. */}
+            {isAssets && (
+              <div className="border-t border-slate-200 px-5 py-4">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('upload.settings.title')}</p>
+                <div className="space-y-3">
+                  <Switch
+                    checked={matchExisting}
+                    onChange={changeMatchExisting}
+                    label={t('upload.settings.updateLabel')}
+                    consequence={matchExisting ? t('upload.settings.updateOn') : t('upload.settings.updateOff')}
+                    disabled={busyPreview || busyApply}
+                  />
+                  <Switch
+                    checked={restoreArchived}
+                    onChange={changeRestoreArchived}
+                    label={t('upload.settings.restoreLabel')}
+                    consequence={restoreArchived ? t('upload.settings.restoreOn') : t('upload.settings.restoreOff')}
+                    disabled={!matchExisting || busyPreview || busyApply}
+                    disabledHint={t('upload.settings.restoreDisabled')}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 px-5 py-4">
-              <Button onClick={runPreview} loading={busyPreview} disabled={busyPreview || busyApply}>
+              <Button onClick={() => void runPreview()} loading={busyPreview} disabled={busyPreview || busyApply}>
                 <FileSpreadsheet className="h-4 w-4" /> {t('upload.check')}
               </Button>
               {busyPreview && (
@@ -561,27 +958,18 @@ function ImportSection({ type }: { type: ImportType }) {
               <div className="border-t border-slate-200 px-5 py-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={preview.summary.errors > 0 ? 'amber' : 'green'}>
-                    {/* Three plural segments: a sheet of one row must read "1 row read", not "1 rows read". */}
-                    {t('preview.rowsRead', { count: preview.summary.rows })} ·{' '}
-                    {t('preview.willCreate', { count: preview.summary.willCreate })} ·{' '}
-                    {t('preview.withErrors', { count: preview.summary.errors })}
+                    {preview.category?.name ?? t(`result.${type}`)}
                   </Badge>
-                  {preview.category && (
-                    <Badge tone="slate">{preview.category.name}</Badge>
-                  )}
                   <span className="text-xs text-slate-500" dir="ltr">
                     {preview.fileName} · {fmtBytes(preview.sizeBytes)}
                   </span>
                 </div>
 
-                {preview.columns.unknown.length > 0 && (
-                  <p className="mt-2 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/15 dark:text-amber-200">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span dir="auto">
-                      {t('upload.unknownHeaders', { columns: preview.columns.unknown.join(', ') })}
-                    </span>
-                  </p>
-                )}
+                <div className="mt-2">
+                  <CountsLine summary={preview.summary} />
+                </div>
+
+                <IgnoredColumns unknown={preview.columns.unknown} />
 
                 <div className="mt-3">
                   {preview.rows.length === 0 ? (
@@ -594,10 +982,11 @@ function ImportSection({ type }: { type: ImportType }) {
                 <div className="mt-4 border-t border-slate-200 pt-4">
                   {confirming ? (
                     <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 dark:border-amber-500/40 dark:bg-amber-500/15">
-                      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                        {t('preview.confirmTitle', { count: willCreate })}
-                      </p>
-                      <p className="mt-1 text-sm text-amber-900/90 dark:text-amber-200">{t('preview.confirmBody', { count: willCreate })}</p>
+                      <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">{t('preview.confirmTitle')}</p>
+                      <ul className="mt-2 space-y-0.5 text-sm text-amber-900/90 dark:text-amber-200">
+                        {wouldDo(preview.summary).map((line) => <li key={line}>• {line}</li>)}
+                      </ul>
+                      <p className="mt-2 text-xs text-amber-900/80 dark:text-amber-200/80">{t('preview.confirmFooter')}</p>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <Button onClick={runApply} loading={busyApply} disabled={busyApply}>
                           {t('preview.confirmYes')}
@@ -616,11 +1005,11 @@ function ImportSection({ type }: { type: ImportType }) {
                     <div className="flex flex-wrap items-center gap-3">
                       <Button
                         onClick={() => setConfirming(true)}
-                        disabled={busyPreview || busyApply || willCreate === 0}
+                        disabled={busyPreview || busyApply || willWrite === 0}
                       >
-                        <FileUp className="h-4 w-4" /> {t('preview.import', { count: willCreate })}
+                        <FileUp className="h-4 w-4" /> {t('preview.import')}
                       </Button>
-                      {willCreate === 0 && preview.rows.length > 0 && (
+                      {willWrite === 0 && preview.rows.length > 0 && (
                         <span className="text-xs text-slate-500">{t('preview.nothingToImport')}</span>
                       )}
                     </div>

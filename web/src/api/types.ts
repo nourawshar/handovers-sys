@@ -937,10 +937,19 @@ export interface BackupApplyResult {
 /** The two sheets this phase imports. Assets need a category; employees do not. */
 export type ImportType = 'assets' | 'employees'
 
-/** The headers the server recognised in row 1, and the ones it did not (reported, never ignored). */
+/**
+ * The headers the server recognised in row 1, and the ones it did not. Phase 24 §1: an unknown header comes
+ * back as `{ header, suggestion }` — `suggestion` is the nearest known header of that sheet (`Note` → `Notes`)
+ * or `null` when the column matched nothing and is simply ignored (`Rate`, `Price`).
+ */
+export interface ImportUnknownColumn {
+  header: string
+  suggestion: string | null
+}
+
 export interface ImportColumnReport {
   matched: string[]
-  unknown: string[]
+  unknown: ImportUnknownColumn[]
 }
 
 /** One problem in one row: `column` is the header text exactly as it appears in the sheet. */
@@ -949,7 +958,20 @@ export interface ImportRowError {
   message: string
 }
 
-export type ImportRowAction = 'create' | 'error'
+/**
+ * Phase 24 §2 — what the apply would do with one row: `create` (nothing matched), `update` (matched an existing
+ * asset), `error` (an invalid cell), `skipped` (the row repeats a code/serial/IMEI an earlier row already claimed).
+ */
+export type ImportRowAction = 'create' | 'update' | 'error' | 'skipped'
+
+/** The stored asset an `update` row matched, as the preview shows it. */
+export interface ImportMatchedAsset {
+  id: string
+  code: string
+  name: string
+  status: string
+  condition: string | null
+}
 
 /**
  * One preview row. `values` holds the parsed record (assets: name/serialNumber/imei/condition/quantity/
@@ -961,12 +983,24 @@ export interface ImportPreviewRow {
   action: ImportRowAction
   values: Record<string, unknown>
   errors: ImportRowError[]
+  /** `skipped` only: the server's sentence naming the earlier row of the same file. */
+  reason?: string
+  /** `update` only: the asset this row matched, how, which cells change, and whether it comes out of the archive. */
+  asset?: ImportMatchedAsset
+  matchedBy?: 'code' | 'serialNumber' | 'imei'
+  restore?: boolean
+  fields?: string[]
 }
 
 export interface ImportPreviewSummary {
   rows: number
   willCreate: number
+  willUpdate: number
+  /** The part of `willUpdate` that brings a DISPOSED asset back to AVAILABLE. */
+  willRestore: number
   errors: number
+  /** Rows that repeat a record an earlier row of the same file already claims. */
+  skipped: number
 }
 
 /** The category a sheet was checked against (null for the generic asset template / employees). */
@@ -994,11 +1028,22 @@ export interface ImportApplyRowError {
   errors: ImportRowError[]
 }
 
-/** Answer of `POST /import/apply` — valid rows only, in one transaction, never an update. */
+/** A row that repeats a record an earlier row of the same file already claims — reported, not written. */
+export interface ImportApplySkippedRow {
+  row: number
+  reason: string
+}
+
+/**
+ * Answer of `POST /import/apply` — in one transaction. `updated` includes the `restored` subset (a restored
+ * asset is an updated asset that also came back from DISPOSED to AVAILABLE). Employees stay create-only.
+ */
 export interface ImportApplyResult {
   created: number
-  skipped: number
+  updated: number
+  restored: number
   errors: ImportApplyRowError[]
+  skipped: ImportApplySkippedRow[]
 }
 
 /* ---------- Phase 15 FE-A: bulk edit of assets (PATCH /assets/bulk) ---------- */

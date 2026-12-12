@@ -1284,31 +1284,51 @@ export function useImportTemplateDownload() {
   return useMutation({ mutationFn: downloadImportTemplate })
 }
 
-/** multipart body for the two import endpoints — text fields first so multer has them before the file. */
-function importForm(file: File, type: ImportType, categoryId?: string): FormData {
+/**
+ * multipart body for the two import endpoints — text fields first so multer has them before the file.
+ * Phase 24 §2: `matchExisting` (`update` by default, `reject` for the phase-14 refusal) and `restoreArchived`
+ * (off by default) decide what happens to a row whose asset already exists; the server zod-parses both.
+ */
+function importForm(
+  file: File,
+  type: ImportType,
+  categoryId?: string,
+  opts?: { matchExisting?: 'update' | 'reject'; restoreArchived?: boolean },
+): FormData {
   const form = new FormData()
   form.append('type', type)
   if (categoryId) form.append('categoryId', categoryId)
+  form.append('matchExisting', opts?.matchExisting ?? 'update')
+  form.append('restoreArchived', opts?.restoreArchived ? 'true' : 'false')
   form.append('file', file)
   return form
+}
+
+/** What both import mutations accept: the file, the sheet, and Phase 24's two upsert switches. */
+export interface ImportUploadArgs {
+  file: File
+  type: ImportType
+  categoryId?: string
+  matchExisting?: 'update' | 'reject'
+  restoreArchived?: boolean
 }
 
 /** `POST /import/preview` — parse + validate every row, writes nothing. */
 export function useImportPreview() {
   return useMutation({
-    mutationFn: async ({ file, type, categoryId }: { file: File; type: ImportType; categoryId?: string }): Promise<ImportPreview> =>
-      unwrap(await api.upload<R>('/import/preview', importForm(file, type, categoryId))) as ImportPreview,
+    mutationFn: async ({ file, type, categoryId, matchExisting, restoreArchived }: ImportUploadArgs): Promise<ImportPreview> =>
+      unwrap(await api.upload<R>('/import/preview', importForm(file, type, categoryId, { matchExisting, restoreArchived }))) as ImportPreview,
   })
 }
 
-/** `POST /import/apply` — create the valid rows only (one transaction, never an update). */
+/** `POST /import/apply` — one transaction: creates the new rows, updates the matched ones, never deletes. */
 export function useImportApply() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ file, type, categoryId }: { file: File; type: ImportType; categoryId?: string }): Promise<ImportApplyResult> =>
-      unwrap(await api.upload<R>('/import/apply', importForm(file, type, categoryId))) as ImportApplyResult,
+    mutationFn: async ({ file, type, categoryId, matchExisting, restoreArchived }: ImportUploadArgs): Promise<ImportApplyResult> =>
+      unwrap(await api.upload<R>('/import/apply', importForm(file, type, categoryId, { matchExisting, restoreArchived }))) as ImportApplyResult,
     onSuccess: (_result, { type }) => {
-      // The new records belong to one list (and to the reports/dashboard counts).
+      // The records belong to one list (and to the reports/dashboard counts).
       qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : 'employees'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
     },
