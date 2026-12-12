@@ -4,9 +4,9 @@
  * Phase 24 — card BE-24B: the import is an upsert (docs/PHASE_24_IMPORT_COLUMNS.md §2).
  *
  *   GET  /import/template?type=assets|employees&categoryId=&lang=en|tr|ar   → .xlsx download
- *   POST /import/preview   multipart: file, type, categoryId?, matchExisting?, restoreArchived?
+ *   POST /import/preview   multipart: file, type, categoryId?, matchExisting?, restoreArchived?, matchByName?
  *                                                                          → per-row create/update/error/skipped
- *   POST /import/apply     multipart: (same fields)                         → { created, updated, restored, skipped, errors }
+ *   POST /import/apply     multipart: (same fields)                         → { created, updated, restored, skipped, errors, warnings }
  *
  * All four are ADMIN only: an import writes whole records (the spec header of Phase 14).
  */
@@ -49,15 +49,17 @@ const optionalUuid = z.preprocess((v) => (v === '' || v === null ? undefined : v
 const matchExisting = z.enum(['update', 'reject']).default('update');
 
 /** multipart sends "true"/"false" text; anything but an explicit yes is off (the default is off). */
-const restoreArchived = z.preprocess(
-  (v) =>
-    v === undefined || v === null || v === ''
-      ? false
-      : typeof v === 'boolean'
-        ? v
-        : ['true', '1', 'yes', 'on'].includes(String(v).trim().toLowerCase()),
-  z.boolean(),
-);
+const flag = (v) =>
+  v === undefined || v === null || v === ''
+    ? false
+    : typeof v === 'boolean'
+      ? v
+      : ['true', '1', 'yes', 'on'].includes(String(v).trim().toLowerCase());
+
+const restoreArchived = z.preprocess(flag, z.boolean());
+
+/** Phase 24 §4 — the opt-in name pass for rows without a match key: on only when the client asks for it. */
+const matchByName = z.preprocess(flag, z.boolean());
 
 const templateQuery = z.object({
   type: z.enum(['assets', 'employees']),
@@ -70,6 +72,7 @@ const uploadBody = z.object({
   categoryId: optionalUuid,
   matchExisting,
   restoreArchived,
+  matchByName,
 });
 
 router.get(
@@ -99,6 +102,7 @@ router.post(
       buffer: req.file.buffer,
       matchExisting: req.body.matchExisting,
       restoreArchived: req.body.restoreArchived,
+      matchByName: req.body.matchByName,
     });
     res.json({ data: { ...data, fileName: req.file.originalname, sizeBytes: req.file.size } });
   }),
@@ -117,6 +121,7 @@ router.post(
       buffer: req.file.buffer,
       matchExisting: req.body.matchExisting,
       restoreArchived: req.body.restoreArchived,
+      matchByName: req.body.matchByName,
       actor: { id: req.user?.id ?? null, ip: req.ip },
     });
     await audit(req, 'import.apply', 'Import', null, {
@@ -130,6 +135,7 @@ router.post(
       errors: result.errors.length,
       matchExisting: req.body.matchExisting,
       restoreArchived: req.body.restoreArchived,
+      matchByName: req.body.matchByName,
     });
     res.json({ data: result });
   }),

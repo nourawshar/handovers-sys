@@ -181,6 +181,12 @@ const ERROR_MESSAGES = Object.freeze({
   importStatusInvalid: 'Status must be one of: {options} (INACTIVE is accepted as LEFT)',
   importEmployeeDuplicateInFile: 'This employee ({name}) already appears on row {row}',
   importEmployeeExists: 'An employee with this name already exists in {department}',
+
+  /* ───────────── Excel import — a row that cannot be matched (Phase 24 §4) ───────────── */
+  // Warnings, not errors: the row is still imported (the asset must not be lost), but the preview says what a
+  // second import of the same sheet will do. They travel on the row's `warnings` channel, keyed like the errors.
+  importRowNoKey: 'no serial or IMEI — this row cannot be matched, so importing it again creates a duplicate',
+  importNameAmbiguous: 'several assets share this name — add a serial number or IMEI to say which one',
 });
 
 /**

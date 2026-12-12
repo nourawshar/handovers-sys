@@ -28,6 +28,15 @@
  * category (the same phone-like rule the asset form uses) and they write `phoneDetail`, never a custom field; on any
  * other category the header is reported as an ignored column instead of writing a phone detail onto a monitor. An
  * update refreshes them like any other cell and still never rewrites the IMEI.
+ *
+ * Phase 24 §4 (card BE-24D): a row with NO Code, NO serial number and NO IMEI has nothing to be matched by, so a
+ * second import of the same sheet silently creates it again. It is still a `create` — refusing it would lose the
+ * asset — but the preview marks the row `noKey: true`, carries the `importRowNoKey` warning ("no serial or IMEI —
+ * this row cannot be matched, so importing it again creates a duplicate") and the summary counts them in
+ * `withoutKey`. The opt-in `matchByName: true` (default OFF) adds a second pass: exactly ONE asset of the sheet's
+ * category with the same normalised name AND the same room is the row's target (`matchedBy: 'name'`); two or more
+ * candidates are never guessed (the row stays a create and says "several assets share this name"). A row that HAS a
+ * key never reaches that pass — the key always wins.
  */
 const ExcelJS = require('exceljs');
 const prisma = require('../db');
@@ -427,6 +436,12 @@ const norm = (v) =>
  * `serial_number` matches the label "Serial number". Cell values keep using `norm()` — this is headers only.
  */
 const normHeader = (v) => norm(String(v ?? '').replace(/_/g, ' '));
+
+/**
+ * A row-level warning entry (Phase 24 §4): a registry key plus its English text and params, the same identity an
+ * error carries, so a client can translate it. There is no column to point at, so `column` is null.
+ */
+const rowWarning = (key, params) => ({ column: null, message: errorText(key, params), key, params: params ?? {} });
 
 /**
  * Does this category carry a phone detail? There is no phone flag in the schema, so the rule follows the asset
@@ -930,12 +945,20 @@ async function loadContext({ type, categoryId }) {
   ctx.matchScope = new Set([categoryId, ...children.map((c) => c.id)]);
   ctx.assetByCode = new Map(assets.map((a) => [a.code, a])); // the unique index is global, so this map is too
   ctx.assetsBySerial = new Map(); // scope only: a serial number is not unique in the database
+  ctx.assetsByName = new Map(); // scope only, for the opt-in matchByName pass: normalized name → assets
   for (const a of assets) {
-    if (!a.serialNumber || !ctx.matchScope.has(a.categoryId)) continue;
-    const key = norm(a.serialNumber);
-    const list = ctx.assetsBySerial.get(key);
-    if (list) list.push(a);
-    else ctx.assetsBySerial.set(key, [a]);
+    if (!ctx.matchScope.has(a.categoryId)) continue;
+    if (a.serialNumber) {
+      const key = norm(a.serialNumber);
+      const list = ctx.assetsBySerial.get(key);
+      if (list) list.push(a);
+      else ctx.assetsBySerial.set(key, [a]);
+    }
+    // Phase 24 §4: the name index only feeds the opt-in second pass; a row with a key never consults it.
+    const nameKey = norm(a.name);
+    const named = ctx.assetsByName.get(nameKey);
+    if (named) named.push(a);
+    else ctx.assetsByName.set(nameKey, [a]);
   }
   ctx.imeiOwners = new Map(phones.map((p) => [p.imei, p.asset])); // imei is unique in the database
   // Which matched assets already own a phone detail: their colour/model/make/storage are UPDATEd, never a second
@@ -978,17 +1001,21 @@ function prepareFieldValue(field, text) {
  *               first row is applied and this one is reported as skipped, not refused;
  *   `match`     the existing asset this row updates — `code` → `serialNumber` → `imei`, in that order. An
  *               explicit Code column is authoritative: when it is present the row never falls through to the
- *               serial. A matched DISPOSED asset is still a match (restored only with `restoreArchived`);
+ *               serial. A matched DISPOSED asset is still a match (restored only with `restoreArchived`). With the
+ *               opt-in `matchByName` a row that has NO key at all may match by name + room instead;
+ *   `noKey`     this row carries no Code, no serial and no IMEI, so a second import cannot find it again — the
+ *               preview flags it (Phase 24 §4);
  *   `restore`   this row brings a matched archived asset back to AVAILABLE;
  *   `archive`   the sheet's Condition says DISPOSED on a live asset — the archive button's rule applies.
  */
 function validateAssetRow(cells, ctx, rowNumber, opts) {
-  const { matchExisting, restoreArchived } = opts;
+  const { matchExisting, restoreArchived, matchByName } = opts;
   const errors = [];
   const warnings = [];
   const values = {};
   const custom = {};
   const filled = {};
+  let noKey = false;
   let skip = null;
   let match = null;
   let matchedBy = null;
@@ -1159,6 +1186,24 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
     values.roomId = null;
   }
 
+  // Phase 24 §4 (card BE-24D): does this row carry anything an existing asset can be matched by? No Code, no serial
+  // number and no IMEI means a second import of the same sheet cannot find this row again and would silently create a
+  // duplicate. The row is flagged, never refused — refusing it would lose the asset.
+  noKey = !codeGiven && !serialNumber && !imeiText;
+  if (noKey && matchByName && matchExisting !== 'reject' && values.name) {
+    // The opt-in second pass (default OFF): exactly ONE asset of the sheet's category whose normalized name AND room
+    // equal this row's is the asset it refreshes. Two candidates are never guessed — the row stays a create and says
+    // why. A row WITH a key never reaches this branch: the key always wins. `reject` turns the pass off too — it
+    // promises never to touch an existing asset, and this pass exists to find one.
+    const candidates = (ctx.assetsByName.get(norm(values.name)) ?? []).filter(
+      (a) => (a.roomId ?? null) === (values.roomId ?? null),
+    );
+    if (candidates.length === 1) {
+      match = candidates[0];
+      matchedBy = 'name';
+    } else if (candidates.length > 1) warnings.push(rowWarning(K.importNameAmbiguous, { count: candidates.length }));
+  }
+
   const notes = text('notes');
   if (notes.length > 5000) err('notes', K.importNotesTooLong);
   else {
@@ -1192,7 +1237,7 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
   // still says DISPOSED is not asking for a restore — it keeps the asset archived.
   const restore = !!(match && restoreArchived && match.status === 'DISPOSED' && !(filled.condition && values.condition === 'DISPOSED'));
 
-  return { values, errors, warnings, filled, skip, match, matchedBy, restore, archive };
+  return { values, errors, warnings, filled, skip, match, matchedBy, noKey, restore, archive };
 }
 
 function validateEmployeeRow(cells, ctx, rowNumber) {
@@ -1308,6 +1353,7 @@ function updatePlan(ctx, row) {
 function publicRow(r) {
   const out = { row: r.row, action: r.action, values: r.values, errors: r.errors };
   if (r.warnings?.length) out.warnings = r.warnings;
+  if (r.noKey) out.noKey = true;
   if (r.action === 'skipped') out.reason = r.reason;
   if (r.action === 'update') {
     out.asset = r.asset;
@@ -1319,10 +1365,12 @@ function publicRow(r) {
 }
 
 /** Parse + validate the whole sheet and classify every row. Shared by the preview and the apply so both agree. */
-async function analyze({ type, categoryId, buffer, matchExisting, restoreArchived }) {
+async function analyze({ type, categoryId, buffer, matchExisting, restoreArchived, matchByName }) {
   const opts = {
     matchExisting: matchExisting === 'reject' ? 'reject' : 'update',
     restoreArchived: restoreArchived === true || restoreArchived === 'true',
+    // Phase 24 §4: the name pass is opt-in and OFF unless the client explicitly asks for it.
+    matchByName: matchByName === true || matchByName === 'true',
   };
   const ctx = await loadContext({ type, categoryId });
   const sheet = await loadSheet(buffer);
@@ -1364,7 +1412,15 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
       };
       entry.plan = plan;
       entry.fields = plan.fields;
-    } else entry.action = 'create';
+    } else {
+      entry.action = 'create';
+      // Phase 24 §4: a row with no key is still imported, but the row says what a second import will do. The warning
+      // belongs to the CREATE case only — a row matched by name is not going to duplicate anything (matchedBy:'name').
+      if (parsed.noKey) entry.warnings = [...(entry.warnings ?? []), rowWarning(K.importRowNoKey)];
+    }
+    // A row that carries no match key is flagged whatever its class (a name-matched update included): the client can
+    // show "no serial or IMEI" next to it. An error row is not flagged — fixing the cell comes first.
+    if (parsed.noKey && entry.action !== 'error') entry.noKey = true;
     rows.push(entry);
   }
   return { ctx, rows, matched, unknown, sheet: sheet.name };
@@ -1377,16 +1433,20 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
  * `columns.matched` holds the headers that mapped to a column; `columns.unknown` holds the ones that did not,
  * each as `{ header, suggestion }` — `suggestion` is the nearest known header of this sheet or null (Phase 24 §1).
  * `summary` counts the row classes: `willCreate`, `willUpdate`, `willRestore` (the part of the updates that
- * brings an archived asset back), `errors` and `skipped` (a row that repeats an earlier row of the same file).
+ * brings an archived asset back), `errors` and `skipped` (a row that repeats an earlier row of the same file), and
+ * `withoutKey` — the rows with no Code, serial number or IMEI, i.e. the ones a second import cannot match again
+ * (omitted when every row carries a key, so a clean sheet keeps the phase-14 summary shape).
  * A row may also carry `warnings` — sheet values it cannot store but that never block it (a phone column with no
- * IMEI): the row is still a create/update, the warning explains what was left out.
+ * IMEI, a no-key row): the row is still a create/update, the warning explains what was left out or what the next
+ * import will do. `noKey: true` marks a row that has no match key.
  *
  * @param {{ type: string, categoryId?: string, buffer: Buffer, matchExisting?: 'update'|'reject',
- *   restoreArchived?: boolean }} opts
+ *   restoreArchived?: boolean, matchByName?: boolean }} opts
  */
-async function preview({ type, categoryId, buffer, matchExisting, restoreArchived }) {
-  const { ctx, rows, matched, unknown } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived });
+async function preview({ type, categoryId, buffer, matchExisting, restoreArchived, matchByName }) {
+  const { ctx, rows, matched, unknown } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived, matchByName });
   const count = (action) => rows.filter((r) => r.action === action).length;
+  const withoutKey = rows.filter((r) => r.noKey).length;
   const summary = {
     rows: rows.length,
     willCreate: count('create'),
@@ -1394,6 +1454,8 @@ async function preview({ type, categoryId, buffer, matchExisting, restoreArchive
     willRestore: rows.filter((r) => r.action === 'update' && r.restore).length,
     errors: count('error'),
     skipped: count('skipped'),
+    // Phase 24 §4. Omitted when there is nothing to say, like `warnings` on a clean apply.
+    ...(withoutKey ? { withoutKey } : {}),
   };
   return {
     type,
@@ -1466,17 +1528,18 @@ async function updateAssetRow(tx, ctx, r, actor) {
  * POST /import/apply — write the valid rows in one transaction (the whole file, never per row half-way: an
  * unexpected database error rolls the import back and leaves the inventory as it was).
  *
- * Assets: `create` rows become new assets, `update` rows refresh the matched asset (code → serialNumber → imei).
- * `restored` is the part of `updated` that came back from DISPOSED to AVAILABLE. Every changed asset gets its own
- * `import.update` audit row; the route adds the summary row. Employees are create-only — skipped rows are the
+ * Assets: `create` rows become new assets, `update` rows refresh the matched asset (code → serialNumber → imei,
+ * plus the opt-in name + room pass for rows that carry no key). `restored` is the part of `updated` that came back
+ * from DISPOSED to AVAILABLE. Every changed asset gets its own `import.update` audit row (its `matchedBy` says how
+ * it was found, `name` included); the route adds the summary row. Employees are create-only — skipped rows are the
  * ones that repeat an earlier row of the same file.
  *
  * @returns {{ created: number, updated: number, restored: number,
  *   errors: Array<{row:number, errors:Array}>, skipped: Array<{row:number, reason:string}>,
  *   warnings: Array<{row:number, warnings:Array}> }}
  */
-async function apply({ type, categoryId, buffer, matchExisting, restoreArchived, actor }) {
-  const { ctx, rows } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived });
+async function apply({ type, categoryId, buffer, matchExisting, restoreArchived, matchByName, actor }) {
+  const { ctx, rows } = await analyze({ type, categoryId, buffer, matchExisting, restoreArchived, matchByName });
   const creates = rows.filter((r) => r.action === 'create');
   const updates = rows.filter((r) => r.action === 'update');
   const errors = rows.filter((r) => r.action === 'error').map(({ row, errors: rowErrors }) => ({ row, errors: rowErrors }));
