@@ -399,6 +399,10 @@ test('a phone column with no IMEI is a warning: the asset is still imported, the
   assert.deepEqual(row.errors, [], 'a missing IMEI is not an invalid cell');
   assert.equal(row.warnings.length, 1, JSON.stringify(row));
   assert.equal(row.warnings[0].column, 'Color', 'the warning points at the phone column the sheet filled');
+  // Phase 24 BE-24E: the sentence now carries a translatable identity; the English wording is unchanged (the text
+  // lives in errorKeys.js only).
+  assert.equal(row.warnings[0].key, 'importPhoneFieldsUnstored', 'the warning carries its registry key');
+  assert.deepEqual(row.warnings[0].params, {}, 'nothing is interpolated into this sentence');
   assert.match(row.warnings[0].message, /needs an IMEI/);
   assert.deepEqual(row.values.phone, { color: 'Black', model: 'Galaxy A12' }, 'the values are still read and reported');
 
@@ -406,6 +410,11 @@ test('a phone column with no IMEI is a warning: the asset is still imported, the
   assert.equal(applied.status, 200, JSON.stringify(applied.body));
   assert.equal(applied.body.data.created, 1, JSON.stringify(applied.body.data));
   assert.deepEqual(applied.body.data.warnings, [{ row: 2, warnings: row.warnings }], 'the apply reports the same warning');
+  assert.equal(
+    applied.body.data.warnings[0].warnings[0].key,
+    'importPhoneFieldsUnstored',
+    'the apply carries the same key as the preview, so a client that skipped the preview can translate it',
+  );
 
   const asset = await readAsset(code);
   assert.equal(asset.name, `${PREFIX} Phone NoImei`);

@@ -1024,8 +1024,10 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
   const err = (column, key, params) => errors.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
   const errRaw = (column, message) => errors.push({ column: ctx.header(column), message });
   /** A warning never blocks the row: the asset is still created/updated, but the sheet said something it cannot
-   *  store (a phone column with no IMEI). The preview shows it on the row. */
-  const warn = (column, message) => warnings.push({ column: ctx.header(column), message });
+   *  store (a phone column with no IMEI). The preview shows it on the row. Keyed like a row error so the client
+   *  renders the sentence in its own language (`column` stays so "Color: <text>" keeps its prefix). */
+  const warn = (column, key, params) =>
+    warnings.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
 
   const name = text('name');
   if (!name) err('name', K.importNameRequired);
@@ -1146,11 +1148,9 @@ function validateAssetRow(cells, ctx, rowNumber, opts) {
     // has 12 phones whose IMEI is not known yet, and they must still import).
     const storable = (match && ctx.phoneDetailAssetIds.has(match.id)) || !!values.imei;
     if (storable) for (const col of phoneCols) filled[col.key] = true;
-    else
-      warn(
-        phoneCols[0].key,
-        'the phone details (color / model / make / storage) were not stored — a phone record needs an IMEI, and this row has none.',
-      );
+    // Column = the first phone cell the sheet actually filled (Color on the owner's sheet); the sentence itself is a
+    // registry key so a Turkish/Arabic client translates it (Phase 24 BE-24E).
+    else warn(phoneCols[0].key, K.importPhoneFieldsUnstored);
   }
 
   const condition = text('condition').toUpperCase();

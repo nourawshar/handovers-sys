@@ -187,6 +187,10 @@ const ERROR_MESSAGES = Object.freeze({
   // second import of the same sheet will do. They travel on the row's `warnings` channel, keyed like the errors.
   importRowNoKey: 'no serial or IMEI — this row cannot be matched, so importing it again creates a duplicate',
   importNameAmbiguous: 'several assets share this name — add a serial number or IMEI to say which one',
+  // A phone sheet's Color / Model / Make / Storage cell with no IMEI on the row: the asset is still imported (refusing
+  // it would lose the phone), the phone record simply cannot exist without its unique IMEI (Phase 24 §3, BE-24C).
+  importPhoneFieldsUnstored:
+    'the phone details (color / model / make / storage) were not stored — a phone record needs an IMEI, and this row has none.',
 });
 
 /**
