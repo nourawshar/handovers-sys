@@ -242,6 +242,57 @@ function assignedBeforeWhere(value) {
   return { assignedAt: { lt: new Date(value) } };
 }
 
+/* ── Phase 20 BE-20B — the filters behind the dashboard's "see all" links (docs/PHASE_20_DASHBOARD.md §2) ──
+ * overdue=1, waBackupStale=1 and unreturned=1 are the three assignment groups of GET /attention, asked of the list
+ * instead of the panel: same rules (startOfToday / 7-day backup window / getUnreturned), same room scope. */
+
+/** How many whole days a WhatsApp backup may age before it counts as stale — the /attention rule. */
+const BACKUP_STALE_DAYS = 7;
+
+/** Today at 00:00 in the server's timezone — "expectedReturnAt < today" means the expected day has passed. The same
+ *  "today" GET /attention uses for its overdue group (attention.routes.js startOfToday). */
+function startOfToday() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/** `{ AND: [{ field: { not: null } }, { NOT: { field: '' } }] }` — the field holds a non-empty value. */
+const hasText = (field) => ({ AND: [{ [field]: { not: null } }, { NOT: { [field]: '' } }] });
+
+/** ACTIVE phone assignments that carry a WhatsApp number whose WhatsApp 1 backup is missing (null) or older than 7
+ *  days — the /attention staleBackups rule. "Carries a WhatsApp number" = its WhatsApp 1 number, or the SIM 1 number
+ *  that number is the single source of (SIM_WHATSAPP_CORRECTIONS_PLAN).
+ *  The window is whole days, like the dashboard's own `daysSince`: a backup dated 7 days ago is still in the window,
+ *  8 days ago is stale, and never having backed up at all (null) is always stale. Comparing against the start of the
+ *  day 7 days back keeps that boundary independent of the time of day the list is opened. */
+const waBackupStaleWhere = () => ({
+  status: 'ACTIVE',
+  phoneDetail: {
+    AND: [
+      { OR: [{ wa1BackupDate: null }, { wa1BackupDate: { lt: new Date(startOfToday().getTime() - BACKUP_STALE_DAYS * DAY_MS) } }] },
+      { OR: [hasText('wa1PhoneNumber'), hasText('sim1Number')] },
+    ],
+  },
+});
+
+/** A boolean query flag. The dashboard links send `=1`; `true` / `0` / `false` are accepted too, anything else is a
+ *  400 VALIDATION_ERROR (like every other query value). */
+const flagQuery = z
+  .enum(['1', '0', 'true', 'false'], { error: 'Expected 1 or 0 (or true / false)' })
+  .transform((v) => v === '1' || v === 'true');
+
+/** `unreturned=1` — RETURNED assignments that still owe at least one item. An assignment owes an item when
+ *  return.service.getUnreturned() (THE derivation: an asset the employee never handed back, or an account still bound
+ *  to the assignment) lists it as OPEN. That rule spans three queries over other tables, so it is not restated as a
+ *  `where`: the derivation is reused, once, on the ids the caller's other filters leave (it is batched, no N+1). */
+async function unreturnedOpenIds(and) {
+  const candidates = await prisma.assignment.findMany({ where: { AND: [...and, { status: 'RETURNED' }] }, select: { id: true } });
+  if (!candidates.length) return [];
+  const unreturned = await getUnreturned(candidates.map((r) => r.id));
+  return candidates.filter((r) => (unreturned.get(r.id) ?? []).some((e) => e.status === 'OPEN')).map((r) => r.id);
+}
+
 const listQuery = z.object({
   ...paginationQuery,
   type: assignmentType.optional(),
@@ -258,6 +309,10 @@ const listQuery = z.object({
   assignedTo: dateFilter.optional(),
   /** Handed over strictly before this date (YYYY-MM-DD = before that day, UTC) — the exclusive twin of assignedTo. */
   assignedBefore: dateFilter.optional(),
+  /** Phase 20 BE-20B — the dashboard's three assignment groups, as list filters (all combine with everything above). */
+  overdue: flagQuery.optional(),
+  waBackupStale: flagQuery.optional(),
+  unreturned: flagQuery.optional(),
   ...sortQuery,
 });
 
@@ -330,6 +385,11 @@ router.get(
           { workIdentity: { name: { contains: f.q, mode: 'insensitive' } } },
         ],
       });
+    // Phase 20 BE-20B — the dashboard's "see all" links land here, actually filtered. overdue and waBackupStale are
+    // plain `where` clauses; unreturned asks the derivation which of the rows left so far still owe an item.
+    if (f.overdue) and.push({ status: 'ACTIVE' }, { expectedReturnAt: { lt: startOfToday() } });
+    if (f.waBackupStale) and.push(waBackupStaleWhere());
+    if (f.unreturned) and.push({ id: { in: await unreturnedOpenIds(and) } });
     const where = { AND: and };
     const [total, rows] = await Promise.all([
       prisma.assignment.count({ where }),

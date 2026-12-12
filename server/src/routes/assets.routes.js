@@ -125,6 +125,27 @@ const listQuery = z.object({
   code: z.string().trim().max(50).optional(),
   categoryId: z.uuid().optional(),
   condition: condition.optional(),
+  /** Phase 20 BE-20B — `conditionIn=POOR,DAMAGED`, the dashboard's poor/damaged link: one or more conditions, comma
+   *  separated, each validated against the condition enum (an unknown one is a 400 that lists the allowed values). */
+  conditionIn: z
+    .string()
+    .trim()
+    .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean))
+    .superRefine((list, ctx) => {
+      const unknown = list.filter((c) => !CONDITION_RANK.includes(c));
+      if (unknown.length) {
+        ctx.addIssue({ code: 'custom', message: `conditionIn: unknown condition ${unknown.join(', ')}. Allowed: ${CONDITION_RANK.join(', ')}` });
+      }
+      if (!list.length) {
+        ctx.addIssue({ code: 'custom', message: `conditionIn: name at least one condition. Allowed: ${CONDITION_RANK.join(', ')}` });
+      }
+    })
+    .optional(),
+  /** Phase 20 BE-20B — `missingPhoto=1`: ASSIGNED assets with no photo at all (the /attention rule). */
+  missingPhoto: z
+    .enum(['1', '0', 'true', 'false'], { error: 'Expected 1 or 0 (or true / false)' })
+    .transform((v) => v === '1' || v === 'true')
+    .optional(),
   status: status.optional(),
   hideDisposed: z.coerce.boolean().optional(),
   roomId: z.uuid().optional(),
@@ -363,6 +384,10 @@ router.get(
     const and = [scopeWhere(req.user)];
     if (f.categoryId) and.push({ categoryId: { in: await categoryIdsWithChildren(f.categoryId) } });
     if (f.condition) and.push({ condition: f.condition });
+    // Phase 20 BE-20B — the dashboard's poor/damaged link. Combines with condition / hideDisposed / the room scope.
+    if (f.conditionIn) and.push({ condition: { in: f.conditionIn } });
+    // Phase 20 BE-20B — the dashboard's missing-photos link: ASSIGNED and no photo at all (gallery or handover).
+    if (f.missingPhoto) and.push({ status: 'ASSIGNED' }, { photos: { none: {} } });
     if (f.status) and.push({ status: f.status });
     // Archived (DISPOSED) rows are hidden only when the caller opts in (the inventory screens do);
     // an explicit status filter always wins, so "Disposed" stays reachable.
