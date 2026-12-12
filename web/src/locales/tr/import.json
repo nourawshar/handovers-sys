@@ -84,7 +84,11 @@
       "restoreLabel": "Eşleşen arşivlenmiş demirbaşları geri al",
       "restoreOn": "Eşleşen ve arşivde (DISPOSED) olan demirbaş AVAILABLE olarak geri döner; kondisyon sayfada yazandır (hücre boşsa GOOD).",
       "restoreOff": "Eşleşen arşivlenmiş demirbaş yerinde güncellenir ama arşivde kalır — yalnızca diğer hücreleri değişir.",
-      "restoreDisabled": "Önce güncelleme anahtarını açın: kapalıyken hiçbir satır var olan bir demirbaşla eşleşmez, dolayısıyla geri alınacak bir şey de yoktur."
+      "restoreDisabled": "Önce güncelleme anahtarını açın: kapalıyken hiçbir satır var olan bir demirbaşla eşleşmez, dolayısıyla geri alınacak bir şey de yoktur.",
+      "matchByNameLabel": "Satırda seri no/IMEI yoksa ada ve odaya göre eşleştir",
+      "matchByNameOn": "Kodu, seri numarası ve IMEI'si olmayan satır, yinelenen bir kayıt oluşturmak yerine bu kategoride aynı ada ve aynı odaya sahip TEK demirbaşı günceller. Kodu, seri numarası veya IMEI'si olan satır her zaman o anahtarla eşleşir. Aynı adı taşıyan iki demirbaş arasında tahmin yapılmaz: satır yeni kalır ve nedenini söyler.",
+      "matchByNameOff": "Kodu, seri numarası ve IMEI'si olmayan satır her zaman yeni kayıt olarak oluşturulur — aynı sayfa ikinci kez içe aktarılırsa tekrar oluşturulur. Anahtarı olan satırlar etkilenmez.",
+      "matchByNameDisabled": "Önce güncelleme anahtarını açın: kapalıyken hiçbir satır var olan bir demirbaşla eşleşmez, dolayısıyla ada göre eşleştirme onunla çelişir."
     },
     "ignored": {
       "title": "Bu sayfadaki bazı sütunlar yok sayıldı",
@@ -112,8 +116,10 @@
     "by": {
       "code": "kod",
       "serialNumber": "seri no",
-      "imei": "IMEI"
+      "imei": "IMEI",
+      "name": "ad ve oda"
     },
+    "noKey": "seri no veya IMEI yok",
     "rowsRead_one": "{{count}} satır okundu",
     "rowsRead_other": "{{count}} satır okundu",
     "willCreate_one": "{{count}} yeni",
@@ -124,6 +130,8 @@
     "willRestore_other": "{{count}} arşivden geri alınacak",
     "willSkip_one": "{{count}} yinelenen satır",
     "willSkip_other": "{{count}} yinelenen satır",
+    "withoutKey_one": "{{count}} satırda seri no/IMEI yok",
+    "withoutKey_other": "{{count}} satırda seri no/IMEI yok",
     "withErrors_one": "{{count}} hata",
     "withErrors_other": "{{count}} hata",
     "noRows": "Dosyada okunacak satır yok.",
@@ -156,6 +164,7 @@
     "copy": "Metin olarak kopyala",
     "copied": "Kopyalandı",
     "skippedTitle": "Dosya içinde yinelendiği için atlanan satırlar",
+    "warnings": "Uyarı içeren satırlar",
     "again": "Başka bir dosya aktar",
     "viewList": "{{type}} listesini aç",
     "assets": "demirbaşlar",

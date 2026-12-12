@@ -952,10 +952,30 @@ export interface ImportColumnReport {
   unknown: ImportUnknownColumn[]
 }
 
-/** One problem in one row: `column` is the header text exactly as it appears in the sheet. */
+/**
+ * One problem in one row: `column` is the header text exactly as it appears in the sheet.
+ * Phase 24: a message the server can translate carries its `key`/`params` (rendered by `errorText`),
+ * while a message it composed itself (a phone column with no IMEI) only has `message`.
+ */
 export interface ImportRowError {
   column: string
   message: string
+  key?: string
+  params?: Record<string, unknown>
+}
+
+/**
+ * Phase 24 §4 — a sheet value the row cannot store but which never blocks it (a phone column with no IMEI,
+ * a row with no serial/IMEI a second import would duplicate). `column` is the header text when the warning
+ * belongs to a column, `null` when it is about the row as a whole (`importRowNoKey`, `importNameAmbiguous`).
+ * `key`/`params` are the server's translatable identity; `message` is its English sentence, the fallback
+ * when the locale catalogue has no such key yet.
+ */
+export interface ImportRowWarning {
+  column: string | null
+  message: string
+  key?: string
+  params?: Record<string, unknown>
 }
 
 /**
@@ -983,11 +1003,16 @@ export interface ImportPreviewRow {
   action: ImportRowAction
   values: Record<string, unknown>
   errors: ImportRowError[]
+  /** Phase 24 §4: sheet values this row cannot store, and what a second import will do with it. Never blocks it. */
+  warnings?: ImportRowWarning[]
+  /** Phase 24 §4: no Code, no serial and no IMEI — nothing a later import could match this row by. */
+  noKey?: true
   /** `skipped` only: the server's sentence naming the earlier row of the same file. */
   reason?: string
   /** `update` only: the asset this row matched, how, which cells change, and whether it comes out of the archive. */
   asset?: ImportMatchedAsset
-  matchedBy?: 'code' | 'serialNumber' | 'imei'
+  /** `name` is the opt-in Phase 24 §4 pass: one asset of the category with the same name AND room. */
+  matchedBy?: 'code' | 'serialNumber' | 'imei' | 'name'
   restore?: boolean
   fields?: string[]
 }
@@ -1001,6 +1026,11 @@ export interface ImportPreviewSummary {
   errors: number
   /** Rows that repeat a record an earlier row of the same file already claims. */
   skipped: number
+  /**
+   * Phase 24 §4 — rows with no Code, serial number or IMEI: importing the same sheet twice duplicates them.
+   * Present only when > 0, so a clean sheet keeps the phase-14 summary shape.
+   */
+  withoutKey?: number
 }
 
 /** The category a sheet was checked against (null for the generic asset template / employees). */
@@ -1044,6 +1074,8 @@ export interface ImportApplyResult {
   restored: number
   errors: ImportApplyRowError[]
   skipped: ImportApplySkippedRow[]
+  /** Phase 24 §4 — the same row warnings the preview shows, so a client that never previewed still sees them. */
+  warnings?: { row: number; warnings: ImportRowWarning[] }[]
 }
 
 /* ---------- Phase 15 FE-A: bulk edit of assets (PATCH /assets/bulk) ---------- */

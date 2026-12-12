@@ -20,6 +20,9 @@ import { Badge, Button, Field, PageHeader, Select, TableWrap, Tabs } from '@/com
  * Phase 14 FE-X — Settings → Import from Excel.
  * Phase 24 FE-24 — the ignored columns are loud, every row says what will happen to it, and the two upsert
  * switches decide whether a row that matches a stored asset refreshes it or is refused.
+ * Phase 24 FE-24D — a row that carries no Code/serial/IMEI is flagged (amber, never red: it is still imported),
+ * the summary counts those rows before the owner says yes, and the third switch lets such a row match one
+ * same-name + same-room asset instead of creating a duplicate.
  *
  * Two sheets (assets, employees), same shape: download the template for the current language, fill it,
  * upload it, look at every row, then write the valid ones. Invariants this screen keeps:
@@ -190,6 +193,10 @@ function CountsLine({ summary }: { summary: ImportPreviewSummary }) {
   if (summary.willUpdate > 0) parts.push({ text: t('preview.willUpdate', { count: summary.willUpdate }), tone: 'text-sky-700 dark:text-sky-300' })
   if (summary.willRestore > 0) parts.push({ text: t('preview.willRestore', { count: summary.willRestore }), tone: 'text-violet-700 dark:text-violet-300' })
   if (summary.skipped > 0) parts.push({ text: t('preview.willSkip', { count: summary.skipped }), tone: 'text-amber-700 dark:text-amber-300' })
+  // Phase 24 §4: rows nothing can be matched by — the owner must see this BEFORE importing, because a second
+  // import of the same sheet creates them again. Amber, never red: the row is still imported.
+  const withoutKey = summary.withoutKey ?? 0
+  if (withoutKey > 0) parts.push({ text: t('preview.withoutKey', { count: withoutKey }), tone: 'text-amber-700 dark:text-amber-300' })
   if (summary.errors > 0) parts.push({ text: t('preview.withErrors', { count: summary.errors }), tone: 'text-red-700 dark:text-red-300' })
 
   return (
@@ -435,6 +442,26 @@ function PreviewTable({ type, preview, fields }: { type: ImportType; preview: Im
                   {row.action === 'skipped' && row.reason && (
                     <span className="max-w-[14rem] text-xs text-amber-700 dark:text-amber-300" dir="auto">{row.reason}</span>
                   )}
+                  {/* Phase 24 §4 — what this row cannot be matched by, and what the sheet said that cannot be stored.
+                      Amber and below the badge: the row is still imported, it is not an error. */}
+                  {row.noKey && !row.warnings?.some((w) => w.key === 'importRowNoKey') && (
+                    <span className="flex items-start gap-1 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+                      <span>{t('preview.noKey')}</span>
+                    </span>
+                  )}
+                  {row.warnings?.map((warning, i) => (
+                    <span
+                      key={`${warning.column ?? ''}:${warning.key ?? warning.message}:${i}`}
+                      className="flex max-w-[18rem] items-start gap-1 text-[11px] leading-snug text-amber-700 dark:text-amber-300"
+                    >
+                      <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+                      <span dir="auto">
+                        {warning.column && <span className="font-semibold">{warning.column}: </span>}
+                        {errorText(warning, t)}
+                      </span>
+                    </span>
+                  ))}
                 </div>
               </td>
             </tr>
@@ -465,9 +492,14 @@ function ImportSection({ type }: { type: ImportType }) {
   const [fileError, setFileError] = useState<string | null>(null)
   const [templateError, setTemplateError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  /** Phase 24 §2 — the two switches: refresh what exists (on), and bring archived matches back (off). */
+  /**
+   * Phase 24 §2/§4 — the three switches: refresh what exists (on), bring archived matches back (off), and let a row
+   * with no key at all match one same-name + same-room asset (off).
+   */
   const [matchExisting, setMatchExisting] = useState(true)
   const [restoreArchived, setRestoreArchived] = useState(false)
+  /** Phase 24 §4 — the opt-in third pass for a row with no key at all. OFF by default: it can touch records. */
+  const [matchByName, setMatchByName] = useState(false)
   const [copiedResult, setCopiedResult] = useState(false)
 
   // The column set follows the FILE (the category it was checked against), not the picker below.
@@ -535,13 +567,14 @@ function ImportSection({ type }: { type: ImportType }) {
    * Reads the sheet with the current switches. `overrides` exists because a switch must take effect at once:
    * `setState` has not flushed when the re-check fires, so the caller passes the value it just chose.
    */
-  const runPreview = async (overrides?: { matchExisting?: boolean; restoreArchived?: boolean }) => {
+  const runPreview = async (overrides?: { matchExisting?: boolean; restoreArchived?: boolean; matchByName?: boolean }) => {
     setError(null)
     setFileError(null)
     if (!file) { setFileError(t('upload.errorNoFile')); return }
     if (isAssets && !categoryId) { setError(t('template.categoryRequired')); return }
     const useMatch = overrides?.matchExisting ?? matchExisting
     const useRestore = overrides?.restoreArchived ?? restoreArchived
+    const useByName = overrides?.matchByName ?? matchByName
     try {
       const next = await previewMutation.mutateAsync({
         file,
@@ -549,6 +582,9 @@ function ImportSection({ type }: { type: ImportType }) {
         categoryId: isAssets ? categoryId : undefined,
         matchExisting: useMatch ? 'update' : 'reject',
         restoreArchived: isAssets && useMatch ? useRestore : false,
+        // Only meaningful with the update switch on: `reject` promises never to touch a stored asset, and this
+        // pass exists to find one, so the server ignores it — do not send a switch the UI shows as off.
+        matchByName: isAssets && useMatch ? useByName : false,
       })
       setPreview(next)
       setConfirming(false)
@@ -563,11 +599,20 @@ function ImportSection({ type }: { type: ImportType }) {
   /** Switching re-checks the file: the counts and the badges depend on it, so a stale plan may never be applied. */
   const changeMatchExisting = (next: boolean) => {
     setMatchExisting(next)
-    if (!next) setRestoreArchived(false)
+    // Both dependent switches promise to find a stored asset; with the update switch off nothing matches.
+    if (!next) {
+      setRestoreArchived(false)
+      setMatchByName(false)
+    }
     setConfirming(false)
     setError(null)
-    if (file && preview) void runPreview({ matchExisting: next, restoreArchived: next ? restoreArchived : false })
-    else if (preview) setPreview(null)
+    if (file && preview) {
+      void runPreview({
+        matchExisting: next,
+        restoreArchived: next ? restoreArchived : false,
+        matchByName: next ? matchByName : false,
+      })
+    } else if (preview) setPreview(null)
   }
 
   const changeRestoreArchived = (next: boolean) => {
@@ -575,6 +620,15 @@ function ImportSection({ type }: { type: ImportType }) {
     setConfirming(false)
     setError(null)
     if (file && preview) void runPreview({ restoreArchived: next, matchExisting })
+  }
+
+  /** Phase 24 §4 — the name+room pass. A row's key always wins; this only reaches rows with no key at all. */
+  const changeMatchByName = (next: boolean) => {
+    setMatchByName(next)
+    setConfirming(false)
+    setError(null)
+    if (file && preview) void runPreview({ matchByName: next, matchExisting })
+    else if (preview) setPreview(null)
   }
 
   const runApply = async () => {
@@ -587,6 +641,8 @@ function ImportSection({ type }: { type: ImportType }) {
         categoryId: preview?.category?.id ?? (isAssets ? categoryId : undefined),
         matchExisting: matchExisting ? 'update' : 'reject',
         restoreArchived: isAssets && matchExisting ? restoreArchived : false,
+        // Same rule as the preview: the plan that was checked is the plan that gets written.
+        matchByName: isAssets && matchExisting ? matchByName : false,
       })
       setApplied({ result, name: file.name, at: new Date().toISOString() })
       setPreview(null)
@@ -628,6 +684,15 @@ function ImportSection({ type }: { type: ImportType }) {
       lines.push(t('result.skippedTitle'))
       for (const row of result.skipped) lines.push([row.row, row.reason].join(' | '))
     }
+    // Phase 24 §4: the same amber notes the preview shows, so the copied report still carries them.
+    if ((result.warnings ?? []).length > 0) {
+      lines.push(t('result.warnings'))
+      for (const row of result.warnings ?? []) {
+        for (const warning of row.warnings) {
+          lines.push([row.row, warning.column ?? '', errorText(warning, t)].join(' | '))
+        }
+      }
+    }
     return lines.join('\n')
   }
 
@@ -658,6 +723,9 @@ function ImportSection({ type }: { type: ImportType }) {
     if (summary.willUpdate > 0) lines.push(t('preview.willUpdate', { count: summary.willUpdate }))
     if (summary.willRestore > 0) lines.push(t('preview.willRestore', { count: summary.willRestore }))
     if (summary.skipped > 0) lines.push(t('preview.willSkip', { count: summary.skipped }))
+    // The owner must read this before saying yes: those rows have nothing a later import can match them by.
+    const withoutKey = summary.withoutKey ?? 0
+    if (withoutKey > 0) lines.push(t('preview.withoutKey', { count: withoutKey }))
     if (summary.errors > 0) lines.push(t('preview.withErrors', { count: summary.errors }))
     return lines
   }
@@ -669,6 +737,8 @@ function ImportSection({ type }: { type: ImportType }) {
   const willUpdate = preview?.summary.willUpdate ?? 0
   const willWrite = willCreate + willUpdate
   const listPath = isAssets ? '/assets' : '/employees'
+  /** Phase 24 §4 — rows the apply wrote but could not match/store something for (omitted by the server when empty). */
+  const resultWarnings = applied?.result.warnings ?? []
   const resultStats = applied
     ? ([
       { key: 'result.created', value: applied.result.created, tone: 'text-emerald-700 dark:text-emerald-300' },
@@ -816,7 +886,7 @@ function ImportSection({ type }: { type: ImportType }) {
               ))}
             </div>
 
-            {applied.result.errors.length === 0 && applied.result.skipped.length === 0 ? (
+            {applied.result.errors.length === 0 && applied.result.skipped.length === 0 && resultWarnings.length === 0 ? (
               <p className="flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" /> {t('result.allGood')}
               </p>
@@ -870,6 +940,31 @@ function ImportSection({ type }: { type: ImportType }) {
                         <li key={row.row} className="flex gap-2">
                           <span className="shrink-0 font-semibold" dir="ltr">{fmtNum(row.row)}</span>
                           <span className="min-w-0" dir="auto">{row.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Phase 24 §4 — written, but something the sheet said could not be stored / matched by. */}
+                {resultWarnings.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('result.warnings')}</p>
+                    <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
+                      {resultWarnings.map((row) => (
+                        <li key={row.row} className="flex gap-2">
+                          <span className="shrink-0 font-semibold" dir="ltr">{fmtNum(row.row)}</span>
+                          <span className="min-w-0 space-y-0.5">
+                            {row.warnings.map((warning, i) => (
+                              <span key={`${warning.column ?? ''}:${warning.key ?? warning.message}:${i}`} className="flex items-start gap-1" dir="auto">
+                                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                                <span>
+                                  {warning.column && <span className="font-semibold">{warning.column}: </span>}
+                                  {errorText(warning, t)}
+                                </span>
+                              </span>
+                            ))}
+                          </span>
                         </li>
                       ))}
                     </ul>
@@ -935,6 +1030,15 @@ function ImportSection({ type }: { type: ImportType }) {
                     disabled={!matchExisting || busyPreview || busyApply}
                     disabledHint={t('upload.settings.restoreDisabled')}
                   />
+                  {/* Phase 24 §4 — OFF by default: it lets a row with no key at all refresh an existing asset. */}
+                  <Switch
+                    checked={matchByName}
+                    onChange={changeMatchByName}
+                    label={t('upload.settings.matchByNameLabel')}
+                    consequence={matchByName ? t('upload.settings.matchByNameOn') : t('upload.settings.matchByNameOff')}
+                    disabled={!matchExisting || busyPreview || busyApply}
+                    disabledHint={t('upload.settings.matchByNameDisabled')}
+                  />
                 </div>
               </div>
             )}
@@ -958,7 +1062,7 @@ function ImportSection({ type }: { type: ImportType }) {
             {preview && (
               <div className="border-t border-slate-200 px-5 py-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge tone={preview.summary.errors > 0 ? 'amber' : 'green'}>
+                  <Badge tone={preview.summary.errors > 0 || (preview.summary.withoutKey ?? 0) > 0 ? 'amber' : 'green'}>
                     {preview.category?.name ?? t(`result.${type}`)}
                   </Badge>
                   <span className="text-xs text-slate-500" dir="ltr">

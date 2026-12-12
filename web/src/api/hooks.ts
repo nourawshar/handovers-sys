@@ -1288,36 +1288,40 @@ export function useImportTemplateDownload() {
  * multipart body for the two import endpoints — text fields first so multer has them before the file.
  * Phase 24 §2: `matchExisting` (`update` by default, `reject` for the phase-14 refusal) and `restoreArchived`
  * (off by default) decide what happens to a row whose asset already exists; the server zod-parses both.
+ * Phase 24 §4: `matchByName` (off by default) lets a row with no Code/serial/IMEI match one same-name,
+ * same-room asset instead of creating a duplicate.
  */
 function importForm(
   file: File,
   type: ImportType,
   categoryId?: string,
-  opts?: { matchExisting?: 'update' | 'reject'; restoreArchived?: boolean },
+  opts?: { matchExisting?: 'update' | 'reject'; restoreArchived?: boolean; matchByName?: boolean },
 ): FormData {
   const form = new FormData()
   form.append('type', type)
   if (categoryId) form.append('categoryId', categoryId)
   form.append('matchExisting', opts?.matchExisting ?? 'update')
   form.append('restoreArchived', opts?.restoreArchived ? 'true' : 'false')
+  form.append('matchByName', opts?.matchByName ? 'true' : 'false')
   form.append('file', file)
   return form
 }
 
-/** What both import mutations accept: the file, the sheet, and Phase 24's two upsert switches. */
+/** What both import mutations accept: the file, the sheet, and Phase 24's upsert switches. */
 export interface ImportUploadArgs {
   file: File
   type: ImportType
   categoryId?: string
   matchExisting?: 'update' | 'reject'
   restoreArchived?: boolean
+  matchByName?: boolean
 }
 
 /** `POST /import/preview` — parse + validate every row, writes nothing. */
 export function useImportPreview() {
   return useMutation({
-    mutationFn: async ({ file, type, categoryId, matchExisting, restoreArchived }: ImportUploadArgs): Promise<ImportPreview> =>
-      unwrap(await api.upload<R>('/import/preview', importForm(file, type, categoryId, { matchExisting, restoreArchived }))) as ImportPreview,
+    mutationFn: async ({ file, type, categoryId, matchExisting, restoreArchived, matchByName }: ImportUploadArgs): Promise<ImportPreview> =>
+      unwrap(await api.upload<R>('/import/preview', importForm(file, type, categoryId, { matchExisting, restoreArchived, matchByName }))) as ImportPreview,
   })
 }
 
@@ -1325,8 +1329,8 @@ export function useImportPreview() {
 export function useImportApply() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ file, type, categoryId, matchExisting, restoreArchived }: ImportUploadArgs): Promise<ImportApplyResult> =>
-      unwrap(await api.upload<R>('/import/apply', importForm(file, type, categoryId, { matchExisting, restoreArchived }))) as ImportApplyResult,
+    mutationFn: async ({ file, type, categoryId, matchExisting, restoreArchived, matchByName }: ImportUploadArgs): Promise<ImportApplyResult> =>
+      unwrap(await api.upload<R>('/import/apply', importForm(file, type, categoryId, { matchExisting, restoreArchived, matchByName }))) as ImportApplyResult,
     onSuccess: (_result, { type }) => {
       // The records belong to one list (and to the reports/dashboard counts).
       qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : 'employees'] })

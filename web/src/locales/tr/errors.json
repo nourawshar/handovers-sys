@@ -136,6 +136,9 @@
   "importEmployeeDuplicateInFile": "Bu personel ({{name}}) zaten {{row}}. satırda var",
   "importEmployeeExists": "Bu adda bir personel {{department}} departmanında zaten var",
 
+  "importRowNoKey": "seri no veya IMEI yok — bu satır eşleştirilemez, yeniden içe aktarılırsa yinelenen bir kayıt oluşur",
+  "importNameAmbiguous": "bu adı birkaç demirbaş taşıyor — hangisi olduğunu belirtmek için seri numarası veya IMEI ekleyin",
+
   "generic": "Bir şeyler ters gitti, lütfen tekrar deneyin",
   "networkError": "Sunucu yanıt vermedi. API çalışıyor mu?"
 }

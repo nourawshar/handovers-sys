@@ -144,6 +144,9 @@
   "importEmployeeDuplicateInFile": "هذا الموظف ({{name}}) يظهر بالفعل في الصف {{row}}",
   "importEmployeeExists": "يوجد موظف بهذا الاسم بالفعل في {{department}}",
 
+  "importRowNoKey": "لا رقم تسلسلي ولا IMEI — لا يمكن مطابقة هذا الصف، لذا فإن استيراده مرة أخرى يُنشئ نسخة مكررة",
+  "importNameAmbiguous": "عدة أصول تحمل هذا الاسم — أضف رقمًا تسلسليًا أو IMEI لتحديد أيها",
+
   "generic": "حدث خطأ ما، يرجى المحاولة مرة أخرى",
   "networkError": "لم يستجب الخادم. هل الخادم يعمل؟"
 }

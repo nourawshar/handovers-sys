@@ -84,7 +84,11 @@
       "restoreLabel": "Restore archived assets that match",
       "restoreOn": "A matched asset that is archived (DISPOSED) comes back as AVAILABLE, with the condition written in the sheet (GOOD when that cell is empty).",
       "restoreOff": "A matched archived asset is updated in place but stays archived — only its other cells change.",
-      "restoreDisabled": "Turn the update switch on first: with it off no row ever matches a stored asset, so there is nothing to restore."
+      "restoreDisabled": "Turn the update switch on first: with it off no row ever matches a stored asset, so there is nothing to restore.",
+      "matchByNameLabel": "Match by name and room when a row has no serial/IMEI",
+      "matchByNameOn": "A row with no code, no serial number and no IMEI refreshes the ONE asset of this category that has the same name and the same room, instead of creating a duplicate. A row that carries a code, serial number or IMEI is always matched by that key. Two assets with the same name are never guessed: the row stays new and says why.",
+      "matchByNameOff": "A row with no code, no serial number and no IMEI is always created — importing the same sheet a second time creates it again. Rows that carry a key are unaffected.",
+      "matchByNameDisabled": "Turn the update switch on first: with it off no row ever matches a stored asset, so matching by name would contradict it."
     },
     "ignored": {
       "title": "Some columns in this sheet were ignored",
@@ -112,8 +116,10 @@
     "by": {
       "code": "code",
       "serialNumber": "serial number",
-      "imei": "IMEI"
+      "imei": "IMEI",
+      "name": "name and room"
     },
+    "noKey": "no serial or IMEI",
     "rowsRead_one": "{{count}} row read",
     "rowsRead_other": "{{count}} rows read",
     "willCreate_one": "{{count}} new",
@@ -124,6 +130,8 @@
     "willRestore_other": "{{count}} restored from the archive",
     "willSkip_one": "{{count}} duplicate row",
     "willSkip_other": "{{count}} duplicate rows",
+    "withoutKey_one": "{{count}} row without a serial/IMEI",
+    "withoutKey_other": "{{count}} rows without a serial/IMEI",
     "withErrors_one": "{{count}} error",
     "withErrors_other": "{{count}} errors",
     "noRows": "The file has no row to read.",
@@ -156,6 +164,7 @@
     "copy": "Copy as text",
     "copied": "Copied",
     "skippedTitle": "Rows skipped as duplicates inside the file",
+    "warnings": "Rows with a warning",
     "again": "Import another file",
     "viewList": "Open the {{type}} list",
     "assets": "assets",
