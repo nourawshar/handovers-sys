@@ -1033,11 +1033,19 @@ export interface BulkEditResult {
 
 /* ---------- Phase 15 FE-A: Settings → Clean up old data (POST /admin/purge/*, ADMIN only) ---------- */
 
-export type PurgeEntity = 'assignments' | 'assets'
+/**
+ * Phase 22 FE-22B — `accounts` joined the other two entities: a login no employee holds and no handover ever
+ * used is a candidate, an assigned / history-referenced one is blocked. Accounts have no status enum to filter
+ * on, so the filter is `kind` (ONE value, the accounts list's own single-select) / `isActive` / `olderThan`.
+ */
+export type PurgeEntity = 'assignments' | 'assets' | 'accounts'
 
 /** The only statuses a purge may touch; ACTIVE / DRAFT assignments are blocked, never filtered for. */
 export type PurgeAssignmentStatus = 'RETURNED' | 'CLOSED'
 export type PurgeAssetStatus = 'AVAILABLE' | 'DISPOSED'
+
+/** The four account kinds, in the order the select lists them. */
+export type PurgeAccountKind = 'GMAIL' | 'WHATSAPP' | 'BITRIX' | 'OTHER'
 
 export interface PurgeAssignmentFilter {
   status?: PurgeAssignmentStatus[]
@@ -1054,13 +1062,28 @@ export interface PurgeAssetFilter {
   neverAssigned?: boolean
 }
 
-export type PurgeFilter = PurgeAssignmentFilter | PurgeAssetFilter
+/**
+ * Accounts (Phase 22). `kind` is one value, never an array — the server's discriminated union rejects an array
+ * with a 400, exactly like the accounts list's own single-select filter. `olderThan` compares `Account.createdAt`
+ * (a login has no other lifecycle date). There is no keep block for accounts at all.
+ */
+export interface PurgeAccountFilter {
+  kind?: PurgeAccountKind
+  isActive?: boolean
+  olderThan?: string
+}
+
+export type PurgeFilter = PurgeAssignmentFilter | PurgeAssetFilter | PurgeAccountFilter
 
 /** A row the purge keeps, with the server's reason. Guardrails are never overridable. */
 export interface PurgeBlockedRow {
   id: string
   label: string
+  /** The row's status; for an account, its KIND (accounts have no status enum) — the badge stays meaningful. */
   status: string
+  /** Phase 22: accounts carry their kind and active flag beside the shared status slot. */
+  kind?: string
+  isActive?: boolean
   reason: string
 }
 

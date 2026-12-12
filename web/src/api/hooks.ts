@@ -1427,13 +1427,17 @@ function normPurgePreview(raw: unknown, entity: PurgeEntity): PurgePreview {
   const count = (v: unknown, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
   const hint = (body.activeHint ?? null) as R | null
   return {
-    entity: body.entity === 'assets' || body.entity === 'assignments' ? body.entity : entity,
+    entity: body.entity === 'assets' || body.entity === 'assignments' || body.entity === 'accounts' ? body.entity : entity,
     willDelete: count(body.willDelete),
     blockedTotal: count(body.blockedTotal, blocked.length),
     blocked: blocked.map((b) => ({
       id: String(b?.id ?? ''),
       label: String(b?.label ?? ''),
       status: String(b?.status ?? ''),
+      // Phase 22: accounts report their kind + active flag beside the shared `status` slot; the other two
+      // entities send neither, so the keys simply stay undefined on their rows.
+      ...(b?.kind ? { kind: String(b.kind) } : {}),
+      ...(typeof b?.isActive === 'boolean' ? { isActive: b.isActive } : {}),
       reason: String(b?.reason ?? ''),
     })),
     sample,
@@ -1486,7 +1490,9 @@ export function usePurgeApply() {
     },
     onSuccess: (_result, { entity }) => {
       // Every list that could hold a deleted row, plus the counts the dashboard/reports print.
-      qc.invalidateQueries({ queryKey: entity === 'assets' ? ['assets'] : ['assignments'] })
+      qc.invalidateQueries({
+        queryKey: entity === 'assets' ? ['assets'] : entity === 'accounts' ? ['accounts'] : ['assignments'],
+      })
       qc.invalidateQueries({ queryKey: ['asset'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
       qc.invalidateQueries({ queryKey: ['attention'] })
