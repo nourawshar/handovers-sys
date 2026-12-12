@@ -39,6 +39,17 @@
  * "return them first" sentence. Without `keep` the answer is unchanged apart from those additive fields
  * (`kept: []`). Apply writes its audit row only when something was actually deleted: a purge that removed
  * nothing is not history worth logging.
+ *
+ * Phase 22 BE-22A — `entity: 'accounts'` (docs/PHASE_22_ACCOUNTS_UI_PURGE.md §3). Accounts are purged by
+ * `kind` / `isActive` / `olderThan` (Account.createdAt — an account has no other lifecycle date). Two guardrails,
+ * worded exactly like POST /accounts/bulk/delete so one delete rule has one sentence:
+ *   held now         Account.currentAssignmentId set -> blocked "assigned to <holder> — return the handover first"
+ *   handover history a PhoneAssignmentDetail.bitrixAccountId still points at it -> blocked "used in a handover —
+ *                    set it inactive instead" (that FK is ON DELETE SET NULL: deleting would silently empty a
+ *                    returned handover's Bitrix link)
+ * Neither is ever deleted. `keep` is meaningless for accounts — there is no department, room or employee on a
+ * login — so ANY keep block, including the empty `{}` a shared UI state object sends for the other entities, is a
+ * 400 that says so; the other two entities keep their Phase 16 behaviour unchanged.
  */
 const express = require('express');
 const { z } = require('zod');
@@ -95,6 +106,31 @@ const assetFilter = z
   })
   .strict();
 
+const ACCOUNT_KINDS = ['GMAIL', 'WHATSAPP', 'BITRIX', 'OTHER'];
+
+/**
+ * Accounts — every filter narrows what the preview SCANS (kind, the active flag, the creation date); the guardrails
+ * in `evaluateAccounts` then split what it found into candidates and blocked rows. There is no status enum to
+ * exclude from the candidate side: an account is blocked by what holds it, not by a status it carries.
+ */
+const accountFilter = z
+  .object({
+    kind: z.enum(ACCOUNT_KINDS, { error: `kind must be one of ${ACCOUNT_KINDS.join(', ')}` }).optional(),
+    isActive: z.boolean().optional(),
+    olderThan: isoDate.optional(),
+  })
+  .strict();
+
+/**
+ * Accounts have no department, room or employee, so there is nothing a keep-list could protect. Unlike assets —
+ * where an all-empty block is a harmless no-op for a shared UI state object — ANY keep block is refused here,
+ * including the empty `{}`: accepting it would promise a protection the purge cannot apply. `null` reads as "no
+ * keep block" like every other entity, so a client that always sends the key with a null value still works.
+ */
+const keepOnAccounts = z.custom((value) => value == null, {
+  error: 'keep is not available for entity "accounts" — accounts have no department, room or employee to keep; send no keep block',
+});
+
 /**
  * The keep-list (Phase 16 §3). Ids only: the labels the `kept` reasons print are loaded from the database, so
  * an id that no longer exists is refused (`resolveKeep`) instead of silently protecting nothing.
@@ -125,6 +161,7 @@ const keepOnAssets = z
 const previewBody = z.discriminatedUnion('entity', [
   z.object({ entity: z.literal('assignments'), filter: assignmentFilter.default({}), keep: keepBlock.nullish() }).strict(),
   z.object({ entity: z.literal('assets'), filter: assetFilter.default({}), keep: keepOnAssets.nullish() }).strict(),
+  z.object({ entity: z.literal('accounts'), filter: accountFilter.default({}), keep: keepOnAccounts.optional() }).strict(),
 ]);
 
 const applyBody = z.discriminatedUnion('entity', [
@@ -141,6 +178,14 @@ const applyBody = z.discriminatedUnion('entity', [
       entity: z.literal('assets'),
       filter: assetFilter.default({}),
       keep: keepOnAssets.nullish(),
+      confirm: z.literal('DELETE', { error: 'Type DELETE (exactly) to confirm a purge' }),
+    })
+    .strict(),
+  z
+    .object({
+      entity: z.literal('accounts'),
+      filter: accountFilter.default({}),
+      keep: keepOnAccounts.optional(),
       confirm: z.literal('DELETE', { error: 'Type DELETE (exactly) to confirm a purge' }),
     })
     .strict(),
@@ -378,8 +423,63 @@ async function evaluateAssets(db, filter) {
   return { candidates, blocked, kept: [], activeCandidates: 0 };
 }
 
-const evaluate = (db, entity, filter, keep) =>
-  entity === 'assignments' ? evaluateAssignments(db, filter, keep) : evaluateAssets(db, filter);
+/**
+ * Candidate / blocked split for `entity: 'accounts'`. Both guardrails use the wording of POST /accounts/bulk/delete
+ * word for word — the same two refusals guard both doors:
+ *   held right now   Account.currentAssignmentId -> "assigned to <holder> — return the handover first"
+ *   handover history PhoneAssignmentDetail.bitrixAccountId still names it (the FK is ON DELETE SET NULL, so deleting
+ *                    would silently empty a returned handover) -> "used in a handover — set it inactive instead"
+ * A blocked account is never deleted, never deactivated behind the caller's back, and always reported with its row.
+ */
+async function evaluateAccounts(db, filter) {
+  const rows = await db.account.findMany({
+    where: {
+      ...(filter.kind && { kind: filter.kind }),
+      ...(filter.isActive !== undefined && { isActive: filter.isActive }),
+      ...(filter.olderThan && { createdAt: { lt: new Date(filter.olderThan) } }),
+    },
+    select: {
+      id: true,
+      identifier: true,
+      kind: true,
+      isActive: true,
+      createdAt: true,
+      currentAssignmentId: true,
+      currentAssignment: { select: { employee: { select: { fullName: true } } } },
+      _count: { select: { phoneAssignmentDetails: true } },
+    },
+  });
+
+  const candidates = [];
+  const blocked = [];
+  for (const row of rows) {
+    // The shared row shape carries `status`; an account has no status enum, so its KIND travels there (the UI
+    // already knows how to draw a "Gmail" badge from it) and the active flag rides alongside.
+    const state = { id: row.id, label: row.identifier, status: row.kind, kind: row.kind, isActive: row.isActive };
+    if (row.currentAssignmentId) {
+      const holder = row.currentAssignment?.employee?.fullName ?? 'an employee';
+      blocked.push({ ...state, reason: `assigned to ${holder} — return the handover first` });
+      continue;
+    }
+    if (row._count.phoneAssignmentDetails > 0) {
+      blocked.push({ ...state, reason: 'used in a handover — set it inactive instead' });
+      continue;
+    }
+    candidates.push({ ...state, at: row.createdAt });
+  }
+  candidates.sort((a, b) => a.at - b.at || a.label.localeCompare(b.label));
+  blocked.sort((a, b) => a.label.localeCompare(b.label));
+  return { candidates, blocked, kept: [], activeCandidates: 0 };
+}
+
+const evaluate = (db, entity, filter, keep) => {
+  if (entity === 'assignments') return evaluateAssignments(db, filter, keep);
+  if (entity === 'accounts') return evaluateAccounts(db, filter);
+  return evaluateAssets(db, filter);
+};
+
+/** The audit `targetType` per entity — the shape stays the Phase 15 one, accounts included. */
+const AUDIT_TARGET_TYPE = { assignments: 'Assignment', assets: 'Asset', accounts: 'Account' };
 
 /** One audit row for the whole purge: the filter and the counts (never the ids of thousands of rows). */
 function writeAudit(db, req, entity, filter, counts, keep) {
@@ -387,7 +487,7 @@ function writeAudit(db, req, entity, filter, counts, keep) {
     data: {
       actorId: req.user?.id ?? null,
       action: 'admin.purge',
-      targetType: entity === 'assignments' ? 'Assignment' : 'Asset',
+      targetType: AUDIT_TARGET_TYPE[entity],
       targetId: null,
       meta: { entity, filter, ...(keep ? { keep } : {}), ...counts },
       ip: req.ip,
@@ -442,6 +542,16 @@ router.post(
           await tx.returnRecord.deleteMany({ where: { assignmentId: { in: ids } } }); // comparison fields cascade
           // Items, phone details and photos cascade from the assignment row.
           deleted = (await tx.assignment.deleteMany({ where: { id: { in: ids } } })).count;
+        } else if (entity === 'accounts') {
+          photoPaths = (await tx.photo.findMany({ where: { accountId: { in: ids } }, select: { path: true } })).map((p) => p.path);
+          // Photos cascade from the account row. The two guardrails are re-applied in the DELETE itself: the history
+          // FK is ON DELETE SET NULL, so an account bound between the read and the delete would silently lose its
+          // handover instead of erroring — and this purge never deletes a row it reported as blocked.
+          deleted = (
+            await tx.account.deleteMany({
+              where: { id: { in: ids }, currentAssignmentId: null, phoneAssignmentDetails: { none: {} } },
+            })
+          ).count;
         } else {
           photoPaths = (await tx.photo.findMany({ where: { assetId: { in: ids } }, select: { path: true } })).map((p) => p.path);
           // Custom values, the phone detail and the photos cascade from the asset row.
