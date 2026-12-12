@@ -173,8 +173,50 @@ export interface Account {
   isWhatsAppBackup: boolean
   isActive: boolean
   currentAssignmentId: string | null
+  /**
+   * Phase 21 / FE-21A — who holds this login right now (BE-21A adds it to the list and detail rows).
+   * `null` = free. No password material travels with it.
+   */
+  currentAssignment?: AccountAssignmentInfo | null
   notes: string | null
   createdAt?: string | null
+}
+
+/**
+ * Phase 21 / FE-21A — the holder of an account (BE-21A's `currentAssignment`). `assignmentCode` links to
+ * `/assignments/:id`, `employee.fullName` is the name shown under the Assigned badge, `assignedAt` is when
+ * the handover started. `employee` can be null on a row the server could not resolve.
+ */
+export interface AccountAssignmentInfo {
+  id: string
+  assignmentCode: string
+  status: string
+  assignedAt: string | null
+  employee: { id: string; fullName: string } | null
+}
+
+/**
+ * Phase 21 / FE-21A — one account a bulk action left alone. `identifier` is null when the id no longer
+ * exists (the server has no row to name). `reason` is the API's own sentence (`not found` / `unchanged` /
+ * `not an email account` / `assigned to <name> — return the handover first` / …); the page translates the
+ * known ones and shows anything else exactly as sent.
+ */
+export interface AccountBulkSkipped {
+  id: string
+  identifier: string | null
+  reason: string
+}
+
+/** Answer of `POST /accounts/bulk/active` and `/bulk/backup`: the identifiers that changed, plus the rows skipped. */
+export interface AccountBulkUpdateResult {
+  updated: string[]
+  skipped: AccountBulkSkipped[]
+}
+
+/** Answer of `POST /accounts/bulk/delete`: the identifiers that were removed, plus the rows the server refused. */
+export interface AccountBulkDeleteResult {
+  deleted: string[]
+  skipped: AccountBulkSkipped[]
 }
 
 /** Write payload for POST /accounts and PATCH /accounts/:id (FE-10). `password` is required on

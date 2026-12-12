@@ -6,7 +6,7 @@ import {
   normWorkIdentity, unwrap, normHandoverHistory,
 } from './normalize'
 import type {
-  Account, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
+  Account, AccountAssignmentInfo, AccountBulkDeleteResult, AccountBulkSkipped, AccountBulkUpdateResult, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
   BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, BulkEmployeeDeleteResult, BulkEmployeeSkipped, BulkEmployeeStatusResult, BulkReturnResult, Category, CategoryField, CategoryFieldSavePayload,
   CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload,
   ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, PurgeApplyResult,
@@ -258,13 +258,99 @@ export function useAssetTimeline(assetId: string | undefined, page = 1, search =
 }
 
 /* ---------- Accounts ---------- */
-export function useAccounts(filters: { q?: string; kind?: string; identifier?: string; subcategory?: string; isWhatsAppBackup?: boolean; isActive?: boolean; sort?: string; order?: 'asc' | 'desc'; page?: number; pageSize?: number }, enabled = true) {
+
+/**
+ * Phase 21 / FE-21A — the assignment BE-21A puts on every row (`{ id, assignmentCode, status, assignedAt,
+ * employee { id, fullName } }`). `normAccount` is shared with create/edit/decrypt and keeps its narrow row, so
+ * the holder is read from the same response here instead of widening another phase's normalizer.
+ */
+function normAccountAssignment(raw: unknown): AccountAssignmentInfo | null {
+  const a = (raw ?? null) as R | null
+  if (!a || !a.id) return null
+  const emp = (a.employee ?? null) as R | null
+  return {
+    id: String(a.id),
+    assignmentCode: String(a.assignmentCode ?? ''),
+    status: String(a.status ?? ''),
+    assignedAt: a.assignedAt ? String(a.assignedAt) : null,
+    employee: emp && emp.id ? { id: String(emp.id), fullName: String(emp.fullName ?? '') } : null,
+  }
+}
+
+/**
+ * `GET /accounts` — Phase 21 / BE-21A adds `employeeId` (accounts that employee holds), `roomId` (held by
+ * someone in that room), `subcategory` (exact, case-insensitive) and `assigned=free|assigned`, the explicit
+ * alias of `inUse`. `sort=inUse` orders by the holding assignment.
+ */
+export function useAccounts(filters: { q?: string; kind?: string; identifier?: string; subcategory?: string; employeeId?: string; roomId?: string; assigned?: 'free' | 'assigned'; isWhatsAppBackup?: boolean; isActive?: boolean; sort?: string; order?: 'asc' | 'desc'; page?: number; pageSize?: number }, enabled = true) {
   return useQuery({
     queryKey: ['accounts', filters],
     enabled,
     placeholderData: keepPreviousData,
-    queryFn: async () => normList(await api.get('/accounts', filters as any), normAccount),
+    queryFn: async () => {
+      const raw = await api.get('/accounts', filters as any)
+      const list = normList(raw, normAccount)
+      // The holder is on the SAME payload; map it back by id onto the normalized rows.
+      const rows = ((raw as R)?.data ?? []) as R[]
+      const byId = new Map(rows.map((r) => [String(r.id), r.currentAssignment]))
+      return { ...list, items: list.items.map((a) => ({ ...a, currentAssignment: normAccountAssignment(byId.get(a.id)) })) }
+    },
   })
+}
+
+/* ---------- Phase 21 FE-21A: bulk active / backup / delete ---------- */
+
+/** One skipped row as the three bulk endpoints send it: `{ id, identifier, reason }`. */
+function normAccountBulkSkipped(raw: unknown): AccountBulkSkipped[] {
+  if (!Array.isArray(raw)) return []
+  return raw.map((s) => {
+    const row = (s ?? {}) as R
+    return {
+      id: String(row.id ?? ''),
+      identifier: typeof row.identifier === 'string' && row.identifier ? row.identifier : null,
+      reason: String(row.reason ?? ''),
+    }
+  })
+}
+
+const identifiers = (v: unknown): string[] => (Array.isArray(v) ? v.map((n) => String(n)) : [])
+
+/**
+ * One of the three bulk routes, 1..100 ids, one row per id in the answer — a batch never fails as a whole.
+ * Every one of them changes account rows only: no handover is closed, no assignment row is touched.
+ */
+function useAccountBulk<B>(path: '/accounts/bulk/active' | '/accounts/bulk/backup' | '/accounts/bulk/delete') {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: B): Promise<AccountBulkUpdateResult & AccountBulkDeleteResult> => {
+      const data = unwrap(await api.post<R>(path, body)) as R
+      return { updated: identifiers(data?.updated), deleted: identifiers(data?.deleted), skipped: normAccountBulkSkipped(data?.skipped) }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['accounts'] })
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
+    },
+  })
+}
+
+/** `POST /accounts/bulk/active { ids, isActive }` — the flag only; a row already in that state is skipped `unchanged`. */
+export function useBulkSetAccountsActive() {
+  return useAccountBulk<{ ids: string[]; isActive: boolean }>('/accounts/bulk/active')
+}
+
+/** `POST /accounts/bulk/backup { ids, isWhatsAppBackup }` — Gmail only; every other kind is skipped `not an email account`. */
+export function useBulkSetAccountsBackup() {
+  return useAccountBulk<{ ids: string[]; isWhatsAppBackup: boolean }>('/accounts/bulk/backup')
+}
+
+/**
+ * `POST /accounts/bulk/delete { ids }` — the server refuses an account that is assigned right now
+ * (`assigned to <name> — return the handover first`) and one any handover history used
+ * (`used in a handover — set it inactive instead`), and never cascades.
+ */
+export function useBulkDeleteAccounts() {
+  return useAccountBulk<{ ids: string[] }>('/accounts/bulk/delete')
 }
 
 export function decryptAccount(id: string) {
