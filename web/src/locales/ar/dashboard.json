@@ -2,19 +2,79 @@
   "welcome": "مرحبًا، {{name}}",
   "subtitle": "نظرة عامة على مخزون تقنية المعلومات للمجموعة",
   "scopedSubtitle": "عرض بيانات الغرفة {{room}}",
+  "asOf": "بحسب {{time}}",
+  "loading": "جارٍ تحميل لوحة المعلومات…",
+  "error": "تعذر تحميل لوحة المعلومات — الأرقام أدناه من آخر تحميل ناجح.",
+  "justNow": "الآن",
+
+  "actions": {
+    "title": "إجراءات سريعة",
+    "assignPhone": "تخصيص هاتف",
+    "assignAsset": "تخصيص أصل",
+    "scan": "مسح",
+    "printLabels": "طباعة الملصقات",
+    "backup": "نسخ احتياطي"
+  },
+
+  "attention": {
+    "title": "بحاجة إلى متابعة",
+    "loading": "جارٍ التحقق مما يحتاج إلى متابعة…",
+    "error": "لم يتم تحميل قائمة المتابعة — بقية لوحة المعلومات تعمل.",
+    "nothingHere": "لا شيء هنا",
+    "seeAll": "عرض الكل ({{n}})",
+    "seeAllAria": "عرض الكل ({{n}}): {{title}}",
+    "allClear": "كل شيء على ما يرام — لا شيء يحتاج إلى متابعة الآن.",
+    "hint": {
+      "expected": "المتوقع {{date}}",
+      "lastBackup": "آخر نسخة احتياطية {{when}}",
+      "neverBackedUp": "لم تُنسخ احتياطيًا أبدًا",
+      "openItem": "عنصر مفتوح"
+    }
+  },
+
+  "counts": {
+    "assets": "الأصول",
+    "available": "متاح",
+    "assigned": "مخصص",
+    "phones": "الهواتف",
+    "employees": "الموظفون",
+    "writtenOff": "{{n}} مشطوب"
+  },
+
+  "backups": {
+    "title": "نسخ WhatsApp الاحتياطية",
+    "caption": "{{ok}} من {{total}} هاتفًا نُسخت احتياطيًا خلال 7 أيام",
+    "empty": "لا توجد عهدة هاتف تحمل رقم WhatsApp بعد.",
+    "colEmployee": "الموظف",
+    "colRoom": "الغرفة",
+    "colNumber": "الرقم",
+    "colLastBackup": "آخر نسخة",
+    "colDays": "الأيام المنقضية",
+    "colStorage": "التخزين",
+    "never": "أبدًا",
+    "needsBackup": "بحاجة إلى نسخة احتياطية",
+    "storage": "{{used}} / {{total}} غيغابايت",
+    "dash": "—"
+  },
+
+  "rooms": {
+    "title": "الأصول حسب الغرفة",
+    "empty": "لا توجد غرف بعد.",
+    "colRoom": "الغرفة",
+    "colEmployees": "الموظفون",
+    "colAssets": "الأصول",
+    "colAssigned": "المخصصة",
+    "colPhones": "الهواتف"
+  },
+
+  "activity": {
+    "title": "النشاط الأخير",
+    "empty": "لم يحدث شيء بعد.",
+    "viewAll": "سجل التدقيق"
+  },
+
   "scanAria": "مسح أصل أو عهدة",
   "scanSticker": "امسح ملصقًا",
   "openScanner": "فتح الماسح الكامل",
-  "totalAssets": "إجمالي الأصول",
-  "available": "متاح",
-  "assigned": "مخصص",
-  "employees": "الموظفون",
-  "accounts": "الحسابات",
-  "recentAssets": "أحدث الأصول",
-  "viewAll": "عرض الكل",
-  "noAssets": "لا توجد أصول مسجلة بعد.",
-  "quickActions": "إجراءات سريعة",
-  "registerAsset": "تسجيل أصل",
-  "browseAssets": "تصفح الأصول",
-  "employeeDirectory": "دليل الموظفين"
+  "scanToggle": "إظهار أو إخفاء الماسح"
 }

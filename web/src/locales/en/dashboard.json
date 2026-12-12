@@ -2,19 +2,79 @@
   "welcome": "Welcome, {{name}}",
   "subtitle": "Overview of the clinic group’s IT inventory",
   "scopedSubtitle": "Showing data for room {{room}}",
+  "asOf": "as of {{time}}",
+  "loading": "Loading the dashboard…",
+  "error": "The dashboard could not be loaded — the numbers below are from the last successful load.",
+  "justNow": "just now",
+
+  "actions": {
+    "title": "Quick actions",
+    "assignPhone": "Assign phone",
+    "assignAsset": "Assign asset",
+    "scan": "Scan",
+    "printLabels": "Print labels",
+    "backup": "Backup"
+  },
+
+  "attention": {
+    "title": "Needs attention",
+    "loading": "Checking what needs attention…",
+    "error": "The attention list could not be loaded — the rest of the dashboard still works.",
+    "nothingHere": "Nothing here",
+    "seeAll": "See all {{n}}",
+    "seeAllAria": "See all {{n}}: {{title}}",
+    "allClear": "All clear — nothing needs attention right now.",
+    "hint": {
+      "expected": "expected {{date}}",
+      "lastBackup": "last backup {{when}}",
+      "neverBackedUp": "never backed up",
+      "openItem": "open item"
+    }
+  },
+
+  "counts": {
+    "assets": "Assets",
+    "available": "Available",
+    "assigned": "Assigned",
+    "phones": "Phones",
+    "employees": "Employees",
+    "writtenOff": "{{n}} written off"
+  },
+
+  "backups": {
+    "title": "WhatsApp backups",
+    "caption": "{{ok}} of {{total}} phones backed up within 7 days",
+    "empty": "No phone handover carries a WhatsApp number yet.",
+    "colEmployee": "Employee",
+    "colRoom": "Room",
+    "colNumber": "Number",
+    "colLastBackup": "Last backup",
+    "colDays": "Days since",
+    "colStorage": "Storage",
+    "never": "never",
+    "needsBackup": "needs a backup",
+    "storage": "{{used}} / {{total}} GB",
+    "dash": "—"
+  },
+
+  "rooms": {
+    "title": "Inventory by room",
+    "empty": "No rooms are set up yet.",
+    "colRoom": "Room",
+    "colEmployees": "Employees",
+    "colAssets": "Assets",
+    "colAssigned": "Assigned",
+    "colPhones": "Phones"
+  },
+
+  "activity": {
+    "title": "Recent activity",
+    "empty": "Nothing has happened yet.",
+    "viewAll": "Audit log"
+  },
+
   "scanAria": "Scan an asset or assignment",
   "scanSticker": "Scan a sticker",
   "openScanner": "Open the full scanner",
-  "totalAssets": "Total assets",
-  "available": "Available",
-  "assigned": "Assigned",
-  "employees": "Employees",
-  "accounts": "Accounts",
-  "recentAssets": "Recent assets",
-  "viewAll": "View all",
-  "noAssets": "No assets registered yet.",
-  "quickActions": "Quick actions",
-  "registerAsset": "Register asset",
-  "browseAssets": "Browse assets",
-  "employeeDirectory": "Employee directory"
+  "scanToggle": "Show or hide the scanner"
 }

@@ -2,19 +2,79 @@
   "welcome": "Hoş geldin, {{name}}",
   "subtitle": "Klinik grubunun BT envanterine genel bakış",
   "scopedSubtitle": "{{room}} odasının verileri gösteriliyor",
+  "asOf": "{{time}} itibarıyla",
+  "loading": "Pano yükleniyor…",
+  "error": "Pano yüklenemedi — aşağıdaki sayılar son başarılı yüklemeden.",
+  "justNow": "az önce",
+
+  "actions": {
+    "title": "Hızlı işlemler",
+    "assignPhone": "Telefon zimmetle",
+    "assignAsset": "Demirbaş zimmetle",
+    "scan": "Tara",
+    "printLabels": "Etiket yazdır",
+    "backup": "Yedek"
+  },
+
+  "attention": {
+    "title": "İlgi gerektirenler",
+    "loading": "İlgi gerektirenler kontrol ediliyor…",
+    "error": "İlgi listesi yüklenemedi — panonun geri kalanı çalışıyor.",
+    "nothingHere": "Burada bir şey yok",
+    "seeAll": "Tümünü gör ({{n}})",
+    "seeAllAria": "Tümünü gör ({{n}}): {{title}}",
+    "allClear": "Her şey yolunda — şu anda ilgi gerektiren bir şey yok.",
+    "hint": {
+      "expected": "beklenen {{date}}",
+      "lastBackup": "son yedek {{when}}",
+      "neverBackedUp": "hiç yedeklenmemiş",
+      "openItem": "açık kalem"
+    }
+  },
+
+  "counts": {
+    "assets": "Demirbaş",
+    "available": "Müsait",
+    "assigned": "Zimmetli",
+    "phones": "Telefon",
+    "employees": "Personel",
+    "writtenOff": "{{n}} kayıttan düşülmüş"
+  },
+
+  "backups": {
+    "title": "WhatsApp yedekleri",
+    "caption": "{{total}} telefonun {{ok}} tanesi 7 gün içinde yedeklenmiş",
+    "empty": "WhatsApp numarası taşıyan bir telefon zimmeti henüz yok.",
+    "colEmployee": "Personel",
+    "colRoom": "Oda",
+    "colNumber": "Numara",
+    "colLastBackup": "Son yedek",
+    "colDays": "Geçen gün",
+    "colStorage": "Depolama",
+    "never": "hiç",
+    "needsBackup": "yedek gerekiyor",
+    "storage": "{{used}} / {{total}} GB",
+    "dash": "—"
+  },
+
+  "rooms": {
+    "title": "Odaya göre envanter",
+    "empty": "Henüz oda tanımlanmamış.",
+    "colRoom": "Oda",
+    "colEmployees": "Personel",
+    "colAssets": "Demirbaş",
+    "colAssigned": "Zimmetli",
+    "colPhones": "Telefon"
+  },
+
+  "activity": {
+    "title": "Son hareketler",
+    "empty": "Henüz bir hareket yok.",
+    "viewAll": "Denetim kaydı"
+  },
+
   "scanAria": "Demirbaş veya zimmet tara",
   "scanSticker": "Etiket tara",
   "openScanner": "Tam tarayıcıyı aç",
-  "totalAssets": "Toplam demirbaş",
-  "available": "Müsait",
-  "assigned": "Zimmetli",
-  "employees": "Personel",
-  "accounts": "Hesaplar",
-  "recentAssets": "Son demirbaşlar",
-  "viewAll": "Tümünü gör",
-  "noAssets": "Henüz demirbaş kaydı yok.",
-  "quickActions": "Hızlı işlemler",
-  "registerAsset": "Demirbaş kaydet",
-  "browseAssets": "Demirbaşlara göz at",
-  "employeeDirectory": "Personel listesi"
+  "scanToggle": "Tarayıcıyı göster veya gizle"
 }

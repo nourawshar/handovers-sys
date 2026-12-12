@@ -649,6 +649,8 @@ export function useBulkReturnAssignments() {
       qc.invalidateQueries({ queryKey: ['assets'] })
       qc.invalidateQueries({ queryKey: ['asset'] })
       qc.invalidateQueries({ queryKey: ['attention'] })
+      // Phase 20 — the dashboard prints the same counts from one request; a closed handover changes it too.
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
       qc.invalidateQueries({ queryKey: ['audit-logs'] })
     },
@@ -1402,6 +1404,8 @@ export function usePurgeApply() {
       qc.invalidateQueries({ queryKey: ['asset'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
       qc.invalidateQueries({ queryKey: ['attention'] })
+      // Phase 20 — a purge deletes rows the dashboard counts; its one request must not survive it.
+      qc.invalidateQueries({ queryKey: ['dashboard-summary'] })
       qc.invalidateQueries({ queryKey: ['audit-logs'] })
     },
   })
@@ -1477,6 +1481,270 @@ export function useSearch(term: string) {
         results[key] = bucket.map(normSearchRow).filter((row): row is SearchRow => row !== null)
       }
       return results
+    },
+  })
+}
+
+/* ---------- Phase 20 FE-20A: the dashboard, one request (GET /dashboard/summary) ---------- */
+
+/**
+ * `GET /dashboard/summary` (docs/PHASE_20_DASHBOARD.md §1) is the whole page: the seven counters, the five
+ * attention groups, the WhatsApp backup table, the inventory per room and per department, the condition
+ * breakdown, four health numbers and the last ten audit rows.
+ *
+ * Two rules decide the shape of this hook:
+ *  - **Every number on the page comes from here.** The page never counts a fetched list, so no two blocks
+ *    can disagree and a paged list can never make a headline number wrong.
+ *  - **A missing or malformed block must not take the page down.** Each block is normalised on its own and
+ *    falls back to zero/empty, so one odd row costs one line, not the dashboard.
+ *
+ * `seeAllHref` / `href` are in-app paths: anything that is not a `/`-rooted string is dropped (an external
+ * URL in a payload must never become a link on the operator's dashboard).
+ */
+
+export interface DashboardCounts {
+  assets: number
+  available: number
+  assigned: number
+  employees: number
+  activeAssignments: number
+  phones: number
+  accounts: number
+}
+
+/** One attention group plus the list it opens (`seeAllHref`, carrying the same filters as every item). */
+export interface DashboardAttentionGroup extends AttentionGroup {
+  seeAllHref: string
+}
+
+export interface DashboardAttention {
+  overdueReturns: DashboardAttentionGroup
+  staleBackups: DashboardAttentionGroup
+  unreturnedOpen: DashboardAttentionGroup
+  poorCondition: DashboardAttentionGroup
+  missingPhotos: DashboardAttentionGroup
+}
+
+/** One row of the backup table: `daysSince` is whole days and null only when the phone was never backed up. */
+export interface DashboardBackupRow {
+  assignmentId: string
+  assignmentCode: string
+  employee: string
+  room: string | null
+  phoneNumber: string | null
+  lastBackupAt: string | null
+  daysSince: number | null
+  gbUsed: number | null
+  gbTotal: number | null
+  chatsNormal: number | null
+  chatsArchived: number | null
+  href: string
+}
+
+/** `total`/`stale` count every ACTIVE phone handover; `rows` is the first 20, worst first. */
+export interface DashboardBackups {
+  total: number
+  stale: number
+  rows: DashboardBackupRow[]
+}
+
+/** One room of the inventory table — 'ASSIGNED' is a name of a status, so `assigned` is its count. */
+export interface DashboardRoomRow {
+  roomId: string
+  code: string
+  teamType: string
+  employees: number
+  assets: number
+  assigned: number
+  phones: number
+}
+
+export interface DashboardDepartmentRow {
+  departmentId: string
+  name: string
+  employees: number
+  activeAssignments: number
+}
+
+export interface DashboardConditionRow {
+  condition: string
+  count: number
+}
+
+/** The four numbers behind the attention cards, computed server-side from the same rows. */
+export interface DashboardHealth {
+  poorDamaged: number
+  missingPhotos: number
+  disposed: number
+  staleBackups: number
+}
+
+/** One audit row: `summary` is the target's human name, `href` where that target lives in the app. */
+export interface DashboardActivityEntry {
+  id: string
+  at: string | null
+  actor: string | null
+  action: string
+  entity: string | null
+  entityId: string | null
+  summary: string | null
+  href: string | null
+}
+
+export interface DashboardSummary {
+  /** When the server built the answer — the page prints it, it never stamps its own clock. */
+  asOf: string | null
+  counts: DashboardCounts
+  attention: DashboardAttention
+  backups: DashboardBackups
+  byRoom: DashboardRoomRow[]
+  byDepartment: DashboardDepartmentRow[]
+  conditions: DashboardConditionRow[]
+  health: DashboardHealth
+  activity: DashboardActivityEntry[]
+}
+
+/** A number, or `fallback` when the server sent nothing usable (null, '', 'abc'). */
+const numOr = (v: unknown, fallback = 0): number => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : fallback
+}
+
+/** A number, or null when the server sent nothing — a missing size must print as '—', never as 0. */
+const numOrNull = (v: unknown): number | null =>
+  v === null || v === undefined || v === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null)
+
+/** A string, or '' — for the label/name fields the server always sends but might not. */
+const textOr = (v: unknown): string =>
+  typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v)
+
+/** An in-app path, or `fallback`: an href that is not `/`-rooted is never rendered as a link. */
+const inAppPath = (v: unknown, fallback: string): string =>
+  typeof v === 'string' && v.startsWith('/') ? v : fallback
+
+function normDashboardCounts(raw: R | undefined): DashboardCounts {
+  const c = raw ?? {}
+  return {
+    assets: numOr(c.assets),
+    available: numOr(c.available),
+    assigned: numOr(c.assigned),
+    employees: numOr(c.employees),
+    activeAssignments: numOr(c.activeAssignments),
+    phones: numOr(c.phones),
+    accounts: numOr(c.accounts),
+  }
+}
+
+function normDashboardGroup(raw: R | undefined): DashboardAttentionGroup {
+  const g = raw ?? {}
+  const items = Array.isArray(g.items) ? (g.items as R[]).map(normAttentionItem) : []
+  const count = Number(g.count)
+  return {
+    count: Number.isFinite(count) ? count : items.length,
+    items,
+    seeAllHref: inAppPath(g.seeAllHref, '#'),
+  }
+}
+
+function normDashboardAttention(raw: R | undefined): DashboardAttention {
+  const a = raw ?? {}
+  return {
+    overdueReturns: normDashboardGroup(a.overdueReturns),
+    staleBackups: normDashboardGroup(a.staleBackups),
+    unreturnedOpen: normDashboardGroup(a.unreturnedOpen),
+    poorCondition: normDashboardGroup(a.poorCondition),
+    missingPhotos: normDashboardGroup(a.missingPhotos),
+  }
+}
+
+function normDashboardBackupRow(x: R): DashboardBackupRow {
+  return {
+    assignmentId: textOr(x?.assignmentId),
+    assignmentCode: textOr(x?.assignmentCode),
+    employee: textOr(x?.employee),
+    room: typeof x?.room === 'string' && x.room ? x.room : null,
+    phoneNumber: typeof x?.phoneNumber === 'string' && x.phoneNumber ? x.phoneNumber : null,
+    lastBackupAt: typeof x?.lastBackupAt === 'string' ? x.lastBackupAt : null,
+    daysSince: numOrNull(x?.daysSince),
+    gbUsed: numOrNull(x?.gbUsed),
+    gbTotal: numOrNull(x?.gbTotal),
+    chatsNormal: numOrNull(x?.chatsNormal),
+    chatsArchived: numOrNull(x?.chatsArchived),
+    href: inAppPath(x?.href, ''),
+  }
+}
+
+function normDashboardBackups(raw: R | undefined): DashboardBackups {
+  const b = raw ?? {}
+  const rows = Array.isArray(b.rows) ? (b.rows as R[]).map(normDashboardBackupRow) : []
+  return { total: numOr(b.total), stale: numOr(b.stale), rows }
+}
+
+function normDashboardRoom(x: R): DashboardRoomRow {
+  return {
+    roomId: textOr(x?.roomId),
+    code: textOr(x?.code),
+    teamType: textOr(x?.teamType),
+    employees: numOr(x?.employees),
+    assets: numOr(x?.assets),
+    assigned: numOr(x?.assigned),
+    phones: numOr(x?.phones),
+  }
+}
+
+function normDashboardActivity(x: R): DashboardActivityEntry {
+  return {
+    id: textOr(x?.id),
+    at: typeof x?.at === 'string' ? x.at : null,
+    actor: typeof x?.actor === 'string' && x.actor ? x.actor : null,
+    action: textOr(x?.action),
+    entity: typeof x?.entity === 'string' && x.entity ? x.entity : null,
+    entityId: typeof x?.entityId === 'string' ? x.entityId : null,
+    summary: typeof x?.summary === 'string' && x.summary ? x.summary : null,
+    href: typeof x?.href === 'string' && x.href.startsWith('/') ? x.href : null,
+  }
+}
+
+/**
+ * `GET /dashboard/summary` — one request for the whole dashboard page.
+ *
+ * This replaces the five per-block list requests the page used to make (and the separate `GET /attention`
+ * the panel made): one round trip, one scope decision on the server, and no client-side counting.
+ */
+export function useDashboardSummary(enabled = true) {
+  return useQuery({
+    queryKey: ['dashboard-summary'],
+    enabled,
+    // The dashboard is a snapshot: opening it twice within a minute must not double the queries, and every
+    // mutation that changes a row invalidates this key (see useReturnAssignment / usePurgeApply).
+    staleTime: 60_000,
+    queryFn: async (): Promise<DashboardSummary> => {
+      const body = ((unwrap(await api.get<R>('/dashboard/summary')) ?? {}) as R)
+      return {
+        asOf: typeof body.asOf === 'string' ? body.asOf : null,
+        counts: normDashboardCounts(body.counts as R | undefined),
+        attention: normDashboardAttention(body.attention as R | undefined),
+        backups: normDashboardBackups(body.backups as R | undefined),
+        byRoom: Array.isArray(body.byRoom) ? (body.byRoom as R[]).map(normDashboardRoom) : [],
+        byDepartment: Array.isArray(body.byDepartment)
+          ? (body.byDepartment as R[]).map((d) => ({
+              departmentId: textOr(d?.departmentId),
+              name: textOr(d?.name),
+              employees: numOr(d?.employees),
+              activeAssignments: numOr(d?.activeAssignments),
+            }))
+          : [],
+        conditions: Array.isArray(body.conditions)
+          ? (body.conditions as R[]).map((c) => ({ condition: textOr(c?.condition), count: numOr(c?.count) }))
+          : [],
+        health: {
+          poorDamaged: numOr((body.health as R | undefined)?.poorDamaged),
+          missingPhotos: numOr((body.health as R | undefined)?.missingPhotos),
+          disposed: numOr((body.health as R | undefined)?.disposed),
+          staleBackups: numOr((body.health as R | undefined)?.staleBackups),
+        },
+        activity: Array.isArray(body.activity) ? (body.activity as R[]).map(normDashboardActivity) : [],
+      }
     },
   })
 }
