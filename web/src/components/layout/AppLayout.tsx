@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import {
-  BarChart3, Boxes, Building2, DatabaseBackup, DoorOpen, FileSpreadsheet, FolderTree, Hash, KeyRound, LayoutDashboard, LogOut, Menu,
+  BarChart3, Boxes, Building2, DatabaseBackup, DoorOpen, FileSpreadsheet, FolderTree, KeyRound, LayoutDashboard, LogOut, Menu,
   ClipboardList, ScanBarcode, ScrollText, Search, Trash2, Users, UserCog, X, type LucideIcon,
 } from 'lucide-react'
 import { useAuthStore, useUiStore } from '@/store/auth'
@@ -58,10 +58,6 @@ const NAV: NavGroup[] = [
     items: [
       { to: '/settings/categories', labelKey: 'items.categories', icon: FolderTree, access: 'settings.categories' },
       { to: '/settings/users', labelKey: 'items.users', icon: UserCog, access: 'settings.users' },
-      // Phase 23 FE-23 — the code counters behind every new asset/assignment number: ADMIN only.
-      // The label lives in the `settings` namespace with the rest of the panel; no RouteKey exists for
-      // it on purpose (permissions.ts belongs to no card), so the item declares the page's own gate.
-      { to: '/settings/numbering', labelKey: 'settings:numbering.navLabel', icon: Hash, adminOnly: true },
       // Phase 14 FE-B — the backup file carries every record and the stored passwords: ADMIN only.
       // No RouteKey exists for it on purpose (permissions.ts is not this card's file), so the item
       // declares the same gate the page itself enforces.
