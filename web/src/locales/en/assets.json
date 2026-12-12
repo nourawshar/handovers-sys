@@ -28,7 +28,15 @@
     "colCreated": "Created",
     "colView": "View",
     "colImeiSerial": "IMEI / Serial",
-    "clearFilters": "Clear filters"
+    "clearFilters": "Clear filters",
+    "quickHeading": "Quick filters",
+    "poorDamaged": "Poor or damaged",
+    "noPhotos": "No photos",
+    "photo": "Photo",
+    "chips": {
+      "remove": "Remove the {{label}} filter",
+      "separator": ", "
+    }
   },
   "delete": {
     "action": "Archive",

@@ -18,6 +18,25 @@ import { AssetError, ConditionLabel, Pager, StatusLabel, enumLabel } from './ass
 
 const PAGE_SIZE = 25
 
+/** `1` / `true` are the two spellings the API's flag query accepts; anything else is “off”. */
+const isFlagOn = (v: string) => v === '1' || v === 'true'
+
+const CONDITION_VALUES = new Set<string>(CONDITIONS)
+
+/**
+ * Phase 20 FE-20B — the dashboard's poor/damaged card links to `/assets?conditionIn=POOR,DAMAGED`. The list is a
+ * comma list the route validates, and an unknown value is a 400 that names the allowed ones, so it is checked
+ * against the same enum the panel's own select offers: a typo'd link lands on the plain list, never on an error.
+ */
+function parseConditionIn(raw: string): string[] {
+  const out: string[] = []
+  for (const part of raw.split(',')) {
+    const value = part.trim().toUpperCase()
+    if (CONDITION_VALUES.has(value) && !out.includes(value)) out.push(value)
+  }
+  return out
+}
+
 /**
  * Per-row archive button. Phase 17: `DELETE /assets/:id` never deletes — it archives (status → Disposed) and
  * keeps history, photos and account rows, so the affordance is Archive, not Delete. A 409 means the item is in
@@ -64,7 +83,7 @@ export default function AssetListPage() {
   /* ---------- Phase 18: one source of truth = the URL ---------- */
   // Every filter, the sort key, the order and the page live in the URL, so opening an asset and
   // pressing Back lands on the SAME filtered rows — and a filtered list can be bookmarked or shared.
-  const f = useListUrlState(['q', 'categoryId', 'condition', 'status', 'holderId', 'sort', 'order', 'page'])
+  const f = useListUrlState(['q', 'categoryId', 'condition', 'conditionIn', 'status', 'holderId', 'missingPhoto', 'sort', 'order', 'page'])
   useScrollRestore(location.pathname)
   const { sort, order, toggle } = useSort('createdAt', 'desc')
   const categories = useCategories()
@@ -84,6 +103,9 @@ export default function AssetListPage() {
 
   const categoryId = f.get('categoryId')
   const condition = f.get('condition')
+  /** Phase 20 FE-20B — the two filters the dashboard's asset cards link to (`conditionIn`, `missingPhoto=1`). */
+  const conditionList = parseConditionIn(f.get('conditionIn'))
+  const missingPhoto = isFlagOn(f.get('missingPhoto'))
   const status = f.get('status')
   const holderId = f.get('holderId')
   const page = Math.max(1, Number(f.get('page')) || 1)
@@ -96,6 +118,14 @@ export default function AssetListPage() {
   }
 
   const isImei = /^\d{6,17}$/.test(dq)
+  /**
+   * `conditionIn` / `missingPhoto` are Phase 20 BE-20B keys that `useAssets`'s `AssetFilters` type does not carry yet
+   * (web/src/api/hooks.ts is FE-20A's file this phase). `api.get` forwards whatever it is given, and a spread — not a
+   * cast — keeps the values visible here without tripping TypeScript's excess-property check on the call.
+   */
+  const dashboardParams: Record<string, string> = {}
+  if (conditionList.length) dashboardParams.conditionIn = conditionList.join(',')
+  if (missingPhoto) dashboardParams.missingPhoto = '1'
   const list = useAssets(
     {
       q: isImei ? undefined : dq || undefined,
@@ -107,6 +137,7 @@ export default function AssetListPage() {
       hideDisposed: status === 'DISPOSED' ? undefined : true,
       holderId: holderId || undefined,
       ...sortParams(sort, order),
+      ...dashboardParams,
       page,
       pageSize: PAGE_SIZE,
     },
@@ -114,6 +145,30 @@ export default function AssetListPage() {
   )
   const data = list.data
   const isAdmin = can(user?.role, 'assets.edit')
+
+  /* ---------- Phase 20 FE-20B: the incoming filter reads back as a removable chip ---------- */
+  // The dashboard's cards land here with their filters in the URL. A filter that has no control of its own in the
+  // panel is controlled by its chip — removing the chip clears the param, the same way a select's ✕ would.
+  const chips: { key: string; label: string; value?: string; remove: () => void }[] = []
+  const conditionText = condition ? enumLabel(t, 'condition', condition) : ''
+  const conditionInText = conditionList.map((c) => enumLabel(t, 'condition', c)).join(t('list.chips.separator'))
+  if (dq) chips.push({ key: 'q', label: t('common:search'), value: dq, remove: () => { setQInput(''); f.set({ q: '', page: null }) } })
+  if (categoryId) chips.push({
+    key: 'categoryId',
+    label: t('common:category'),
+    value: (categories.data ?? []).find((c) => c.id === categoryId)?.name ?? '—',
+    remove: () => setFilter({ categoryId: '' }),
+  })
+  if (condition) chips.push({ key: 'condition', label: t('common:condition'), value: conditionText, remove: () => setFilter({ condition: '' }) })
+  if (conditionList.length) chips.push({ key: 'conditionIn', label: t('common:condition'), value: conditionInText, remove: () => setFilter({ conditionIn: '' }) })
+  if (status) chips.push({ key: 'status', label: t('common:status'), value: enumLabel(t, 'status', status), remove: () => setFilter({ status: '' }) })
+  if (holderId) chips.push({
+    key: 'holderId',
+    label: t('list.colHolder'),
+    value: (employees.data?.items ?? []).find((e) => e.id === holderId)?.fullName ?? '—',
+    remove: () => setFilter({ holderId: '' }),
+  })
+  if (missingPhoto) chips.push({ key: 'missingPhoto', label: t('list.photo'), value: t('list.noPhotos'), remove: () => setFilter({ missingPhoto: '' }) })
 
   /* ---------- Phase 11: label selection ---------- */
   // Selection is page state on purpose: opening the sheet unmounts this page, and coming back
@@ -212,40 +267,93 @@ export default function AssetListPage() {
         <BulkEditDialog ids={bulkIds} onClose={() => setBulkIds(null)} onSaved={onBulkSaved} />
       )}
 
-      <div className="card mb-4 grid items-start gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div className="relative sm:col-span-2 lg:col-span-1">
-          <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
-          <Input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={t('list.searchPlaceholder')} className="ps-9" aria-label={t('list.searchAria')} />
+      <div className="card mb-4 p-4">
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative sm:col-span-2 lg:col-span-1">
+            <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
+            <Input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={t('list.searchPlaceholder')} className="ps-9" aria-label={t('list.searchAria')} />
+          </div>
+          <SearchableSelect
+            options={(categories.data ?? []).map((c) => ({ value: c.id, label: `${c.parentId ? '— ' : ''}${c.name}` }))}
+            value={categoryId}
+            onChange={(v) => setFilter({ categoryId: v })}
+            placeholder={t('list.categoriesPlaceholder')}
+            selectPlaceholder={t('list.anyCategory')}
+            notFound={t('common:notFound')}
+          />
+          <Select value={condition} onChange={(e) => setFilter({ condition: e.target.value, conditionIn: '' })} aria-label={t('common:condition')}>
+            <option value="">{t('list.anyCondition')}</option>
+            {CONDITIONS.map((c) => <option key={c} value={c}>{enumLabel(t, 'condition', c)}</option>)}
+          </Select>
+          <Select value={status} onChange={(e) => setFilter({ status: e.target.value })} aria-label={t('common:status')}>
+            <option value="">{t('list.anyStatus')}</option>
+            {ASSET_STATUSES.map((c) => <option key={c} value={c}>{enumLabel(t, 'status', c)}</option>)}
+          </Select>
+          <SearchableSelect
+            options={(employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))}
+            value={holderId}
+            onChange={(v) => setFilter({ holderId: v })}
+            placeholder={t('list.holdersPlaceholder')}
+            selectPlaceholder={t('list.anyHolder')}
+            notFound={t('common:notFound')}
+          />
+          {/* Phase 20 FE-20B — the dashboard's poor/damaged and missing-photo cards have no select of their own, so
+              each gets a tick here; picking a single condition in the select above drops the comma list (one
+              question, one answer) and its chip follows either way. */}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 sm:col-span-2 lg:col-span-5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('list.quickHeading')}</span>
+            <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                checked={conditionList.length > 0}
+                onChange={(e) => setFilter({ conditionIn: e.target.checked ? 'POOR,DAMAGED' : '', condition: '' })}
+              />
+              {t('list.poorDamaged')}
+            </label>
+            <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                checked={missingPhoto}
+                onChange={(e) => setFilter({ missingPhoto: e.target.checked ? '1' : '' })}
+                aria-label={t('list.noPhotos')}
+              />
+              {t('list.noPhotos')}
+            </label>
+            {f.dirty && (
+              <Button variant="ghost" size="sm" onClick={clearFilters} className="ms-auto text-slate-600">
+                <X className="h-4 w-4" /> {t('list.clearFilters')}
+              </Button>
+            )}
+          </div>
         </div>
-        <SearchableSelect
-          options={(categories.data ?? []).map((c) => ({ value: c.id, label: `${c.parentId ? '— ' : ''}${c.name}` }))}
-          value={categoryId}
-          onChange={(v) => setFilter({ categoryId: v })}
-          placeholder={t('list.categoriesPlaceholder')}
-          selectPlaceholder={t('list.anyCategory')}
-          notFound={t('common:notFound')}
-        />
-        <Select value={condition} onChange={(e) => setFilter({ condition: e.target.value })} aria-label={t('common:condition')}>
-          <option value="">{t('list.anyCondition')}</option>
-          {CONDITIONS.map((c) => <option key={c} value={c}>{enumLabel(t, 'condition', c)}</option>)}
-        </Select>
-        <Select value={status} onChange={(e) => setFilter({ status: e.target.value })} aria-label={t('common:status')}>
-          <option value="">{t('list.anyStatus')}</option>
-          {ASSET_STATUSES.map((c) => <option key={c} value={c}>{enumLabel(t, 'status', c)}</option>)}
-        </Select>
-        <SearchableSelect
-          options={(employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))}
-          value={holderId}
-          onChange={(v) => setFilter({ holderId: v })}
-          placeholder={t('list.holdersPlaceholder')}
-          selectPlaceholder={t('list.anyHolder')}
-          notFound={t('common:notFound')}
-        />
-        {f.dirty && (
-          <div className="sm:col-span-2 lg:col-span-5">
-            <Button variant="ghost" size="sm" onClick={clearFilters} className="text-slate-600">
-              <X className="h-4 w-4" /> {t('list.clearFilters')}
-            </Button>
+
+        {chips.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-700" data-testid="filter-chips">
+            {chips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pe-0.5 ps-2.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+              >
+                <span className="font-medium text-slate-500 dark:text-slate-400">{chip.label}</span>
+                {chip.value && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">:</span>
+                    <bdi className="inline-block max-w-[12rem] truncate align-middle font-medium text-slate-800 dark:text-slate-100">{chip.value}</bdi>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={chip.remove}
+                  aria-label={t('list.chips.remove', { label: chip.label })}
+                  title={t('list.chips.remove', { label: chip.label })}
+                  className="ms-0.5 rounded-full p-0.5 text-slate-400 transition hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
           </div>
         )}
       </div>

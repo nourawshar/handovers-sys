@@ -48,6 +48,12 @@
       "whoWhere": "Who and where",
       "when": "When"
     },
+    "attention": {
+      "heading": "Attention",
+      "overdueReturns": "Overdue returns",
+      "waBackupOverdue": "WhatsApp backup overdue",
+      "unreturnedItems": "Unreturned items"
+    },
     "chips": {
       "remove": "Remove the {{label}} filter"
     },

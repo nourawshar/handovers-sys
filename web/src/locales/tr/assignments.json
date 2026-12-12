@@ -48,6 +48,12 @@
       "whoWhere": "Kim ve nerede",
       "when": "Ne zaman"
     },
+    "attention": {
+      "heading": "Dikkat",
+      "overdueReturns": "Gecikmiş iadeler",
+      "waBackupOverdue": "WhatsApp yedeği gecikmiş",
+      "unreturnedItems": "İade edilmemiş öğeler"
+    },
     "chips": {
       "remove": "{{label}} filtresini kaldır"
     },

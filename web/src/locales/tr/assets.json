@@ -28,7 +28,15 @@
     "colCreated": "Kayıt tarihi",
     "colView": "Görüntüle",
     "colImeiSerial": "IMEI / Seri no",
-    "clearFilters": "Filtreleri temizle"
+    "clearFilters": "Filtreleri temizle",
+    "quickHeading": "Hızlı filtreler",
+    "poorDamaged": "Kötü veya hasarlı",
+    "noPhotos": "Fotoğraf yok",
+    "photo": "Fotoğraf",
+    "chips": {
+      "remove": "{{label}} filtresini kaldır",
+      "separator": ", "
+    }
   },
   "delete": {
     "action": "Arşivle",

@@ -60,6 +60,12 @@
       "whoWhere": "من وأين",
       "when": "متى"
     },
+    "attention": {
+      "heading": "انتباه",
+      "overdueReturns": "إعادات متأخرة",
+      "waBackupOverdue": "نسخة واتساب الاحتياطية متأخرة",
+      "unreturnedItems": "عناصر لم تُعَد"
+    },
     "chips": {
       "remove": "إزالة عامل التصفية {{label}}"
     },

@@ -42,8 +42,12 @@ const isReturnable = (status: string) => status === 'ACTIVE'
  * is not one of ours is dropped instead of sent: a typo'd link then lands on the plain list, never on an error.
  */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Phase 20 FE-20B — the three "needs attention" flags the dashboard's cards link to. `1` is what the links send;
+ *  `true` is the other spelling the API accepts. Anything else is off, so a typo'd link lands on the plain list. */
+const FLAG_KEYS = ['overdue', 'waBackupStale', 'unreturned'] as const
+const asFlag = (v: string) => (v === '1' || v === 'true' ? '1' : '')
 /** The query keys read (and, on “Clear filters”, dropped) here. */
-const URL_FILTER_PARAMS = ['status', 'type', 'employeeId', 'roomId', 'departmentTeamId', 'q'] as const
+const URL_FILTER_PARAMS = ['status', 'type', 'employeeId', 'roomId', 'departmentTeamId', 'q', ...FLAG_KEYS] as const
 /** Phase 18 FE-18B adds the date range, the sort and the page to the same contract (docs/PHASE_18_LIST_STATE.md). */
 const URL_LIST_KEYS = [...URL_FILTER_PARAMS, 'assignedFrom', 'assignedTo', 'sort', 'order', 'page'] as const
 
@@ -65,6 +69,10 @@ function filtersFromQuery(get: (key: string) => string) {
     q: get('q').trim().slice(0, 100), // the route caps `q` at 100 characters
     from: get('assignedFrom'),
     to: get('assignedTo'),
+    /** Phase 20 FE-20B — `'1'` or `''`, so the panel's tick and the request agree on what is on. */
+    overdue: asFlag(get('overdue')),
+    waBackupStale: asFlag(get('waBackupStale')),
+    unreturned: asFlag(get('unreturned')),
   }
 }
 
@@ -237,6 +245,9 @@ export function AssignmentsPage() {
   const from = filters.from
   const to = filters.to
   const q = filters.q
+  const overdue = filters.overdue
+  const waBackupStale = filters.waBackupStale
+  const unreturned = filters.unreturned
   const page = Math.max(1, Number(f.get('page')) || 1)
   const setPage = (p: number) => f.set({ page: p > 1 ? p : '' })
   const { sort, order, toggle } = useSort('assignedAt', 'desc')
@@ -278,6 +289,15 @@ export function AssignmentsPage() {
   }, [debouncedSearch]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (filters.q !== debouncedSearch.trim()) setSearch(filters.q) }, [filters.q]) // eslint-disable-line react-hooks/exhaustive-deps
   const [showReturns, setShowReturns] = useState(true)
+  /**
+   * Phase 20 FE-20B — `overdue` / `waBackupStale` / `unreturned` are BE-20B query keys that `useAssignments`'s
+   * parameter type does not carry yet (`web/src/api/hooks.ts` is FE-20A's file this phase). `api.get` forwards
+   * whatever it is handed, so they ride along in a spread: visible here, and no cast hiding a typo.
+   */
+  const attentionParams: Record<string, string> = {}
+  if (overdue) attentionParams.overdue = '1'
+  if (waBackupStale) attentionParams.waBackupStale = '1'
+  if (unreturned) attentionParams.unreturned = '1'
   const list = useAssignments({
     status: status || undefined,
     type: type || undefined,
@@ -288,6 +308,7 @@ export function AssignmentsPage() {
     assignedFrom: from || undefined,
     assignedTo: to || undefined,
     ...sortParams(sort, order),
+    ...attentionParams,
     page,
     pageSize: 25,
   })
@@ -302,7 +323,7 @@ export function AssignmentsPage() {
   const roomName = rooms.data?.find((r) => r.id === roomId)?.code
   const departmentName = departments.data?.find((d) => d.id === departmentId)?.name
   const employeeName = pickedEmployee?.label ?? deepEmployee.data?.employee.fullName
-  const chips: { key: string; label: string; value: string; remove: () => void }[] = []
+  const chips: { key: string; label: string; value?: string; remove: () => void }[] = []
   if (q) chips.push({ key: 'q', label: t('common:search'), value: q, remove: () => { setSearch(''); f.set({ q: '', page: '' }) } })
   if (type) chips.push({ key: 'type', label: t('list.type'), value: typeLabel(t, type), remove: () => f.set({ type: '', page: '' }) })
   if (status) chips.push({ key: 'status', label: t('common:status'), value: statusLabel(t, status), remove: () => f.set({ status: '', page: '' }) })
@@ -316,6 +337,10 @@ export function AssignmentsPage() {
   if (departmentId) chips.push({ key: 'departmentId', label: t('common:department'), value: departmentName ?? '—', remove: () => f.set({ departmentTeamId: '', page: '' }) })
   if (from) chips.push({ key: 'assignedFrom', label: t('list.assignedFrom'), value: fmtDate(from), remove: () => f.set({ assignedFrom: '', page: '' }) })
   if (to) chips.push({ key: 'assignedTo', label: t('list.assignedTo'), value: fmtDate(to), remove: () => f.set({ assignedTo: '', page: '' }) })
+  // Phase 20 FE-20B — a flag chip carries no value: the label IS the sentence ("Overdue returns ✕").
+  if (overdue) chips.push({ key: 'overdue', label: t('list.attention.overdueReturns'), remove: () => f.set({ overdue: '', page: '' }) })
+  if (waBackupStale) chips.push({ key: 'waBackupStale', label: t('list.attention.waBackupOverdue'), remove: () => f.set({ waBackupStale: '', page: '' }) })
+  if (unreturned) chips.push({ key: 'unreturned', label: t('list.attention.unreturnedItems'), remove: () => f.set({ unreturned: '', page: '' }) })
   const activeFilters = chips.length
 
   /**
@@ -343,7 +368,7 @@ export function AssignmentsPage() {
   // hidden row can never be returned by accident.
   useEffect(() => {
     setSelected([])
-  }, [q, type, status, employeeId, roomId, departmentId, from, to, showReturns, sort, order, page])
+  }, [q, type, status, employeeId, roomId, departmentId, from, to, overdue, waBackupStale, unreturned, showReturns, sort, order, page])
 
   const toggleRow = (id: string) =>
     setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]))
@@ -432,6 +457,39 @@ export function AssignmentsPage() {
                 </Select>
               </Field>
             </div>
+            {/* Phase 20 FE-20B — the dashboard's three "needs attention" cards land here. Each is a tick, and each is
+                also a chip below, so the control and the list can never disagree; the flag narrows on top of
+                whatever else is set (status/room/…), it does not replace it. */}
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 dark:border-slate-700 dark:bg-slate-800/40">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{t('list.attention.heading')}</span>
+              <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                  checked={overdue === '1'}
+                  onChange={(e) => f.set({ overdue: e.target.checked ? '1' : '', page: '' })}
+                />
+                {t('list.attention.overdueReturns')}
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                  checked={waBackupStale === '1'}
+                  onChange={(e) => f.set({ waBackupStale: e.target.checked ? '1' : '', page: '' })}
+                />
+                {t('list.attention.waBackupOverdue')}
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-brand-600 dark:border-slate-600"
+                  checked={unreturned === '1'}
+                  onChange={(e) => f.set({ unreturned: e.target.checked ? '1' : '', page: '' })}
+                />
+                {t('list.attention.unreturnedItems')}
+              </label>
+            </div>
           </section>
 
           {/* Who and where — three equal columns on lg, two on sm, one on mobile. */}
@@ -519,8 +577,12 @@ export function AssignmentsPage() {
                 className="inline-flex max-w-full items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-0.5 pe-0.5 ps-2.5 text-xs"
               >
                 <span className="font-medium text-slate-500">{chip.label}</span>
-                <span aria-hidden="true" className="text-slate-300">:</span>
-                <bdi className="inline-block max-w-[12rem] truncate align-middle font-medium text-slate-800">{chip.value}</bdi>
+                {chip.value && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">:</span>
+                    <bdi className="inline-block max-w-[12rem] truncate align-middle font-medium text-slate-800">{chip.value}</bdi>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={chip.remove}
