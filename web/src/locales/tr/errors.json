@@ -138,6 +138,7 @@
 
   "importRowNoKey": "seri no veya IMEI yok — bu satır eşleştirilemez, yeniden içe aktarılırsa yinelenen bir kayıt oluşur",
   "importNameAmbiguous": "bu adı birkaç demirbaş taşıyor — hangisi olduğunu belirtmek için seri numarası veya IMEI ekleyin",
+  "importPhoneFieldsUnstored": "telefon bilgileri (renk / model / marka / hafıza) kaydedilmedi — telefon kaydı için IMEI gerekir, bu satırda IMEI yok.",
 
   "generic": "Bir şeyler ters gitti, lütfen tekrar deneyin",
   "networkError": "Sunucu yanıt vermedi. API çalışıyor mu?"

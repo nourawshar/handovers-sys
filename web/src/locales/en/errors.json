@@ -138,6 +138,7 @@
 
   "importRowNoKey": "no serial or IMEI — this row cannot be matched, so importing it again creates a duplicate",
   "importNameAmbiguous": "several assets share this name — add a serial number or IMEI to say which one",
+  "importPhoneFieldsUnstored": "the phone details (color / model / make / storage) were not stored — a phone record needs an IMEI, and this row has none.",
 
   "generic": "Something went wrong, please try again",
   "networkError": "The server did not answer. Is the API running?"
