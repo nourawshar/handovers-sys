@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import {
-  AlertTriangle, CheckCircle2, Eye, EyeOff, Pencil, Plus, Power, PowerOff, Search, ShieldAlert, Star, StarOff, Trash2, X,
+  AlertTriangle, CheckCircle2, Eye, EyeOff, Loader2, Pencil, Plus, Power, PowerOff, Search, ShieldAlert, Star, StarOff, Trash2, X,
 } from 'lucide-react'
 import {
   decryptAccount, useAccounts, useBulkDeleteAccounts, useBulkSetAccountsActive, useBulkSetAccountsBackup,
@@ -13,11 +13,10 @@ import { ApiError, errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
 import { isAdmin } from '@/lib/permissions'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
-import { fmtDate } from '@/lib/utils'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import {
   Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, Pagination, SearchableSelect, Select, Spinner,
-  TableWrap, Textarea,
+  Textarea,
 } from '@/components/ui'
 
 const REVEAL_MS = 30_000
@@ -68,12 +67,31 @@ interface BulkOutcome {
   error?: string
 }
 
+/** One line above the table for the outcome of a single-row action (delete, or a failed reveal). */
+type Notice = { tone: 'ok' | 'warn' | 'err'; text: string }
+
+/**
+ * One line, never two. In a fixed-layout column a `td` cannot ellipsise on its own: the text lives in a
+ * block that is pinned to the cell width, so a long address ends in "…" instead of pushing the row wider
+ * (which is what used to make Delete render as "De").
+ */
+function OneLine({ text, className = '', mono = false }: { text: string; className?: string; mono?: boolean }) {
+  return (
+    <span className={`block w-full truncate ${mono ? 'code' : ''} ${className}`.trim()} title={text} dir={mono ? 'ltr' : undefined}>
+      {text}
+    </span>
+  )
+}
+
 /** Masked by default; Admin can reveal. Plaintext lives only in component state and auto-hides. */
-function PasswordCell({ account, canDecrypt }: { account: Account; canDecrypt: boolean }) {
+function PasswordCell({ account, canDecrypt, onNotice }: {
+  account: Account
+  canDecrypt: boolean
+  onNotice: (notice: Notice) => void
+}) {
   const { t } = useTranslation('people')
   const [plain, setPlain] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
 
   useEffect(() => {
     if (plain === null) return
@@ -83,24 +101,38 @@ function PasswordCell({ account, canDecrypt }: { account: Account; canDecrypt: b
 
   const reveal = async () => {
     if (!window.confirm(t('accounts.revealConfirm', { identifier: account.identifier }))) return
-    setBusy(true); setErr(null)
-    try { setPlain(await decryptAccount(account.id)) } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
+    setBusy(true)
+    try { setPlain(await decryptAccount(account.id)) }
+    catch (e) { onNotice({ tone: 'err', text: (e as Error).message }) }
+    finally { setBusy(false) }
   }
 
   return (
-    <div className="flex items-center gap-2">
-      <span className="font-mono text-xs" dir="ltr">{plain ?? '••••••••••'}</span>
-      {canDecrypt && (plain === null
-        ? <Button size="sm" variant="ghost" loading={busy} onClick={reveal} aria-label={t('accounts.reveal')}><Eye className="h-4 w-4" /></Button>
-        : <Button size="sm" variant="ghost" onClick={() => setPlain(null)} aria-label={t('accounts.hide')}><EyeOff className="h-4 w-4" /></Button>)}
-      {err && <span className="text-xs text-red-600 dark:text-red-400">{err}</span>}
+    <div className="flex min-w-0 items-center gap-0.5">
+      {/* Masked: eight dots. Revealed: the value is truncated (the cell is 9% of the table) but `select-all`
+          lets one click select it in full for copying, and the title shows it on hover. */}
+      <span className="code min-w-0 flex-1 select-all truncate text-[11px] tracking-tight" dir="ltr" title={plain ?? undefined}>{plain ?? '••••••••'}</span>
+      {canDecrypt && (
+        <button
+          type="button"
+          onClick={plain === null ? reveal : () => setPlain(null)}
+          disabled={busy}
+          aria-label={plain === null ? t('accounts.reveal') : t('accounts.hide')}
+          title={plain === null ? t('accounts.reveal') : t('accounts.hide')}
+          className="shrink-0 rounded p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+        >
+          {busy
+            ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            : plain === null ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+        </button>
+      )}
     </div>
   )
 }
 
 /** Create/edit modal (New account / Edit). Writes Admin-only in the caller. */
 function AccountFormModal({ account, onClose, onCreated }: { account: Account | null; onClose: () => void; onCreated?: () => void }) {
-  const { t } = useTranslation(['people', 'common'])
+  const { t } = useTranslation(['people', 'common', 'accounts'])
   const isEdit = !!account
   const save = useSaveAccount(account?.id)
   const [kind, setKind] = useState<AccountKind>((account?.kind as AccountKind) ?? 'GMAIL')
@@ -147,15 +179,16 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('accounts.form.kind')} required>
               <Select value={kind} onChange={(e) => setKind(e.target.value as AccountKind)} aria-label={t('accounts.form.kind')} disabled={isWhatsApp}>
-                {isWhatsApp && <option value="WHATSAPP">{t('accountKind.WHATSAPP')}</option>}
-                {ACCOUNT_KINDS.map((k) => <option key={k} value={k}>{t(`accountKind.${k}`)}</option>)}
+                {isWhatsApp && <option value="WHATSAPP">{t('accounts:kindLabel.WHATSAPP')}</option>}
+                {ACCOUNT_KINDS.map((k) => <option key={k} value={k}>{t(`accounts:kindLabel.${k}`)}</option>)}
               </Select>
             </Field>
             <Field label={t('accounts.form.subcategory')}>
               <Input value={subcategory} onChange={(e) => setSubcategory(e.target.value)} placeholder={t('accounts.form.optional')} />
             </Field>
           </div>
-          {isWhatsApp && <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">{t('accounts.waAuto')}</p>}
+          {/* Phase 22 — the sentence that used to sit in the Kind cell of every row lives here, where it is read once. */}
+          <p className="-mt-1 text-xs text-slate-500 dark:text-slate-400">{t(`accounts:kindHint.${kind}`)}</p>
           <Field label={t('accounts.form.identifier')} required hint={isWhatsApp ? t('accounts.form.identifierHintSim') : t('accounts.form.identifierHintOther')}>
             <Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder={isWhatsApp ? t('accounts.form.identifierPlaceholderSim') : t('accounts.form.identifierPlaceholderOther')} dir="ltr" autoFocus />
           </Field>
@@ -184,37 +217,42 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
   )
 }
 
-/** Delete with confirmation; surfaces 204 / soft-delete / 409 distinctly. Admin-only caller. */
-function DeleteAccountButton({ account }: { account: Account }) {
+/**
+ * Delete with confirmation; surfaces 204 / soft-delete / 409 distinctly. Admin-only caller.
+ * Icon-only: the Actions column is a fixed 90px, and a "Delete" label plus "Edit" does not fit in it —
+ * the label lives in the tooltip and the accessible name instead of being clipped to "De".
+ */
+function DeleteAccountButton({ account, onNotice }: { account: Account; onNotice: (notice: Notice) => void }) {
   const { t } = useTranslation(['people', 'common'])
   const del = useDeleteAccount(account.id)
-  const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null)
 
-  const confirm = () => {
+  const confirmDelete = () => {
     if (!window.confirm(t('accounts.deleteConfirm', { identifier: account.identifier }))) return
-    setMsg(null)
     del.mutate(undefined, {
-      onSuccess: (r) => {
-        setMsg(r.softDeleted
-          ? { tone: 'warn', text: t('accounts.deleteSoft', { identifier: account.identifier }) }
-          : { tone: 'ok', text: t('accounts.deleteOk', { identifier: account.identifier }) })
-      },
-      onError: (e) => {
-        const status = (e as ApiError).status
-        setMsg(status === 409
-          ? { tone: 'err', text: t('accounts.deleteBlocked', { identifier: account.identifier }) }
-          : { tone: 'err', text: (e as Error).message })
-      },
+      onSuccess: (r) => onNotice(r.softDeleted
+        ? { tone: 'warn', text: t('accounts.deleteSoft', { identifier: account.identifier }) }
+        : { tone: 'ok', text: t('accounts.deleteOk', { identifier: account.identifier }) }),
+      onError: (e) => onNotice({
+        tone: 'err',
+        text: (e as ApiError).status === 409
+          ? t('accounts.deleteBlocked', { identifier: account.identifier })
+          : (e as Error).message,
+      }),
     })
   }
 
+  const label = `${t('common:delete')} — ${account.identifier}`
   return (
-    <div>
-      <Button size="sm" variant="danger" onClick={confirm} loading={del.isPending}><Trash2 className="h-3.5 w-3.5" /> {t('common:delete')}</Button>
-      {msg && (
-        <p className={`mt-1 text-xs ${msg.tone === 'ok' ? 'text-emerald-600 dark:text-emerald-400' : msg.tone === 'warn' ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`}>{msg.text}</p>
-      )}
-    </div>
+    <button
+      type="button"
+      onClick={confirmDelete}
+      disabled={del.isPending}
+      aria-label={label}
+      title={label}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+    >
+      {del.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+    </button>
   )
 }
 
@@ -383,7 +421,7 @@ export default function AccountsPage() {
   const chips: { key: string; label: string; value?: string; remove: () => void }[] = []
   const employeeName = pickedEmployee?.label ?? deepEmployee.data?.employee.fullName
   if (dq) chips.push({ key: 'q', label: t('filters.search'), value: dq, remove: () => { setQ(''); f.set({ q: '', page: '' }) } })
-  if (kind) chips.push({ key: 'kind', label: t('filters.kind'), value: t(`people:accountKind.${kind}`), remove: () => f.set({ kind: '', page: '' }) })
+  if (kind) chips.push({ key: 'kind', label: t('filters.kind'), value: t(`kindLabel.${kind}`), remove: () => f.set({ kind: '', page: '' }) })
   if (subcategory) chips.push({ key: 'subcategory', label: t('filters.subcategory'), value: subcategory, remove: () => { setSub(''); f.set({ subcategory: '', page: '' }) } })
   if (assigned) chips.push({ key: 'assigned', label: t('filters.status'), value: assigned === 'free' ? t('filters.free') : t('filters.assigned'), remove: () => f.set({ assigned: '', page: '' }) })
   if (employeeId) chips.push({ key: 'employeeId', label: t('filters.employee'), value: employeeName ?? '—', remove: () => { setPickedEmployee(null); setEmployeeQ(''); f.set({ employeeId: '', page: '' }) } })
@@ -438,6 +476,9 @@ export default function AccountsPage() {
   const ids = [...selected]
   const count = ids.length
 
+  /** One line, above the table, for a single-row action's answer (delete / failed reveal). */
+  const [notice, setNotice] = useState<Notice | null>(null)
+
   return (
     <>
       <PageHeader
@@ -459,27 +500,32 @@ export default function AccountsPage() {
         </p>
       )}
 
-      {/* Phase 21 FE-21A — the filter card: header strip with the count + Clear all, three groups, then chips. */}
-      <div className="card mb-4 p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      {/*
+        Phase 22 FE-22A §2 — the filter panel, rebuilt: one card, a header strip that carries the count and
+        Clear all, three labelled groups of five controls, then the chips. Every control is the same height
+        (38px) and every row fills its grid, so nothing wraps and no row ends half-empty at 1024.
+      */}
+      <div className="card mb-4 overflow-hidden" data-testid="accounts-filters">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 px-4 py-2.5 dark:border-slate-700">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{t('filters.heading')}</h2>
           {activeFilters === 0 ? (
             <span className="text-xs text-slate-400 dark:text-slate-500" data-testid="active-filters" aria-live="polite">
               {t('filters.noActive')}
             </span>
           ) : (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-3">
               <span
                 className="inline-flex items-center rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium text-brand-700 ring-1 ring-inset ring-brand-600/20 dark:bg-brand-500/15 dark:text-brand-300 dark:ring-brand-400/25"
                 data-testid="active-filters"
                 aria-live="polite"
               >
-                {t('filters.active', { count: activeFilters })}
+                {t('filters.activeCount', { count: activeFilters })}
               </span>
               <button
                 type="button"
                 onClick={clearFilters}
-                className="text-xs font-medium text-slate-600 underline-offset-2 hover:text-brand-700 hover:underline dark:text-slate-300"
+                className="rounded text-xs font-semibold text-brand-700 underline-offset-2 hover:underline dark:text-brand-300"
+                data-testid="clear-filters"
               >
                 {t('filters.clearAll')}
               </button>
@@ -487,47 +533,49 @@ export default function AccountsPage() {
           )}
         </div>
 
-        <div className="space-y-4">
-          {/* What — search, kind, subcategory. */}
+        <div className="space-y-3 px-4 py-3">
+          {/* What — the text search (twice as wide), the kind, and whether the login is active. */}
           <section aria-labelledby="accounts-group-what">
-            <h3 id="accounts-group-what" className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              <span>{t('filters.what')}</span>
-              <span aria-hidden="true" className="h-px flex-1 bg-slate-100 dark:bg-slate-700" />
+            <h3 id="accounts-group-what" className="mb-1.5 h-4 text-[11px] font-semibold uppercase leading-4 tracking-wider text-slate-400 dark:text-slate-500">
+              {t('filters.what')}
             </h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Field label={t('filters.search')} className="sm:col-span-2">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+              <Field label={t('filters.search')} className="sm:col-span-2 lg:col-span-6">
                 <div className="relative">
-                  <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
+                  <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <Input className="h-[38px] ps-9" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('searchPlaceholder')} maxLength={100} aria-label={t('searchAria')} />
                 </div>
               </Field>
-              <Field label={t('filters.kind')}>
+              <Field label={t('filters.kind')} className="lg:col-span-3">
                 <Select className="h-[38px]" value={kind} onChange={(e) => f.set({ kind: e.target.value, page: '' })} aria-label={t('filters.kind')}>
                   <option value="">{t('filters.anyKind')}</option>
-                  {FILTER_KINDS.map((k) => <option key={k} value={k}>{t(`people:accountKind.${k}`)}</option>)}
+                  {FILTER_KINDS.map((k) => <option key={k} value={k}>{t(`kindLabel.${k}`)}</option>)}
                 </Select>
               </Field>
-              <Field label={t('filters.subcategory')} hint={t('filters.subcategoryHint')}>
-                <Input className="h-[38px]" value={sub} onChange={(e) => setSub(e.target.value)} placeholder={t('filters.subcategoryPlaceholder')} maxLength={100} aria-label={t('filters.subcategory')} />
+              <Field label={t('filters.active')} className="lg:col-span-3">
+                <Select className="h-[38px]" value={active} onChange={(e) => f.set({ isActive: e.target.value, page: '' })} aria-label={t('filters.active')}>
+                  <option value="">{t('filters.activeAny')}</option>
+                  <option value="true">{t('filters.activeOnly')}</option>
+                  <option value="false">{t('filters.inactiveOnly')}</option>
+                </Select>
               </Field>
             </div>
           </section>
 
           {/* Who — the free/assigned state, the holder, the room the holder sits in. */}
           <section aria-labelledby="accounts-group-who">
-            <h3 id="accounts-group-who" className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              <span>{t('filters.who')}</span>
-              <span aria-hidden="true" className="h-px flex-1 bg-slate-100 dark:bg-slate-700" />
+            <h3 id="accounts-group-who" className="mb-1.5 h-4 text-[11px] font-semibold uppercase leading-4 tracking-wider text-slate-400 dark:text-slate-500">
+              {t('filters.who')}
             </h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label={t('filters.status')}>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+              <Field label={t('filters.status')} className="lg:col-span-4">
                 <Select className="h-[38px]" value={assigned} onChange={(e) => f.set({ assigned: e.target.value, page: '' })} aria-label={t('filters.status')}>
                   <option value="">{t('filters.anyStatus')}</option>
                   <option value="free">{t('filters.free')}</option>
                   <option value="assigned">{t('filters.assigned')}</option>
                 </Select>
               </Field>
-              <Field label={t('filters.employee')}>
+              <Field label={t('filters.employee')} className="lg:col-span-4">
                 <SearchableSelect
                   ariaLabel={t('filters.employee')}
                   options={employeeOpts}
@@ -542,7 +590,7 @@ export default function AccountsPage() {
                   notFound={employees.isError ? t('filters.employeesError') : t('filters.noEmployees')}
                 />
               </Field>
-              <Field label={t('filters.room')}>
+              <Field label={t('filters.room')} className="lg:col-span-4">
                 <Select className="h-[38px]" value={roomId} onChange={(e) => f.set({ roomId: e.target.value, page: '' })} aria-label={t('filters.room')} disabled={rooms.isError}>
                   <option value="">{t('filters.anyRoom')}</option>
                   {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code}</option>)}
@@ -551,21 +599,25 @@ export default function AccountsPage() {
             </div>
           </section>
 
-          {/* Flags — the two yes/no questions the accounts list has always had. */}
+          {/* Flags — the two yes/no questions. The subcategory hint is a tooltip, not a second line: every
+              control in this panel has to keep the same height, or the row stops lining up. */}
           <section aria-labelledby="accounts-group-flags">
-            <h3 id="accounts-group-flags" className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              <span>{t('filters.flags')}</span>
-              <span aria-hidden="true" className="h-px flex-1 bg-slate-100 dark:bg-slate-700" />
+            <h3 id="accounts-group-flags" className="mb-1.5 h-4 text-[11px] font-semibold uppercase leading-4 tracking-wider text-slate-400 dark:text-slate-500">
+              {t('filters.flags')}
             </h3>
-            <div className="grid gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-700 dark:bg-slate-800/40 sm:grid-cols-2 lg:max-w-xl">
-              <Field label={t('filters.active')}>
-                <Select className="h-[38px]" value={active} onChange={(e) => f.set({ isActive: e.target.value, page: '' })} aria-label={t('filters.active')}>
-                  <option value="">{t('filters.activeAny')}</option>
-                  <option value="true">{t('filters.activeOnly')}</option>
-                  <option value="false">{t('filters.inactiveOnly')}</option>
-                </Select>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
+              <Field label={t('filters.subcategory')} className="lg:col-span-6">
+                <Input
+                  className="h-[38px]"
+                  value={sub}
+                  onChange={(e) => setSub(e.target.value)}
+                  placeholder={t('filters.subcategoryPlaceholder')}
+                  maxLength={100}
+                  aria-label={t('filters.subcategory')}
+                  title={t('filters.subcategoryHint')}
+                />
               </Field>
-              <Field label={t('filters.waBackup')}>
+              <Field label={t('filters.waBackup')} className="lg:col-span-6">
                 <Select className="h-[38px]" value={wa} onChange={(e) => f.set({ isWhatsAppBackup: e.target.value, page: '' })} aria-label={t('filters.waBackup')}>
                   <option value="">{t('filters.waAny')}</option>
                   <option value="yes">{t('filters.waYes')}</option>
@@ -577,7 +629,7 @@ export default function AccountsPage() {
         </div>
 
         {chips.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-700" data-testid="filter-chips">
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 px-4 py-2.5 dark:border-slate-700" data-testid="filter-chips">
             {chips.map((chip) => (
               <span
                 key={chip.key}
@@ -638,8 +690,12 @@ export default function AccountsPage() {
 
       {outcome && <BulkResultPanel outcome={outcome} onClose={() => setOutcome(null)} />}
 
-      {/* Phase 21 FE-21A §4 — the split, counted with the same filters the rows use (Status left out of both). */}
-      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid="account-counts">
+      {/* Phase 22 §1 — one short line: "30 free · 5 assigned". The note about what the count includes is a tooltip. */}
+      <div
+        className="mb-2 flex items-center gap-1.5 text-xs"
+        data-testid="account-counts"
+        title={t('counts.hint')}
+      >
         <span className="font-semibold text-slate-700 dark:text-slate-200">
           {freeCount.data ? t('counts.free', { count: freeCount.data.total }) : t('counts.pending')}
         </span>
@@ -647,89 +703,161 @@ export default function AccountsPage() {
         <span className="font-semibold text-slate-700 dark:text-slate-200">
           {assignedCount.data ? t('counts.assigned', { count: assignedCount.data.total }) : t('counts.pending')}
         </span>
-        <span className="text-slate-400 dark:text-slate-500">{t('counts.hint')}</span>
       </div>
+
+      {/* One row's answer (delete / failed reveal) — above the table, so no cell ever grows a second line. */}
+      {notice && (
+        <div
+          className={`mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
+            notice.tone === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-200'
+              : notice.tone === 'warn'
+                ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200'
+                : 'border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300'
+          }`}
+          role="status"
+          data-testid="account-notice"
+        >
+          <span className="min-w-0 flex-1">{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label={t('bulk.close')}
+            title={t('bulk.close')}
+            className="shrink-0 rounded p-0.5 text-slate-400 transition hover:bg-white/60 hover:text-slate-700 dark:hover:bg-slate-700"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       <div className="card overflow-hidden">
         {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState bare error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('emptyTitle')} hint={activeFilters > 0 ? t('emptyHintFiltered') : admin ? t('emptyHintAdmin') : undefined} /> : (
           <>
-            <TableWrap>
-              <thead className="bg-slate-50">
-                <tr>
-                  {canBulk && (
-                    <th className="th w-10">
-                      <input
-                        ref={headBox}
-                        type="checkbox"
-                        className="h-4 w-4 rounded border-slate-300 accent-brand-600"
-                        checked={allOnPageSelected}
-                        onChange={togglePage}
-                        aria-label={allOnPageSelected ? t('selection.clearPageSelectionAria') : t('selection.selectAllAria')}
-                        title={t('selection.selectAllTitle')}
-                      />
-                    </th>
-                  )}
-                  {/* Phase 21 — the badge column, sorted by the holding assignment (`sort=inUse`). */}
-                  <SortTh label={t('colStatus')} title={sortTitle(t('colStatus'))} sortKey="inUse" natural="desc" {...th} />
-                  <SortTh label={t('colKind')} title={sortTitle(t('colKind'))} sortKey="kind" {...th} />
-                  <SortTh label={t('colIdentifier')} title={sortTitle(t('colIdentifier'))} sortKey="identifier" {...th} />
-                  <SortTh label={t('colEmail')} title={sortTitle(t('colEmail'))} sortKey="email" {...th} />
-                  <th className="th">{t('colPassword')}</th>
-                  <SortTh label={t('colActive')} title={sortTitle(t('colActive'))} sortKey="isActive" {...th} />
-                  <SortTh label={t('colCreated')} title={sortTitle(t('colCreated'))} sortKey="createdAt" {...th} />
-                  {admin && <th className="th">{t('colActions')}</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
-                {list.data.items.map((a) => (
-                  <tr key={a.id} className={`hover:bg-slate-50 dark:hover:bg-slate-800/60 ${selected.includes(a.id) ? 'bg-brand-50/60 dark:bg-brand-500/15' : ''}`}>
+            {/*
+              A FIXED table layout, inside the same scroll box TableWrap uses. Auto layout sized every column
+              from its content, so one long address or one five-line sentence pushed the row wider than the
+              page and clipped the Actions column to "De". With `table-fixed` the widths below are the truth:
+              the table is exactly as wide as its box at 1280, and scrolls INSIDE this box below that.
+            */}
+            <div className="scrollbar-gutter-stable overflow-auto sm:max-h-[70dvh]" data-testid="accounts-table-wrap">
+              <table className="table-sticky w-full min-w-[900px] table-fixed divide-y divide-slate-200">
+                <thead>
+                  <tr className="h-10">
                     {canBulk && (
-                      <td className="td">
+                      <th scope="col" className="th w-10 px-2 text-center">
                         <input
+                          ref={headBox}
                           type="checkbox"
                           className="h-4 w-4 rounded border-slate-300 accent-brand-600"
-                          checked={selected.includes(a.id)}
-                          onChange={() => toggleRow(a.id)}
-                          aria-label={t('selection.selectRowAria', { identifier: a.identifier })}
+                          checked={allOnPageSelected}
+                          onChange={togglePage}
+                          aria-label={allOnPageSelected ? t('selection.clearPageSelectionAria') : t('selection.selectAllAria')}
+                          title={t('selection.selectAllTitle')}
                         />
-                      </td>
+                      </th>
                     )}
-                    <td className="td">
-                      {a.currentAssignment ? (
-                        <div className="flex flex-col items-start gap-0.5">
-                          <Badge tone="blue">{t('statusBadge.assigned')}</Badge>
-                          <span className="text-xs text-slate-700 dark:text-slate-300">{a.currentAssignment.employee?.fullName ?? '—'}</span>
-                          <Link to={`/assignments/${a.currentAssignment.id}`} className="font-mono text-xs text-brand-700 hover:underline dark:text-brand-300" dir="ltr">
-                            {a.currentAssignment.assignmentCode}
-                          </Link>
-                        </div>
-                      ) : (
-                        <Badge tone="slate">{t('statusBadge.free')}</Badge>
-                      )}
-                    </td>
-                    <td className="td">
-                      <Badge tone={a.kind === 'WHATSAPP' ? 'green' : 'blue'}>{t(`people:accountKind.${a.kind}`, { defaultValue: a.kind })}</Badge>
-                      {a.kind === 'WHATSAPP' && <div className="mt-0.5 text-xs text-slate-400">{t('people:accounts.waAuto')}</div>}
-                      {a.subcategory && <div className="mt-0.5 text-xs text-slate-400">{a.subcategory}</div>}
-                      {a.isWhatsAppBackup && <div className="mt-1"><Badge tone="violet">{t('waBackupTag')}</Badge></div>}
-                    </td>
-                    <td className="td font-medium"><span dir="ltr">{a.identifier}</span></td>
-                    <td className="td">{a.email ? <span dir="ltr">{a.email}</span> : '—'}</td>
-                    <td className="td"><PasswordCell account={a} canDecrypt={admin} /></td>
-                    <td className="td"><Badge tone={a.isActive ? 'green' : 'slate'}>{a.isActive ? t('people:status.ACTIVE') : t('people:status.LEFT')}</Badge></td>
-                    <td className="td whitespace-nowrap text-xs text-slate-600 dark:text-slate-400">{a.createdAt ? fmtDate(a.createdAt, true) : '—'}</td>
-                    {admin && (
-                      <td className="td">
-                        <div className="flex items-start gap-2">
-                          <Button size="sm" variant="secondary" onClick={() => setForm(a)}><Pencil className="h-3.5 w-3.5" /> {t('common:edit')}</Button>
-                          <DeleteAccountButton account={a} />
-                        </div>
-                      </td>
-                    )}
+                    {/*
+                      Spec §1 widths. A table cannot honour `18% · 9% · 20% · 18% · 8% · 7%` AND `40px` + `90px`
+                      at once: fixed layout hands any leftover to the px columns, which is exactly how Actions
+                      came out 130px and got clipped before. So the percentages stay as the spec wrote them,
+                      the two px columns stay exact, and the SLACK goes to Identifier — no width of its own,
+                      so it absorbs it — which is also the column whose content is longest.
+                      Password is the one exception at 9%, not 8%: eight dots plus the reveal eye need 68.8px
+                      and 8% leaves 59.4px of content, so at 8% the eye was clipped by 3px.
+                    */}
+                    <SortTh className="w-[18%] px-3" label={t('colStatus')} title={sortTitle(t('colStatus'))} sortKey="inUse" natural="desc" {...th} />
+                    <SortTh className="w-[9%] px-3" label={t('colKind')} title={sortTitle(t('colKind'))} sortKey="kind" {...th} />
+                    <SortTh className="px-3" label={t('colIdentifier')} title={sortTitle(t('colIdentifier'))} sortKey="identifier" {...th} />
+                    <SortTh className="w-[18%] px-3" label={t('colEmail')} title={sortTitle(t('colEmail'))} sortKey="email" {...th} />
+                    <th scope="col" className="th w-[9%] px-1.5">{t('colPassword')}</th>
+                    <SortTh className="w-[7%] px-2" label={t('colActive')} title={sortTitle(t('colActive'))} sortKey="isActive" {...th} />
+                    {admin && <th scope="col" className="th w-[90px] min-w-[90px] pe-2 ps-0 text-end">{t('colActions')}</th>}
                   </tr>
-                ))}
-              </tbody>
-            </TableWrap>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                  {list.data.items.map((a) => {
+                    const holder = a.currentAssignment
+                      ? `${t('statusBadge.assigned')} · ${a.currentAssignment.employee?.fullName ?? '—'} · ${a.currentAssignment.assignmentCode}`
+                      : t('statusBadge.free')
+                    const kindTitle = [t(`kindHint.${a.kind}`, { defaultValue: '' }), a.subcategory, a.isWhatsAppBackup ? t('waBackupTag') : '']
+                      .filter(Boolean)
+                      .join(' · ')
+                    return (
+                      <tr
+                        key={a.id}
+                        className={`h-[52px] transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60 ${selected.includes(a.id) ? 'bg-brand-50/60 dark:bg-brand-500/15' : ''}`}
+                      >
+                        {canBulk && (
+                          <td className="h-[52px] px-2 align-middle">
+                            <input
+                              type="checkbox"
+                              className="h-4 w-4 rounded border-slate-300 accent-brand-600"
+                              checked={selected.includes(a.id)}
+                              onChange={() => toggleRow(a.id)}
+                              aria-label={t('selection.selectRowAria', { identifier: a.identifier })}
+                            />
+                          </td>
+                        )}
+                        {/* Status — free, or "Assigned · <employee>" + the code: ONE line, truncated, full text on hover. */}
+                        <td className="h-[52px] overflow-hidden px-3 align-middle text-sm" title={holder}>
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {a.currentAssignment ? (
+                              <>
+                                <Badge tone="blue">{t('statusBadge.assigned')}</Badge>
+                                <OneLine text={a.currentAssignment.employee?.fullName ?? '—'} className="min-w-0 text-xs text-slate-600 dark:text-slate-300" />
+                                <Link
+                                  to={`/assignments/${a.currentAssignment.id}`}
+                                  className="code shrink-0 text-xs font-medium text-brand-700 hover:underline dark:text-brand-300"
+                                >
+                                  {a.currentAssignment.assignmentCode}
+                                </Link>
+                              </>
+                            ) : (
+                              <Badge tone="slate">{t('statusBadge.free')}</Badge>
+                            )}
+                          </div>
+                        </td>
+                        {/* Kind — the short label only; the sentence lives in the form and in this tooltip. */}
+                        <td className="h-[52px] overflow-hidden px-3 align-middle text-sm" title={kindTitle}>
+                          <Badge tone={a.kind === 'WHATSAPP' ? 'green' : a.kind === 'BITRIX' ? 'violet' : 'blue'}>
+                            {t(`kindLabel.${a.kind}`, { defaultValue: a.kind })}
+                          </Badge>
+                        </td>
+                        <td className="h-[52px] overflow-hidden px-3 align-middle text-sm">
+                          <OneLine text={a.identifier} mono className="font-medium" />
+                        </td>
+                        <td className="h-[52px] overflow-hidden px-3 align-middle text-sm">
+                          {a.email ? <OneLine text={a.email} mono className="text-slate-600 dark:text-slate-300" /> : <span className="text-slate-400">—</span>}
+                        </td>
+                        <td className="h-[52px] overflow-hidden px-1.5 align-middle text-sm">
+                          <PasswordCell account={a} canDecrypt={admin} onNotice={setNotice} />
+                        </td>
+                        <td className="h-[52px] overflow-hidden px-2 align-middle text-sm">
+                          <Badge tone={a.isActive ? 'green' : 'slate'}>{a.isActive ? t('activePill.active') : t('activePill.inactive')}</Badge>
+                        </td>
+                        {admin && (
+                          <td className="h-[52px] overflow-hidden pe-2 ps-0 align-middle">
+                            <div className="flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setForm(a)}
+                                aria-label={`${t('common:edit')} — ${a.identifier}`}
+                                title={`${t('common:edit')} — ${a.identifier}`}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <DeleteAccountButton account={a} onNotice={setNotice} />
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
             <Pagination page={list.data.page} pageSize={list.data.pageSize} total={list.data.total} onChange={setPage} />
           </>
         )}

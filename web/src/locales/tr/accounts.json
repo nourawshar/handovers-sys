@@ -13,8 +13,23 @@
   "colEmail": "E-posta",
   "colPassword": "Şifre",
   "colActive": "Aktif",
-  "colCreated": "Oluşturma",
   "colActions": "İşlemler",
+  "kindLabel": {
+    "GMAIL": "Gmail",
+    "BITRIX": "Bitrix",
+    "WHATSAPP": "WhatsApp",
+    "OTHER": "Diğer"
+  },
+  "kindHint": {
+    "GMAIL": "Bir Gmail kutusu — tanımlayıcı adresin kendisidir; işaretlendiğinde WhatsApp yedeği hesabı olarak da kullanılır.",
+    "BITRIX": "Bir Bitrix24 hesabı — tanımlayıcı adresin kendisidir; şifre Bitrix'in kabul ettiği şifredir.",
+    "WHATSAPP": "SIM numarasından otomatik oluşturulur — girilecek bir şey yok.",
+    "OTHER": "Diğer tüm hesaplar (tedarikçi paneli, araç) — bir e-posta ile karışmaması için tanımlayıcıyı benzersiz tutun."
+  },
+  "activePill": {
+    "active": "Aktif",
+    "inactive": "Pasif"
+  },
   "statusBadge": {
     "free": "Boşta",
     "assigned": "Atanmış"
@@ -33,8 +48,8 @@
   "emptyHintFiltered": "Bir filtreyi veya arama kutusunu temizlemeyi deneyin.",
   "filters": {
     "heading": "Filtreler",
-    "active_one": "{{count}} etkin filtre",
-    "active_other": "{{count}} etkin filtre",
+    "activeCount_one": "{{count}} etkin filtre",
+    "activeCount_other": "{{count}} etkin filtre",
     "noActive": "Filtre yok — her şey listeleniyor",
     "clearAll": "Tümünü temizle",
     "what": "Ne",

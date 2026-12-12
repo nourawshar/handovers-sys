@@ -13,8 +13,23 @@
   "colEmail": "Email",
   "colPassword": "Password",
   "colActive": "Active",
-  "colCreated": "Created",
   "colActions": "Actions",
+  "kindLabel": {
+    "GMAIL": "Gmail",
+    "BITRIX": "Bitrix",
+    "WHATSAPP": "WhatsApp",
+    "OTHER": "Other"
+  },
+  "kindHint": {
+    "GMAIL": "A Gmail mailbox — the identifier is the address, and it doubles as the WhatsApp backup account when flagged.",
+    "BITRIX": "A Bitrix24 login — the identifier is the address; the password is whatever Bitrix accepts.",
+    "WHATSAPP": "Created automatically from the SIM number — nothing to enter.",
+    "OTHER": "Any other login (vendor portal, tool) — keep the identifier unique so it cannot be confused with an email."
+  },
+  "activePill": {
+    "active": "Active",
+    "inactive": "Inactive"
+  },
   "statusBadge": {
     "free": "Free",
     "assigned": "Assigned"
@@ -33,8 +48,8 @@
   "emptyHintFiltered": "Try clearing a filter or the search box.",
   "filters": {
     "heading": "Filters",
-    "active_one": "{{count}} active filter",
-    "active_other": "{{count}} active filters",
+    "activeCount_one": "{{count}} active filter",
+    "activeCount_other": "{{count}} active filters",
     "noActive": "No filters — everything is listed",
     "clearAll": "Clear all",
     "what": "What",

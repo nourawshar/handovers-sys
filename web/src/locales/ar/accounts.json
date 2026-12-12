@@ -13,8 +13,23 @@
   "colEmail": "البريد",
   "colPassword": "كلمة المرور",
   "colActive": "نشط",
-  "colCreated": "أُنشئ في",
   "colActions": "إجراءات",
+  "kindLabel": {
+    "GMAIL": "Gmail",
+    "BITRIX": "Bitrix",
+    "WHATSAPP": "WhatsApp",
+    "OTHER": "أخرى"
+  },
+  "kindHint": {
+    "GMAIL": "صندوق Gmail — المعرّف هو العنوان نفسه، ويُستخدم أيضًا حساب نسخة واتساب احتياطية عند وسمه.",
+    "BITRIX": "حساب Bitrix24 — المعرّف هو العنوان، وكلمة المرور هي التي يقبلها Bitrix.",
+    "WHATSAPP": "يُنشأ تلقائيًا من رقم الشريحة — لا شيء لتكتبه.",
+    "OTHER": "أي حساب آخر (بوابة مورّد أو أداة) — أبقِ المعرّف فريدًا حتى لا يُلتبس ببريد."
+  },
+  "activePill": {
+    "active": "نشط",
+    "inactive": "غير نشط"
+  },
   "statusBadge": {
     "free": "شاغر",
     "assigned": "مُسنَد"
@@ -41,12 +56,12 @@
   "emptyHintFiltered": "جرّب إزالة أحد المرشحات أو مسح مربع البحث.",
   "filters": {
     "heading": "المرشحات",
-    "active_zero": "لا مرشحات نشطة",
-    "active_one": "مرشح واحد نشط",
-    "active_two": "مرشحان نشطان",
-    "active_few": "{{count}} مرشحات نشطة",
-    "active_many": "{{count}} مرشحًا نشطًا",
-    "active_other": "{{count}} مرشح نشط",
+    "activeCount_zero": "لا مرشحات نشطة",
+    "activeCount_one": "مرشح واحد نشط",
+    "activeCount_two": "مرشحان نشطان",
+    "activeCount_few": "{{count}} مرشحات نشطة",
+    "activeCount_many": "{{count}} مرشحًا نشطًا",
+    "activeCount_other": "{{count}} مرشح نشط",
     "noActive": "لا مرشحات — تُعرض كل الحسابات",
     "clearAll": "مسح الكل",
     "what": "ماذا",
