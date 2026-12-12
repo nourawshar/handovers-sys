@@ -318,7 +318,12 @@ test('POST /import/preview — columns matched by header text (any order), custo
   const { rows, columns, summary } = r.body.data;
 
   assert.deepEqual(summary, { rows: 5, willCreate: 2, errors: 3 });
-  assert.deepEqual(columns.unknown, ['Extra column'], 'unknown headers are reported');
+  // Phase 24 §1: an unknown header carries its "did you mean" — null here, "Extra column" is not close to anything.
+  assert.deepEqual(
+    columns.unknown,
+    [{ header: 'Extra column', suggestion: null }],
+    'unknown headers are reported',
+  );
   assert.deepEqual(rows.map((x) => x.row), [2, 3, 4, 5, 6]);
   assert.deepEqual(rows.map((x) => x.action), ['create', 'create', 'error', 'error', 'error']);
 

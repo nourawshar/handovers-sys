@@ -7,6 +7,13 @@
  * Turkish, Arabic or the internal key — never by position: the order in the sheet does not matter and an unknown
  * header is reported instead of silently dropped.
  *
+ * Phase 24 (§1, docs/PHASE_24_IMPORT_COLUMNS.md): every column also carries an `aliases` list — the singular/
+ * plural and the Turkish/Arabic wording real sheets use (`Note`, `Seri No`, `Ad soyad`). A header that matches
+ * nothing is returned as `{ header, suggestion }`, the suggestion being the nearest known header (a singular/plural
+ * pair, or a name a slip away — edit distance 2 at most), so "Note → did you mean Notes?" stays distinguishable
+ * from a column that is simply not ours (`Rate`, `Price` → no suggestion). Matching is text-based only — case,
+ * spaces and underscores do not matter, the column's position never does.
+ *
  * Nothing here updates a record. A valid row is always a NEW Asset / Employee; existing rows are only read:
  * an IMEI, an asset code or an employee (full name + department) that already exists is a row error.
  */
@@ -30,26 +37,190 @@ const XLSX_MAGIC = 0x504b0304; // "PK\x03\x04" — an .xlsx is a ZIP
 /**
  * Base columns. `inTemplate: false` marks a column that is accepted but not printed in the template (Code is
  * optional — without it the server generates PHN-000123 style codes; with it the duplicate-code check applies).
+ *
+ * `aliases` (Phase 24) are the extra header texts real sheets use: singular/plural, the owner's own wording and
+ * the Turkish/Arabic variants his workbooks already carry. They are compared through `normHeader()` — case,
+ * spaces and underscores are irrelevant — and they never make matching positional.
  */
 const ASSET_COLUMNS = [
-  { key: 'name', required: true, max: 200, labels: { en: 'Name', tr: 'Ad', ar: 'الاسم' } },
-  { key: 'serialNumber', max: 100, labels: { en: 'Serial number', tr: 'Seri numarası', ar: 'الرقم التسلسلي' } },
-  { key: 'imei', labels: { en: 'IMEI', tr: 'IMEI', ar: 'IMEI' } },
-  { key: 'condition', labels: { en: 'Condition', tr: 'Kondisyon', ar: 'الحالة الفنية' } },
-  { key: 'quantity', labels: { en: 'Quantity', tr: 'Adet', ar: 'الكمية' } },
-  { key: 'room', labels: { en: 'Room', tr: 'Oda', ar: 'الغرفة' } },
-  { key: 'notes', max: 5000, labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' } },
-  { key: 'code', max: 50, inTemplate: false, labels: { en: 'Code', tr: 'Kod', ar: 'الرمز' } },
+  {
+    key: 'name',
+    required: true,
+    max: 200,
+    labels: { en: 'Name', tr: 'Ad', ar: 'الاسم' },
+    aliases: [
+      'Item',
+      'Item name',
+      'Asset name',
+      'Device',
+      'Device name',
+      'Cihaz',
+      'Cihaz adı',
+      'Ürün',
+      'Urun',
+      'Ürün adı',
+      'İsim',
+      'Isim',
+      'الجهاز',
+      'اسم الجهاز',
+    ],
+  },
+  {
+    key: 'serialNumber',
+    max: 100,
+    labels: { en: 'Serial number', tr: 'Seri numarası', ar: 'الرقم التسلسلي' },
+    aliases: [
+      'Serial',
+      'Serial no',
+      'Serial number',
+      'S/N',
+      'SN',
+      'Seri',
+      'Seri No',
+      'Seri numarasi',
+      'Seri numarası',
+      'الرقم التسلسلى',
+      'السيريال',
+      'سيريال',
+    ],
+  },
+  { key: 'imei', labels: { en: 'IMEI', tr: 'IMEI', ar: 'IMEI' }, aliases: ['IMEI no', 'IMEI number', 'Imeı'] },
+  {
+    key: 'condition',
+    labels: { en: 'Condition', tr: 'Kondisyon', ar: 'الحالة الفنية' },
+    aliases: ['Durum', 'Kondisyon', 'Fiziksel durum', 'الحالة', 'الحالة الفنية'],
+  },
+  {
+    key: 'quantity',
+    labels: { en: 'Quantity', tr: 'Adet', ar: 'الكمية' },
+    aliases: ['Qty', 'Adet', 'Adet sayısı', 'عدد', 'الكمية'],
+  },
+  {
+    key: 'room',
+    labels: { en: 'Room', tr: 'Oda', ar: 'الغرفة' },
+    aliases: ['Oda', 'Oda no', 'Oda kodu', 'Lokasyon', 'Location', 'غرفة', 'الغرفة'],
+  },
+  {
+    key: 'notes',
+    max: 5000,
+    labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' },
+    aliases: [
+      'Note',
+      'Not',
+      'Notu',
+      'Notlar',
+      'Remark',
+      'Remarks',
+      'Comment',
+      'Comments',
+      'Açıklama',
+      'Aciklama',
+      'ملاحظة',
+      'ملاحظات',
+      'تعليق',
+    ],
+  },
+  {
+    key: 'code',
+    max: 50,
+    inTemplate: false,
+    labels: { en: 'Code', tr: 'Kod', ar: 'الرمز' },
+    aliases: ['Asset code', 'Kod', 'Demirbaş kodu', 'Demirbas kodu', 'Stok kodu', 'رمز الأصل', 'الرمز'],
+  },
 ];
 
 const EMPLOYEE_COLUMNS = [
-  { key: 'fullName', required: true, max: 150, labels: { en: 'Full name', tr: 'Ad soyad', ar: 'الاسم الكامل' } },
-  { key: 'department', required: true, max: 100, labels: { en: 'Department', tr: 'Departman', ar: 'القسم' } },
-  { key: 'room', labels: { en: 'Room', tr: 'Oda', ar: 'الغرفة' } },
-  { key: 'phoneContact', max: 50, labels: { en: 'Phone', tr: 'Telefon', ar: 'الهاتف' } },
-  { key: 'internalEmail', max: 200, labels: { en: 'Internal email', tr: 'Kurum içi e-posta', ar: 'البريد الإلكتروني الداخلي' } },
-  { key: 'status', labels: { en: 'Status', tr: 'Durum', ar: 'الحالة' } },
-  { key: 'notes', max: 5000, labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' } },
+  {
+    key: 'fullName',
+    required: true,
+    max: 150,
+    labels: { en: 'Full name', tr: 'Ad soyad', ar: 'الاسم الكامل' },
+    aliases: [
+      'Name',
+      'Fullname',
+      'Employee',
+      'Employee name',
+      'Ad soyad',
+      'Adsoyad',
+      'Adı soyadı',
+      'İsim',
+      'Isim',
+      'Personel',
+      'Personel adı',
+      'اسم الموظف',
+      'الاسم',
+    ],
+  },
+  {
+    key: 'department',
+    required: true,
+    max: 100,
+    labels: { en: 'Department', tr: 'Departman', ar: 'القسم' },
+    aliases: ['Dept', 'Team', 'Departman', 'Takım', 'Takim', 'Birim', 'الفريق', 'القسم'],
+  },
+  {
+    key: 'room',
+    labels: { en: 'Room', tr: 'Oda', ar: 'الغرفة' },
+    aliases: ['Oda', 'Oda no', 'Oda kodu', 'Lokasyon', 'Location', 'غرفة', 'الغرفة'],
+  },
+  {
+    key: 'phoneContact',
+    max: 50,
+    labels: { en: 'Phone', tr: 'Telefon', ar: 'الهاتف' },
+    aliases: [
+      'Phone number',
+      'Telephone',
+      'Tel',
+      'Tel no',
+      'Telefon no',
+      'GSM',
+      'Mobile',
+      'Cep telefonu',
+      'الجوال',
+      'رقم الهاتف',
+    ],
+  },
+  {
+    key: 'internalEmail',
+    max: 200,
+    labels: { en: 'Internal email', tr: 'Kurum içi e-posta', ar: 'البريد الإلكتروني الداخلي' },
+    aliases: [
+      'Email',
+      'E-mail',
+      'Mail',
+      'Eposta',
+      'E-posta',
+      'Kurum ici e-posta',
+      'Kurum içi eposta',
+      'البريد الإلكتروني',
+      'البريد',
+    ],
+  },
+  {
+    key: 'status',
+    labels: { en: 'Status', tr: 'Durum', ar: 'الحالة' },
+    aliases: ['Durum', 'Çalışma durumu', 'Calisma durumu', 'حالة الموظف'],
+  },
+  {
+    key: 'notes',
+    max: 5000,
+    labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' },
+    aliases: [
+      'Note',
+      'Not',
+      'Notu',
+      'Notlar',
+      'Remark',
+      'Remarks',
+      'Comment',
+      'Comments',
+      'Açıklama',
+      'Aciklama',
+      'ملاحظة',
+      'ملاحظات',
+      'تعليق',
+    ],
+  },
 ];
 
 /** Human-readable text used by the readme sheet and the Data sheet example row. */
@@ -198,6 +369,12 @@ const norm = (v) =>
     .trim()
     .toLowerCase();
 
+/**
+ * The header key itself (Phase 24): `norm()` with underscores read as spaces, so a sheet that writes
+ * `serial_number` matches the label "Serial number". Cell values keep using `norm()` — this is headers only.
+ */
+const normHeader = (v) => norm(String(v ?? '').replace(/_/g, ' '));
+
 const isoDate = (d) =>
   `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 
@@ -243,20 +420,98 @@ function columnsFor({ type, fields = [], lang = 'en', forTemplate }) {
   return cols;
 }
 
-/** normalized header → column key. Every language label, the internal key and the English label match. */
+/** Every header text one column answers to: its three labels, its key, its aliases (and the sheet's label). */
+function namesOf(col) {
+  if (col.kind === 'field') return [col.def.label, col.def.key, ...(col.def.aliases ?? [])];
+  const { en, tr, ar } = col.def.labels ?? {};
+  return [en, tr, ar, col.def.key, ...(col.def.aliases ?? []), col.label];
+}
+
+/**
+ * The names a suggestion may point at: the list above without the internal key. A key is not a header the owner
+ * means, and a short one (`name`, `code`) is two edits away from half the words in a sheet — `Rate` must not come
+ * back as "did you mean Name?".
+ */
+const suggestionNamesOf = (col) => namesOf(col).filter((n) => n !== col.def.key);
+
+/** The label a suggestion prints — the column's own name, in the language the sheet was built with. */
+const labelOf = (col) => (col.kind === 'field' ? col.def.label : col.label);
+
+/** normalized header → column key. Every name the column answers to matches: labels, key, aliases. */
 function headerIndexFor(cols) {
   const index = new Map();
   for (const c of cols) {
-    const names =
-      c.kind === 'base'
-        ? [c.def.labels.en, c.def.labels.tr, c.def.labels.ar, c.def.key, c.label]
-        : [c.def.label, c.def.key];
-    for (const n of names) {
-      const k = norm(n);
+    for (const n of namesOf(c)) {
+      const k = normHeader(n);
       if (k && !index.has(k)) index.set(k, c.key);
     }
   }
   return index;
+}
+
+/**
+ * Levenshtein distance: how many single-character edits turn `a` into `b`. Headers are short, so the plain
+ * dynamic table costs nothing; a length gap wider than `limit` is rejected before any work.
+ */
+function editDistance(a, b, limit = Infinity) {
+  if (a === b) return 0;
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** The singular/plural forms of one word: "notes"/"note", "quantities"/"quantity", "boxes"/"box". */
+function wordForms(word) {
+  const forms = new Set([word]);
+  if (word.length > 3) {
+    if (word.endsWith('ies')) forms.add(`${word.slice(0, -3)}y`);
+    if (word.endsWith('es')) forms.add(word.slice(0, -2));
+    if (word.endsWith('s')) forms.add(word.slice(0, -1));
+  }
+  return forms;
+}
+
+/**
+ * How many edits still read as the same word: one for a short word, two once it is long enough that two edits
+ * mean a slip rather than a different word ("Rate"/"Name" are two edits apart and unrelated; "Departmant" /
+ * "Department" are one).
+ */
+const editAllowance = (a, b) => Math.min(2, Math.max(1, Math.floor(Math.min(a.length, b.length) / 3)));
+
+/**
+ * "Did you mean" for ONE header that matched nothing: the nearest known header of this sheet, or null.
+ *
+ * A hit is a singular/plural pair (`Codes` → Code) or a known name within `editAllowance` edits (`Nots` → Notes,
+ * "Departmant" → Department). When several columns are close, the smallest distance wins and the first column in
+ * table order breaks a tie, so a base column always beats a custom one. `null` means nothing is close: `Rate` and
+ * `Price` are reported as ignored columns, never as a mis-spelling of a real one — that is the distinction the
+ * preview relies on. An exact known name is skipped: a header that matches is a match, not a suggestion.
+ */
+function suggestHeader(header, cols) {
+  const target = normHeader(header);
+  if (!target) return null;
+  const targetForms = wordForms(target);
+  let best = null;
+  for (const col of cols) {
+    for (const name of suggestionNamesOf(col)) {
+      const known = normHeader(name);
+      if (!known || known === target) continue;
+      const plural = targetForms.has(known) || wordForms(known).has(target);
+      // A plural hit ranks with a one-character slip (1); a two-edit hit (2) only wins when nothing closer exists.
+      const allowance = plural ? 1 : editAllowance(target, known);
+      const distance = plural ? 1 : editDistance(target, known, allowance);
+      if (distance <= allowance && (!best || distance < best.distance)) best = { label: labelOf(col), distance };
+    }
+  }
+  return best ? best.label : null;
 }
 
 /* ───────────────────────────── templates ───────────────────────────── */
@@ -501,9 +756,10 @@ function mapHeaders(sheet, cols) {
   for (let i = 1; i <= headerRow.cellCount; i += 1) {
     const raw = cellText(headerRow.getCell(i));
     if (!raw) continue;
-    const key = index.get(norm(raw));
+    const key = index.get(normHeader(raw));
     if (!key) {
-      unknown.push(raw);
+      // `suggestion` is the nearest known header ("Note" → Notes); null for a column that is simply not ours.
+      unknown.push({ header: raw, suggestion: suggestHeader(raw, cols) });
       continue;
     }
     if (seen.has(key))
@@ -753,7 +1009,11 @@ async function analyze({ type, categoryId, buffer }) {
 
 /* ───────────────────────────── public API ───────────────────────────── */
 
-/** POST /import/preview — what would happen, per row, without writing anything. */
+/**
+ * POST /import/preview — what would happen, per row, without writing anything.
+ * `columns.matched` holds the headers that mapped to a column; `columns.unknown` holds the ones that did not,
+ * each as `{ header, suggestion }` — `suggestion` is the nearest known header of this sheet or null (Phase 24 §1).
+ */
 async function preview({ type, categoryId, buffer }) {
   const { ctx, rows, matched, unknown } = await analyze({ type, categoryId, buffer });
   const summary = {
@@ -830,4 +1090,4 @@ async function apply({ type, categoryId, buffer }) {
   return { created: valid.length, skipped: errors.length, errors };
 }
 
-module.exports = { buildTemplate, preview, apply, LANGS };
+module.exports = { buildTemplate, preview, apply, LANGS, columnsFor, suggestHeader };
