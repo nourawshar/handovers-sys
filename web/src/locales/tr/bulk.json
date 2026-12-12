@@ -23,7 +23,7 @@
   "savedBannerSkipped": "{{count}} demirbaş güncellendi · {{skipped}} atlandı.",
   "purge": {
     "title": "Eski verileri temizle",
-    "subtitle": "Eski zimmetleri veya demirbaşları kalıcı olarak sil. Önce önizlemeye bak — burada hiçbir şey geri alınamaz.",
+    "subtitle": "Eski zimmetleri, demirbaşları veya hesapları kalıcı olarak sil. Önce önizlemeye bak — burada hiçbir şey geri alınamaz.",
     "adminOnlyTitle": "Yalnızca yönetici",
     "adminOnlyBody": "Eski kayıtları yalnızca bir yönetici silebilir: bu işlem kayıtları kalıcı olarak siler ve geri alınamaz.",
     "banner": {
@@ -32,7 +32,14 @@
     },
     "tabs": {
       "assignments": "Zimmetler",
-      "assets": "Demirbaşlar"
+      "assets": "Demirbaşlar",
+      "accounts": "Hesaplar"
+    },
+    "kinds": {
+      "GMAIL": "Gmail",
+      "WHATSAPP": "WhatsApp",
+      "BITRIX": "Bitrix",
+      "OTHER": "Diğer"
     },
     "mode": {
       "label": "Bu ekran ne yapar",
@@ -58,6 +65,14 @@
       "anyRoom": "Tüm odalar",
       "anyDepartment": "Tüm departmanlar",
       "anyCategory": "Tüm kategoriler",
+      "kind": "Tür",
+      "anyKind": "Tüm türler",
+      "kindHint": "Aynı anda tek tür — hesaplar listesindeki filtreyle aynı.",
+      "active": "Etkinlik durumu",
+      "activeHint": "Etkin olmayan bir hesap da etkin olan kadar adaydır.",
+      "activeAny": "Tüm durumlar",
+      "activeOnly": "Yalnızca etkin",
+      "inactiveOnly": "Yalnızca etkin olmayan",
       "preview": "Önizle",
       "openList": "Bunun yerine listeyi aç"
     },
@@ -94,6 +109,9 @@
       "deletesAssets": "Bu işlem {{count}} demirbaşı kalıcı olarak siler.",
       "nothingAssignments": "Eşleşme yok: bu filtrelerle silinebilecek eski zimmet bulunmuyor.",
       "nothingAssets": "Eşleşme yok: bu filtrelerle silinebilecek eski demirbaş bulunmuyor.",
+      "nothingAccounts": "Eşleşme yok: bu filtrelerle silinebilecek eski hesap bulunmuyor.",
+      "accountsCanDelete": "{{count}} hesap silinebilir",
+      "accountsBlockedSuffix": "{{count}} engellendi",
       "sampleTitle": "İlk silinecekler",
       "staleNote": "Sayı silme anında yeniden kontrol edilir; yalnızca hâlâ uygun olan kayıtlar silinir."
     },
@@ -101,6 +119,9 @@
       "title": "{{count}} kayıt korunuyor",
       "hint": "Bunlar, filtreler ne olursa olsun asla silinmez.",
       "none": "Bu filtrelerle korunan kayıt yok.",
+      "accountsTitle": "{{count}} hesap engellendi",
+      "accountsHint": "Zimmetli bir hesap ya da bir zimmette kullanılmış hesap asla silinmez — sunucunun kendi nedeni her satırın altında.",
+      "accountsNone": "Bu filtrelerle engellenen hesap yok.",
       "moreRows": "{{total}} kayıttan ilk {{shown}} tanesi gösteriliyor."
     },
     "confirm": {
@@ -116,7 +137,9 @@
     "done": {
       "title": "Temizlik tamamlandı",
       "deleted": "{{count}} kayıt silindi.",
+      "deletedAccounts": "{{count}} hesap silindi.",
       "blocked": "{{count}} kayıt korundu.",
+      "blockedAccounts": "{{count}} hesap engellendi, silinmedi.",
       "kept": "{{count}} kayıt koruma listesi sayesinde korundu.",
       "refreshNote": "Listeleri açtığında yeni toplamları görürsün."
     }

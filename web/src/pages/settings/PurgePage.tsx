@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { AlertTriangle, ArrowRight, CheckCircle2, Eye, Info, ShieldAlert, Trash2, X } from 'lucide-react'
 import { useCategories, useDepartments, useEmployees, usePurgeApply, usePurgePreview, useRooms } from '@/api/hooks'
 import type {
-  PurgeApplyResult, PurgeAssetStatus, PurgeAssignmentFilter, PurgeAssignmentStatus, PurgeEntity, PurgeFilter,
-  PurgeKeepList, PurgePreview,
+  PurgeAccountFilter, PurgeAccountKind, PurgeApplyResult, PurgeAssetStatus, PurgeAssignmentFilter,
+  PurgeAssignmentStatus, PurgeEntity, PurgeFilter, PurgeKeepList, PurgePreview,
 } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
-import { Button, Field, Input, PageHeader, SearchableSelect, Tabs } from '@/components/ui'
+import { Badge, Button, Field, Input, PageHeader, SearchableSelect, Select, Tabs } from '@/components/ui'
 import { StatusLabel, useEnum } from '@/pages/assets/assetUi'
 import { errorText as serverErrorText } from '@/api/client'
 
@@ -36,10 +36,23 @@ import { errorText as serverErrorText } from '@/api/client'
  * handover inside the date range is reported here even though the status switch only offers
  * RETURNED / CLOSED — that is how a live row says "you cannot delete me". The `activeCandidates` hint
  * turns that into an action: return those live handovers first, then come back.
+ *
+ * Phase 22 FE-22B — the Accounts tab (docs/PHASE_22_ACCOUNTS_UI_PURGE.md §3). Same screen, same gate, one
+ * entity more: a login that is free and that no handover ever used is a candidate; one an employee holds is
+ * blocked with the holder's name, one a handover history names is blocked with "set it inactive instead".
+ * Accounts have no status enum and no department/room/employee, so their filter is Kind · Active · Older than,
+ * and the keep-list does not exist here at all — the server refuses ANY `keep` block for this entity (even
+ * `{}`), so `keep` stays undefined for accounts and the mode switch is hidden, never a request the server 400s.
  */
 
 const ASSIGNMENT_STATUSES: PurgeAssignmentStatus[] = ['RETURNED', 'CLOSED']
 const ASSET_STATUSES: PurgeAssetStatus[] = ['AVAILABLE', 'DISPOSED']
+
+/** Every kind the accounts tab can narrow to, in the order the select lists them (one value, like the list). */
+const ACCOUNT_KINDS: PurgeAccountKind[] = ['GMAIL', 'WHATSAPP', 'BITRIX', 'OTHER']
+
+/** The Active switch, as the three states the server's `isActive` boolean can take (`''` = no filter). */
+type AccountActiveFilter = '' | 'true' | 'false'
 
 /** The employee picker asks for the server's cap for a picker (500 is the route's max, 200 is plenty). */
 const EMPLOYEE_PICKER_SIZE = 200
@@ -198,6 +211,20 @@ function KeepPicker({ label, addPlaceholder, selectPlaceholder, notFound, emptyL
   )
 }
 
+/**
+ * The account-kind badge on a blocked row. Accounts have no status enum, so the server sends the KIND in the
+ * shared `status` slot; this prints it in the bulk namespace's own kind labels instead of the raw enum.
+ */
+function AccountKindBadge({ kind }: { kind?: string }) {
+  const { t } = useTranslation('bulk')
+  if (!kind) return null
+  return (
+    <Badge tone={kind === 'WHATSAPP' ? 'green' : 'blue'}>
+      {t(`purge.kinds.${kind}`, { defaultValue: kind })}
+    </Badge>
+  )
+}
+
 function PurgeScreen() {
   const { t } = useTranslation(['bulk', 'common'])
   const enumText = useEnum()
@@ -216,6 +243,9 @@ function PurgeScreen() {
   const [departmentId, setDepartmentId] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [neverAssigned, setNeverAssigned] = useState(false)
+  // Phase 22: the accounts filters — one kind, one active state, plus the shared "older than" date.
+  const [accountKind, setAccountKind] = useState<'' | PurgeAccountKind>('')
+  const [accountActive, setAccountActive] = useState<AccountActiveFilter>('')
 
   // The keep-list (Phase 16). Assignments only: departments, rooms and employees name people.
   const [keepDepartments, setKeepDepartments] = useState<string[]>([])
@@ -243,13 +273,22 @@ function PurgeScreen() {
         ...(departmentId ? { departmentTeamId: departmentId } : {}),
       }
     }
+    if (entity === 'accounts') {
+      // `kind` is ONE value and `isActive` a real boolean: the server's strict union 400s an array or a string.
+      const accounts: PurgeAccountFilter = {
+        ...(accountKind ? { kind: accountKind } : {}),
+        ...(accountActive ? { isActive: accountActive === 'true' } : {}),
+        ...older,
+      }
+      return accounts
+    }
     return {
       ...(assetStatus.length ? { status: assetStatus as PurgeAssetStatus[] } : {}),
       ...older,
       ...(categoryId ? { categoryId } : {}),
       ...(neverAssigned ? { neverAssigned: true } : {}),
     }
-  }, [entity, assignmentStatus, assetStatus, olderThan, roomId, departmentId, categoryId, neverAssigned])
+  }, [entity, assignmentStatus, assetStatus, olderThan, roomId, departmentId, categoryId, neverAssigned, accountKind, accountActive])
 
   // The keep block travels with BOTH requests, exactly as picked. An empty picker sends nothing, which
   // the server reads the same as no keep-list at all.
@@ -352,11 +391,26 @@ function PurgeScreen() {
         {/* The plan. Red, because this is the number of rows that stop existing. */}
         <div className="h-full rounded-xl border-2 border-red-300 bg-red-50 px-4 py-3 dark:border-red-500/40 dark:bg-red-500/15">
           <p className="text-sm font-semibold text-red-900 dark:text-red-200" data-testid="purge-will-delete">
-            {preview.willDelete > 0
-              ? t(entity === 'assignments' ? 'purge.preview.deletesAssignments' : 'purge.preview.deletesAssets', {
-                  count: preview.willDelete,
-                })
-              : t(entity === 'assignments' ? 'purge.preview.nothingAssignments' : 'purge.preview.nothingAssets')}
+            {entity === 'accounts' ? (
+              // The spec's one line for this tab: "N accounts can be deleted · N blocked".
+              <>
+                {preview.willDelete > 0
+                  ? t('purge.preview.accountsCanDelete', { count: preview.willDelete })
+                  : t('purge.preview.nothingAccounts')}
+                <span className="mx-1.5 font-normal" aria-hidden>
+                  {' · '}
+                </span>
+                <span data-testid="purge-accounts-blocked">
+                  {t('purge.preview.accountsBlockedSuffix', { count: preview.blockedTotal })}
+                </span>
+              </>
+            ) : preview.willDelete > 0 ? (
+              t(entity === 'assignments' ? 'purge.preview.deletesAssignments' : 'purge.preview.deletesAssets', {
+                count: preview.willDelete,
+              })
+            ) : (
+              t(entity === 'assignments' ? 'purge.preview.nothingAssignments' : 'purge.preview.nothingAssets')
+            )}
           </p>
           {preview.sample.length > 0 && (
             <>
@@ -445,13 +499,14 @@ function PurgeScreen() {
         tabs={[
           { id: 'assignments', label: t('purge.tabs.assignments') },
           { id: 'assets', label: t('purge.tabs.assets') },
+          { id: 'accounts', label: t('purge.tabs.accounts') },
         ]}
         value={entity}
         onChange={(next) => {
           setEntity(next)
-          // The keep-list names people; an asset has none. Leaving keep mode on when the tab changes would
-          // silently send a keep block the assets branch refuses.
-          if (next === 'assets') setMode('delete')
+          // The keep-list names people; assets and accounts have none. Leaving keep mode on when the tab changes
+          // would silently send a keep block the server refuses for both of those entities.
+          if (next !== 'assignments') setMode('delete')
         }}
       />
 
@@ -491,6 +546,24 @@ function PurgeScreen() {
                 onChange={setAssignmentStatus}
                 disabled={busy}
               />
+            ) : entity === 'accounts' ? (
+              // Accounts carry no status enum: the kind is a single select (never a checkbox group — sending an
+              // array is a 400), and it lives beside the active switch instead of under a "Status" label.
+              <Field label={t('purge.filters.kind')}>
+                <Select
+                  value={accountKind}
+                  onChange={(e) => setAccountKind(e.target.value as '' | PurgeAccountKind)}
+                  disabled={busy}
+                  aria-label={t('purge.filters.kind')}
+                >
+                  <option value="">{t('purge.filters.anyKind')}</option>
+                  {ACCOUNT_KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {t(`purge.kinds.${k}`)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
             ) : (
               <CheckGroup
                 label={t('purge.filters.status')}
@@ -500,10 +573,12 @@ function PurgeScreen() {
                 disabled={busy}
               />
             )}
-            <p className="mt-1 text-xs text-slate-500">{t('purge.filters.statusHint')}</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {t(entity === 'accounts' ? 'purge.filters.kindHint' : 'purge.filters.statusHint')}
+            </p>
           </div>
 
-          {entity === 'assignments' ? (
+          {entity === 'assignments' && (
             <>
               <Field label={t('purge.filters.room')}>
                 <SearchableSelect
@@ -528,7 +603,26 @@ function PurgeScreen() {
                 />
               </Field>
             </>
-          ) : (
+          )}
+
+          {entity === 'accounts' && (
+            // Active/Inactive is the server's boolean `isActive`. A select keeps the three states ("any",
+            // "active only", "inactive only") explicit and sends nothing when it is on "any".
+            <Field label={t('purge.filters.active')} hint={t('purge.filters.activeHint')}>
+              <Select
+                value={accountActive}
+                onChange={(e) => setAccountActive(e.target.value as AccountActiveFilter)}
+                disabled={busy}
+                aria-label={t('purge.filters.active')}
+              >
+                <option value="">{t('purge.filters.activeAny')}</option>
+                <option value="true">{t('purge.filters.activeOnly')}</option>
+                <option value="false">{t('purge.filters.inactiveOnly')}</option>
+              </Select>
+            </Field>
+          )}
+
+          {entity === 'assets' && (
             <>
               <Field label={t('purge.filters.category')}>
                 <SearchableSelect
@@ -565,7 +659,7 @@ function PurgeScreen() {
             <Eye className="h-4 w-4" /> {t('purge.filters.preview')}
           </Button>
           <Link
-            to={entity === 'assets' ? '/assets' : '/assignments'}
+            to={entity === 'assignments' ? '/assignments' : entity === 'accounts' ? '/accounts' : '/assets'}
             className="text-xs font-medium text-slate-500 underline-offset-2 hover:underline"
           >
             {t('purge.filters.openList')}
@@ -641,8 +735,16 @@ function PurgeScreen() {
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div className="space-y-1 text-sm text-slate-800">
               <p className="font-semibold text-slate-900">{t('purge.done.title')}</p>
-              <p data-testid="purge-done-deleted">{t('purge.done.deleted', { count: done.deleted })}</p>
-              <p data-testid="purge-done-blocked">{t('purge.done.blocked', { count: done.blocked })}</p>
+              <p data-testid="purge-done-deleted">
+                {t(done.entity === 'accounts' ? 'purge.done.deletedAccounts' : 'purge.done.deleted', {
+                  count: done.deleted,
+                })}
+              </p>
+              <p data-testid="purge-done-blocked">
+                {t(done.entity === 'accounts' ? 'purge.done.blockedAccounts' : 'purge.done.blocked', {
+                  count: done.blocked,
+                })}
+              </p>
               {doneMode === 'keep' && (
                 <p data-testid="purge-done-kept">{t('purge.done.kept', { count: done.kept })}</p>
               )}
@@ -676,10 +778,14 @@ function PurgeScreen() {
           <div className="overflow-hidden rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-500/30 dark:bg-amber-500/15">
             <div className="border-b border-amber-200 px-4 py-2.5 dark:border-amber-500/30">
               <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                {t('purge.blocked.title', { count: preview.blockedTotal })}
+                {t(entity === 'accounts' ? 'purge.blocked.accountsTitle' : 'purge.blocked.title', {
+                  count: preview.blockedTotal,
+                })}
               </p>
               <p className="text-xs text-amber-800 dark:text-amber-300">
-                {preview.blockedTotal > 0 ? t('purge.blocked.hint') : t('purge.blocked.none')}
+                {preview.blockedTotal > 0
+                  ? t(entity === 'accounts' ? 'purge.blocked.accountsHint' : 'purge.blocked.hint')
+                  : t(entity === 'accounts' ? 'purge.blocked.accountsNone' : 'purge.blocked.none')}
               </p>
             </div>
             {preview.blocked.length > 0 && (
@@ -688,7 +794,11 @@ function PurgeScreen() {
                   <li key={row.id} className="px-4 py-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs font-semibold text-amber-950" dir="auto">{row.label}</span>
-                      <StatusLabel value={row.status} />
+                      {entity === 'accounts' ? (
+                        <AccountKindBadge kind={row.kind ?? row.status} />
+                      ) : (
+                        <StatusLabel value={row.status} />
+                      )}
                     </div>
                     <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">{row.reason}</p>
                   </li>

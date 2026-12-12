@@ -37,7 +37,7 @@
   "savedBannerSkipped_other": "{{count}} assets updated · {{skipped}} skipped.",
   "purge": {
     "title": "Clean up old data",
-    "subtitle": "Delete old handovers or assets for good. Look at the preview first — nothing here can be undone.",
+    "subtitle": "Delete old handovers, assets or accounts for good. Look at the preview first — nothing here can be undone.",
     "adminOnlyTitle": "Admin only",
     "adminOnlyBody": "Only an administrator can delete old records: this removes rows for good and cannot be undone.",
     "banner": {
@@ -46,7 +46,14 @@
     },
     "tabs": {
       "assignments": "Assignments",
-      "assets": "Assets"
+      "assets": "Assets",
+      "accounts": "Accounts"
+    },
+    "kinds": {
+      "GMAIL": "Gmail",
+      "WHATSAPP": "WhatsApp",
+      "BITRIX": "Bitrix",
+      "OTHER": "Other"
     },
     "mode": {
       "label": "What this screen does",
@@ -72,6 +79,14 @@
       "anyRoom": "Any room",
       "anyDepartment": "Any department",
       "anyCategory": "Any category",
+      "kind": "Kind",
+      "anyKind": "All kinds",
+      "kindHint": "One kind at a time, exactly like the accounts list.",
+      "active": "Active state",
+      "activeHint": "An inactive login is a candidate just like an active one.",
+      "activeAny": "Any state",
+      "activeOnly": "Active only",
+      "inactiveOnly": "Inactive only",
       "preview": "Preview",
       "openList": "Open the list instead"
     },
@@ -116,6 +131,13 @@
       "deletesAssets_other": "This deletes {{count}} assets — permanently.",
       "nothingAssignments": "Nothing matches: no old handover can be deleted with these filters.",
       "nothingAssets": "Nothing matches: no old asset can be deleted with these filters.",
+      "nothingAccounts": "Nothing matches: no old account can be deleted with these filters.",
+      "accountsCanDelete": "{{count}} accounts can be deleted",
+      "accountsCanDelete_one": "{{count}} account can be deleted",
+      "accountsCanDelete_other": "{{count}} accounts can be deleted",
+      "accountsBlockedSuffix": "{{count}} blocked",
+      "accountsBlockedSuffix_one": "{{count}} blocked",
+      "accountsBlockedSuffix_other": "{{count}} blocked",
       "sampleTitle": "First ones to go",
       "staleNote": "The count is checked again when you delete; only rows that still qualify are removed."
     },
@@ -125,6 +147,11 @@
       "title_other": "{{count}} rows are kept",
       "hint": "These can never be deleted, whatever the filters say.",
       "none": "Nothing is blocked by these filters.",
+      "accountsTitle": "{{count}} accounts are blocked",
+      "accountsTitle_one": "{{count}} account is blocked",
+      "accountsTitle_other": "{{count}} accounts are blocked",
+      "accountsHint": "An assigned account, or one a handover used, can never be deleted — the server's own reason is under each row.",
+      "accountsNone": "No account is blocked by these filters.",
       "moreRows": "Showing the first {{shown}} of {{total}}."
     },
     "confirm": {
@@ -142,9 +169,15 @@
       "deleted": "{{count}} rows deleted.",
       "deleted_one": "{{count}} row deleted.",
       "deleted_other": "{{count}} rows deleted.",
+      "deletedAccounts": "{{count}} accounts deleted.",
+      "deletedAccounts_one": "{{count}} account deleted.",
+      "deletedAccounts_other": "{{count}} accounts deleted.",
       "blocked": "{{count}} rows were kept.",
       "blocked_one": "{{count}} row was kept.",
       "blocked_other": "{{count}} rows were kept.",
+      "blockedAccounts": "{{count}} accounts were blocked.",
+      "blockedAccounts_one": "{{count}} account was blocked.",
+      "blockedAccounts_other": "{{count}} accounts were blocked.",
       "kept": "{{count}} rows were kept by the keep-list.",
       "kept_one": "{{count}} row was kept by the keep-list.",
       "kept_other": "{{count}} rows were kept by the keep-list.",
