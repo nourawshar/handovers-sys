@@ -4,6 +4,13 @@
 
 @layer base {
   html, body, #root { height: 100%; }
+  /* The page column (<main data-app-scroll>) is the ONE scroll container: the shell is a fixed-height
+     flex row and the document must never scroll. Without this the document overflowed to the content's
+     height, so the window scrolled too and dragged the header and sidebar away with it. */
+  @media screen {
+    html, body { overflow: hidden; }
+    #root { overflow: hidden; }
+  }
   /* Arabic gets a Naskh-first stack; the Latin part of the stack is untouched, so English and
      Turkish keep rendering in Inter exactly as before (Phase 13). */
   html[lang='ar'] body {

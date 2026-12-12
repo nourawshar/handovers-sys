@@ -157,9 +157,9 @@ export default function AppLayout() {
   }
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full overflow-hidden">
       {/* Desktop sidebar (document dir=rtl puts it on the right in Arabic with no extra class) */}
-      <aside className="hidden w-64 shrink-0 lg:block"><SidebarContent /></aside>
+      <aside className="hidden w-64 shrink-0 overflow-hidden lg:block"><SidebarContent /></aside>
 
       {/* Mobile drawer */}
       {sidebarOpen && (

@@ -377,7 +377,7 @@ function ScannerCard() {
   const { t } = useTranslation('dashboard')
   const [open, setOpen] = useState(defaultScannerOpen)
   return (
-    <section className="card" aria-labelledby="scan-heading">
+    <section className="card mb-6" aria-labelledby="scan-heading">
       <div className="flex items-center gap-2 px-4 py-2.5 sm:px-5">
         <button
           type="button"
@@ -418,6 +418,8 @@ export default function DashboardPage() {
         subtitle={role === 'TEAM_LEADER' && user?.room ? t('scopedSubtitle', { room: user.room.code }) : t('subtitle')}
       />
 
+      <ScannerCard />
+
       <ActionBar role={role} />
 
       {/* A refresh that failed while we still hold numbers: keep the numbers, say they are old, offer retry. */}
@@ -444,8 +446,6 @@ export default function DashboardPage() {
       <BackupsBlock data={data?.backups} isLoading={summary.isLoading} />
       <RoomsBlock rows={data?.byRoom} counts={data?.counts} writtenOff={data?.health.disposed ?? 0} isLoading={summary.isLoading} />
       <ActivityBlock entries={data?.activity} isLoading={summary.isLoading} canViewAll={can(role, 'settings.logs')} />
-
-      <ScannerCard />
     </>
   )
 }
