@@ -185,8 +185,9 @@ function CountsLine({ summary }: { summary: ImportPreviewSummary }) {
   const parts: { text: string; tone: string }[] = [
     { text: t('preview.rowsRead', { count: summary.rows }), tone: 'text-slate-600 dark:text-slate-300' },
     { text: t('preview.willCreate', { count: summary.willCreate }), tone: 'text-emerald-700 dark:text-emerald-300' },
-    { text: t('preview.willUpdate', { count: summary.willUpdate }), tone: 'text-sky-700 dark:text-sky-300' },
   ]
+  // Only worth a chip when there is something to update: "142 new · updates" reads as a broken label.
+  if (summary.willUpdate > 0) parts.push({ text: t('preview.willUpdate', { count: summary.willUpdate }), tone: 'text-sky-700 dark:text-sky-300' })
   if (summary.willRestore > 0) parts.push({ text: t('preview.willRestore', { count: summary.willRestore }), tone: 'text-violet-700 dark:text-violet-300' })
   if (summary.skipped > 0) parts.push({ text: t('preview.willSkip', { count: summary.skipped }), tone: 'text-amber-700 dark:text-amber-300' })
   if (summary.errors > 0) parts.push({ text: t('preview.withErrors', { count: summary.errors }), tone: 'text-red-700 dark:text-red-300' })

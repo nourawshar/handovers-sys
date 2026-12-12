@@ -135,7 +135,9 @@
     "importing": "İçe aktarılıyor…",
     "nothingToImport": "İçe aktarılabilecek satır yok — dosyayı düzeltip yeniden kontrol edin.",
     "failed": "Dosya okunamadı.",
-    "applyFailed": "İçe aktarma çalıştırılamadı."
+    "applyFailed": "İçe aktarma çalıştırılamadı.",
+    "willUpdate": "{{count}} güncelleme",
+    "willCreate": "{{count}} yeni"
   },
   "result": {
     "title": "İçe aktarma tamamlandı",

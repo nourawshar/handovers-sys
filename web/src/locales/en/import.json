@@ -135,7 +135,9 @@
     "importing": "Importing…",
     "nothingToImport": "No row can be imported — fix the file and check it again.",
     "failed": "The file could not be read.",
-    "applyFailed": "The import did not run."
+    "applyFailed": "The import did not run.",
+    "willUpdate": "{{count}} updates",
+    "willCreate": "{{count}} new"
   },
   "result": {
     "title": "Import finished",
