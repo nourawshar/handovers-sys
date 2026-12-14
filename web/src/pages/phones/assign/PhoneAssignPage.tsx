@@ -511,7 +511,13 @@ export default function PhoneAssignPage() {
 
   // SIM-card assets (single number source) + Gmail backup accounts (dropdowns).
   const simCat = categories.data?.find((c) => !c.parentId && /sim/i.test(c.name))
-  const sims = useAssets({ categoryId: simCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!simCat)
+  /**
+   * The SIM picker used to read ONE page of 100 available SIMs and filter it in the browser, so once the
+   * clinic passed 100 SIM cards a card that existed was simply absent from the dropdown — typing its code
+   * or its number found nothing, because the server was never asked. The typed text now goes to the API.
+   */
+  const [simQuery, setSimQuery] = useState('')
+  const sims = useAssets({ q: simQuery || undefined, categoryId: simCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!simCat)
   /**
    * Phase 27 / FE-27 — ONE request: GMAIL + active + flagged as a backup + not held by any handover
    * (`availableForBackup=1`, BE-27). A text-only handover still works with an untracked address.
@@ -689,6 +695,7 @@ export default function PhoneAssignPage() {
                 }}
                 placeholder={t('phone.simSearch')}
                 selectPlaceholder={t('phone.simPlaceholder')}
+                onSearch={setSimQuery}
               />
               {draft.sim1Number && (
                 <p className="mt-1 text-xs text-slate-500">{t('phone.simNumber')} <span className="font-mono font-semibold text-slate-800" dir="ltr">{draft.sim1Number}</span></p>
