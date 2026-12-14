@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
-import { api, errorText } from '@/api/client'
+import { ApiError, api, errorText, fieldErrorText } from '@/api/client'
 import { useAccounts, useAsset, useAssets, useCategories, useCreatePhoneAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
 import type { Account, PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
 import { WA_VARIANTS } from '@/api/types'
@@ -18,9 +18,18 @@ import { ConditionHint, handoverConditions } from '@/pages/assignments/GenericAs
 /* Draft state (form-shaped) + per-step Zod validation + payload       */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Phase 27 / FE-27 — the picker's last option. The owner still keeps Gmails that are not tracked as accounts,
+ * so "Type another address…" reveals the old text box and submits the address alone (no link).
+ */
+export const MANUAL_BACKUP = '__manual__'
+
 export interface WaState {
   business: boolean
   phoneNumber: string
+  /** Picker value: '' = no backup account, {@link MANUAL_BACKUP} = typed address, else the Account id. */
+  backupAccount: string
+  /** The typed address — used only in {@link MANUAL_BACKUP} mode; a linked account is mirrored by the server. */
   backupEmail: string
   backupDate: string
   backupUsedGB: string
@@ -57,7 +66,7 @@ export interface WizardDraft {
 }
 
 const emptyWa = (): WaState => ({
-  business: true, phoneNumber: '', backupEmail: '', backupDate: '', backupUsedGB: '',
+  business: true, phoneNumber: '', backupAccount: '', backupEmail: '', backupDate: '', backupUsedGB: '',
   backupTotalGB: '', chatNormalCount: '', chatArchivedCount: '', appVariant: 'BUSINESS',
 })
 
@@ -76,6 +85,7 @@ const dateOrEmpty = (t: TFn) => z.string().trim().refine((v) => v === '' || !Num
 const waSchema = (t: TFn, required: boolean) => ({
   business: z.boolean(),
   phoneNumber: required ? z.string().trim().min(1, t('assignments:error.phoneNumberRequired')) : z.string(),
+  backupAccount: z.string(),
   backupEmail: required ? optEmail(t).refine((v) => v !== '', t('assignments:error.backupEmailRequired')) : optEmail(t),
   backupDate: required ? dateOrEmpty(t).refine((v) => v !== '', t('assignments:error.backupDateRequired')) : dateOrEmpty(t),
   backupUsedGB: required ? reqInt(t, t('assignments:field.backupUsedGb')) : optInt(t),
@@ -135,7 +145,7 @@ export function validateStep(schema: z.ZodTypeAny, draft: WizardDraft): Record<s
 
 /** True when the user typed any WhatsApp detail beyond the auto-filled number/variant. */
 export const waHasDetails = (w: WaState): boolean =>
-  [w.backupEmail, w.backupDate, w.backupUsedGB, w.backupTotalGB, w.chatNormalCount, w.chatArchivedCount].some((v) => v.trim() !== '')
+  [w.backupAccount, w.backupEmail, w.backupDate, w.backupUsedGB, w.backupTotalGB, w.chatNormalCount, w.chatArchivedCount].some((v) => v.trim() !== '')
 
 /** Step-3 rules: everything optional, but any WhatsApp detail needs a SIM and a matching number. */
 export function validateSimStep(draft: WizardDraft, t: TFn): Record<string, string> {
@@ -152,6 +162,13 @@ export function validateSimStep(draft: WizardDraft, t: TFn): Record<string, stri
 
 const toNum = (v: string): number | null => (v === '' ? null : Number(v))
 const toStr = (v: string): string | null => (v === '' ? null : v)
+
+/** The Account id a slot links to — `null` for "no backup account" and for a typed address. */
+export const backupAccountIdOf = (w: WaState): string | null =>
+  w.backupAccount && w.backupAccount !== MANUAL_BACKUP ? w.backupAccount : null
+
+/** The address a slot's TEXT column carries: only a typed address; a linked account is mirrored server-side. */
+const backupEmailOf = (w: WaState): string | null => (w.backupAccount === MANUAL_BACKUP ? toStr(w.backupEmail) : null)
 
 /** Builds the §7.6 request body from the draft + selected phone (CHANGE 4: workIdentity instead of workIdentityId). */
 export function buildPhonePayload(draft: WizardDraft, isCallCenter: boolean): PhoneAssignmentPayload {
@@ -172,7 +189,8 @@ export function buildPhonePayload(draft: WizardDraft, isCallCenter: boolean): Ph
     // WhatsApp is only sent when the user filled something in; otherwise nulls.
     wa1Business: hasWa ? w1.business : false,
     wa1PhoneNumber: hasWa ? toStr(w1.phoneNumber) : null,
-    wa1BackupEmail: hasWa ? toStr(w1.backupEmail) : null,
+    wa1BackupEmail: hasWa ? backupEmailOf(w1) : null,
+    wa1BackupAccountId: hasWa ? backupAccountIdOf(w1) : null,
     wa1BackupDate: hasWa ? toStr(w1.backupDate) : null,
     wa1BackupUsedGB: hasWa ? toNum(w1.backupUsedGB) : null,
     wa1BackupTotalGB: hasWa ? toNum(w1.backupTotalGB) : null,
@@ -183,7 +201,8 @@ export function buildPhonePayload(draft: WizardDraft, isCallCenter: boolean): Ph
     sim2AssetId: useSim2 ? toStr(draft.sim2AssetId) ?? undefined : null,
     wa2Business: w2.business,
     wa2PhoneNumber: useSim2 ? toStr(w2.phoneNumber) : null,
-    wa2BackupEmail: useSim2 ? toStr(w2.backupEmail) : null,
+    wa2BackupEmail: useSim2 ? backupEmailOf(w2) : null,
+    wa2BackupAccountId: useSim2 ? backupAccountIdOf(w2) : null,
     wa2BackupDate: useSim2 ? toStr(w2.backupDate) : null,
     wa2BackupUsedGB: useSim2 ? toNum(w2.backupUsedGB) : null,
     wa2BackupTotalGB: useSim2 ? toNum(w2.backupTotalGB) : null,
@@ -224,32 +243,59 @@ export const bitrixAccountOptions = (accounts?: Account[] | null): { value: stri
     .filter((a) => !a.currentAssignmentId && a.isActive !== false)
     .map((a) => ({ value: a.id, label: a.identifier || a.email || a.id }))
 
-/** C6 — WhatsApp backup-email options: same free-account rule, keyed by the email itself. */
-export const backupEmailOptions = (accounts?: Account[] | null): { value: string; label: string }[] =>
+/**
+ * Phase 27 / FE-27 — the backup-Gmail picker's options: one per Account row the server offered for
+ * `availableForBackup=1` (GMAIL + active + flagged as a backup + free), labelled by its address.
+ * The row id is the option value, so a save LINKS the account instead of writing a loose string.
+ * The `currentAssignmentId` filter is a belt on top of the server filter (a stale cache can't re-offer one).
+ */
+export const backupAccountOptions = (accounts?: Account[] | null): { value: string; label: string }[] =>
   (accounts ?? [])
-    .filter((a) => !a.currentAssignmentId)
-    .map((a) => ({ value: a.email || a.identifier, label: a.email || a.identifier }))
+    .filter((a) => !a.currentAssignmentId && a.isActive !== false)
+    .map((a) => ({ value: a.id, label: a.email || a.identifier }))
 
 const ACCEPT = 'image/jpeg,image/png,image/webp'
 const MAX_MB = 5
 
-export function WaFields({ wa, onChange, required, title, backupEmailOptions = [] }: {
-  wa: WaState; onChange: (w: WaState) => void; required: boolean; title: string; backupEmailOptions?: { value: string; label: string }[]
+export function WaFields({ wa, onChange, required, title, backupAccounts = [], error }: {
+  wa: WaState; onChange: (w: WaState) => void; required: boolean; title: string
+  /** `availableForBackup=1` accounts — value = Account id, label = its address. */
+  backupAccounts?: { value: string; label: string }[]
+  /** The server's own message for this field (e.g. a 409 naming the assignment that took the account). */
+  error?: string
 }) {
   const { t } = useTranslation(['assignments', 'common'])
   const set = (patch: Partial<WaState>) => onChange({ ...wa, ...patch })
+  const manual = wa.backupAccount === MANUAL_BACKUP
   return (
     <fieldset className="space-y-4 rounded-lg border border-slate-200 p-4">
       <legend className="px-1 text-sm font-semibold text-slate-900">{title}</legend>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={t('field.backupGmail')} hint={t('phone.backupGmailHint')} required={required}>
-          <SearchableSelect
-            options={backupEmailOptions}
-            value={wa.backupEmail}
-            onChange={(v) => set({ backupEmail: v })}
-            placeholder={t('phone.backupEmailSearch')}
-            selectPlaceholder={t('phone.backupEmailPlaceholder')}
-          />
+        <Field label={t('field.backupGmail')} hint={t('phone.backupGmailHint')} required={required} error={error}>
+          <Select
+            value={wa.backupAccount}
+            onChange={(e) => {
+              const v = e.target.value
+              // A tracked account clears the typed address (the server mirrors the account's own email into the
+              // text column); "Type another address…" clears the link and reveals the box below.
+              set({ backupAccount: v, backupEmail: v === MANUAL_BACKUP ? wa.backupEmail : '' })
+            }}
+          >
+            <option value="">{t('phone.backupAccountNone')}</option>
+            {backupAccounts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+            <option value={MANUAL_BACKUP}>{t('phone.backupAccountManual')}</option>
+          </Select>
+          {manual && (
+            <Input
+              className="mt-2"
+              type="email"
+              dir="ltr"
+              value={wa.backupEmail}
+              onChange={(e) => set({ backupEmail: e.target.value })}
+              placeholder={t('phone.backupEmailPlaceholder')}
+              aria-label={t('phone.backupAccountManualAria')}
+            />
+          )}
           <p className="mt-1 text-xs text-slate-500">
             <Trans
               i18nKey="phone.backupEmailHint"
@@ -466,12 +512,16 @@ export default function PhoneAssignPage() {
   // SIM-card assets (single number source) + Gmail backup accounts (dropdowns).
   const simCat = categories.data?.find((c) => !c.parentId && /sim/i.test(c.name))
   const sims = useAssets({ categoryId: simCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!simCat)
-  const gmailBackups = useAccounts({ kind: 'GMAIL', isActive: true, pageSize: 100 })
+  /**
+   * Phase 27 / FE-27 — ONE request: GMAIL + active + flagged as a backup + not held by any handover
+   * (`availableForBackup=1`, BE-27). A text-only handover still works with an untracked address.
+   */
+  const gmailBackups = useAccounts({ availableForBackup: 1, pageSize: 100 })
 
   /* C6 — only accounts that are not bound to another ACTIVE assignment may be picked. Used ones are
      hidden (not shown disabled): the picker shows the identifier and nothing else. */
   const bitrixOptions = bitrixAccountOptions(accounts.data?.items)
-  const gmailOptions = backupEmailOptions(gmailBackups.data?.items)
+  const backupAccounts = backupAccountOptions(gmailBackups.data?.items)
   const simNumber = (a: { customFields: Record<string, unknown> } | undefined): string => {
     const v = a?.customFields?.phone_number
     if (typeof v === 'string') return v
@@ -514,6 +564,27 @@ export default function PhoneAssignPage() {
 
   const create = useCreatePhoneAssignment()
 
+  /**
+   * Phase 27 / FE-27 — a save can fail because a picked backup account was taken by another handover between
+   * the dropdown load and the save (BE-27's 409 names the account AND the assignment). Put the server's own
+   * sentence on the field that caused it and go back to that step, so the message is not swallowed.
+   */
+  const showSaveFieldErrors = (err: unknown) => {
+    if (!(err instanceof ApiError)) return
+    const slots: Record<string, { step: number; key: string }> = {
+      wa1BackupAccountId: { step: 2, key: 'wa1.backupAccount' },
+      wa2BackupAccountId: { step: 3, key: 'wa2.backupAccount' },
+      wa1BackupEmail: { step: 2, key: 'wa1.backupEmail' },
+      wa2BackupEmail: { step: 3, key: 'wa2.backupEmail' },
+    }
+    const hits = err.fieldInfos.filter((f) => slots[f.path])
+    if (!hits.length) return
+    const next: Record<string, string> = {}
+    for (const hit of hits) next[slots[hit.path].key] = fieldErrorText(hit, t)
+    setErrors(next)
+    setStep(Math.min(...hits.map((hit) => slots[hit.path].step)))
+  }
+
   const submit = async () => {
     create.mutate(buildPhonePayload(draft, isCallCenter), {
       onSuccess: async (assignment) => {
@@ -536,6 +607,7 @@ export default function PhoneAssignPage() {
         }
         nav(`/assignments/${assignment.id}`, { replace: true })
       },
+      onError: showSaveFieldErrors,
     })
   }
 
@@ -624,7 +696,7 @@ export default function PhoneAssignPage() {
             </Field>
             <p className="text-xs text-slate-500">{t('phone.waOptional')}</p>
             {errors['wa1.phoneNumber'] && <p className="text-xs text-red-600 dark:text-red-400">{errors['wa1.phoneNumber']}</p>}
-            <WaFields title={t('phone.waTitleMain')} wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupEmailOptions={gmailOptions} />
+            <WaFields title={t('phone.waTitleMain')} wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupAccounts={backupAccounts} error={errors['wa1.backupAccount'] ?? errors['wa1.backupEmail']} />
             </>)}
           </div>
         )}
@@ -657,7 +729,7 @@ export default function PhoneAssignPage() {
                     <p className="mt-1 text-xs text-slate-500">{t('phone.sim2Number')} <span className="font-mono font-semibold text-slate-800" dir="ltr">{draft.sim2Number}</span></p>
                   )}
                 </Field>
-                <WaFields title={t('phone.waTitleSecondary')} wa={draft.wa2} onChange={(wa2) => setDraft({ ...draft, wa2 })} required={false} backupEmailOptions={gmailOptions} />
+                <WaFields title={t('phone.waTitleSecondary')} wa={draft.wa2} onChange={(wa2) => setDraft({ ...draft, wa2 })} required={false} backupAccounts={backupAccounts} error={errors['wa2.backupAccount'] ?? errors['wa2.backupEmail']} />
               </div>
             )}
           </div>
@@ -721,6 +793,9 @@ export default function PhoneAssignPage() {
                 room: rooms.data?.find((r) => r.id === draft.workIdentity.roomId)?.code,
                 phone: selectedPhone.data?.asset?.name,
                 bitrix: accounts.data?.items.find((a) => a.id === draft.bitrixAccountId)?.identifier,
+                // Phase 27 — the picked backup account shows as its address on the review line.
+                backup1: backupAccounts.find((a) => a.value === draft.wa1.backupAccount)?.label,
+                backup2: backupAccounts.find((a) => a.value === draft.wa2.backupAccount)?.label,
                 cable: cables.data?.items.find((a) => a.id === draft.chargerCableAssetId)?.code,
                 adapter: adapters.data?.items.find((a) => a.id === draft.chargerAdapterAssetId)?.code,
               }}
@@ -790,7 +865,7 @@ export function ReviewSnapshot({ draft, photos, names }: {
         <>
           {row(t('phone.whatsappMain'), `${waVariantLabel(t, w1.business ? 'BUSINESS' : 'NORMAL')} · ${w1.phoneNumber || '—'}`)}
           {row(t('phone.contact'), w1.phoneNumber)}
-          {row(t('field.backupEmail', { which: 1 }), w1.backupEmail)}
+          {row(t('field.backupEmail', { which: 1 }), names?.backup1 ?? w1.backupEmail)}
           {row(t('field.lastBackup', { which: 1 }), `${w1.backupDate ? fmtDate(w1.backupDate) : '—'} · ${backupSummary(t, w1.backupUsedGB, w1.backupTotalGB)}`)}
           {row(t('field.chats', { which: 1 }), t('phone.chatsValue', { normal: w1.chatNormalCount || '0', archived: w1.chatArchivedCount || '0' }))}
           {row(t('field.appVariant', { which: 1 }), w1.appVariant && waVariantLabel(t, w1.appVariant))}
@@ -800,7 +875,7 @@ export function ReviewSnapshot({ draft, photos, names }: {
         <>
           {row(t('field.sim', { which: 2 }), draft.sim2Number)}
           {row(t('phone.whatsappSecondary'), `${waVariantLabel(t, w2.business ? 'BUSINESS' : 'NORMAL')} · ${w2.phoneNumber || ''}`)}
-          {row(t('field.backupEmail', { which: 2 }), w2.backupEmail)}
+          {row(t('field.backupEmail', { which: 2 }), names?.backup2 ?? w2.backupEmail)}
           {row(t('field.lastBackup', { which: 2 }), `${w2.backupDate ? fmtDate(w2.backupDate) : ''} · ${backupSummary(t, w2.backupUsedGB, w2.backupTotalGB, true)}`)}
           {row(t('field.chats', { which: 2 }), t('phone.chatsValue', { normal: w2.chatNormalCount || '0', archived: w2.chatArchivedCount || '0' }))}
           {row(t('field.appVariant', { which: 2 }), w2.appVariant && waVariantLabel(t, w2.appVariant))}

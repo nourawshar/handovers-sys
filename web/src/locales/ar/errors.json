@@ -62,6 +62,9 @@
   "decryptFailed": "تعذّر فك تشفير بيانات الاعتماد المحفوظة (CREDENTIALS_ENC_KEY خاطئ؟)",
   "backupEmailInUse": "البريد الاحتياطي \"{{email}}\" مستخدم بالفعل في العهدة {{assignmentCode}}",
   "backupEmailIsWhatsappAccount": "البريد الاحتياطي \"{{email}}\" هو معرّف حساب WhatsApp مستخدم بالفعل في العهدة {{assignmentCode}}",
+  "backupAccountNotEmail": "الحساب \"{{identifier}}\" من نوع {{kind}} — يجب أن يكون الاحتياطي حساب GMAIL",
+  "backupAccountInactive": "الحساب \"{{identifier}}\" غير مفعّل — فعّله قبل استخدامه كنسخة WhatsApp احتياطية",
+  "backupAccountNotBackup": "الحساب \"{{identifier}}\" غير محدد كحساب WhatsApp احتياطي",
   "whatsappAccountInUse": "حساب WhatsApp \"{{identifier}}\" مستخدم بالفعل في العهدة السارية {{assignmentCode}}",
   "phoneNumberInUse": "رقم الهاتف \"{{number}}\" مستخدم بالفعل ({{slot}}) في العهدة السارية {{assignmentCode}}",
 

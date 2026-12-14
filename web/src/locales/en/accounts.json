@@ -35,6 +35,7 @@
     "assigned": "Assigned"
   },
   "waBackupTag": "WhatsApp backup",
+  "backupFor": "Backup for {{code}}",
   "counts": {
     "free_one": "{{count}} free",
     "free_other": "{{count}} free",

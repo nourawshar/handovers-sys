@@ -35,6 +35,7 @@
     "assigned": "مُسنَد"
   },
   "waBackupTag": "نسخة واتساب احتياطية",
+  "backupFor": "احتياطي للعهدة {{code}}",
   "counts": {
     "free_zero": "لا حسابات شاغرة",
     "free_one": "حساب واحد شاغر",

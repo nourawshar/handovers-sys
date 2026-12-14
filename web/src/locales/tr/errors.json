@@ -54,6 +54,9 @@
   "decryptFailed": "Kayıtlı kimlik bilgisi çözülemedi (CREDENTIALS_ENC_KEY yanlış olabilir)",
   "backupEmailInUse": "Yedek e-posta \"{{email}}\" zaten {{assignmentCode}} zimmetinde kullanılıyor",
   "backupEmailIsWhatsappAccount": "Yedek e-posta \"{{email}}\", zaten {{assignmentCode}} zimmetinde kullanılan bir WhatsApp hesabının kimliği",
+  "backupAccountNotEmail": "\"{{identifier}}\" hesabı bir {{kind}} hesabı — WhatsApp yedeği GMAIL hesabı olmalı",
+  "backupAccountInactive": "\"{{identifier}}\" hesabı pasif — WhatsApp yedeği olarak kullanmadan önce etkinleştirin",
+  "backupAccountNotBackup": "\"{{identifier}}\" hesabı WhatsApp yedek hesabı olarak işaretlenmemiş",
   "whatsappAccountInUse": "\"{{identifier}}\" WhatsApp hesabı zaten {{assignmentCode}} aktif zimmetinde kullanılıyor",
   "phoneNumberInUse": "\"{{number}}\" telefon numarası zaten {{assignmentCode}} aktif zimmetinde ({{slot}}) kullanılıyor",
 

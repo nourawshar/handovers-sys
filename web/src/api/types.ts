@@ -426,7 +426,20 @@ export interface PhoneAssignmentDetail {
   bitrixAccount?: { id: string; identifier: string | null; email: string | null } | null
   chargerCableAsset?: { id: string; code: string; name: string } | null
   chargerAdapterAsset?: { id: string; code: string; name: string } | null
+  /**
+   * Phase 27 / FE-27 — the Account row a WhatsApp backup Gmail is linked to (BE-27 binds the row and mirrors
+   * its address into wa1/wa2BackupEmail). `null` on a text-only handover and on a backend older than BE-27.
+   */
+  wa1BackupAccount?: BackupAccountRef | null
+  wa2BackupAccount?: BackupAccountRef | null
   notes?: string | null
+}
+
+/** Phase 27 — the `{id, identifier, email}` shape the detail / return payloads carry for a linked backup Gmail. */
+export interface BackupAccountRef {
+  id: string
+  identifier: string | null
+  email: string | null
 }
 
 export interface AssignmentItem {
@@ -473,6 +486,8 @@ export interface PhoneAssignmentPayload {
   wa1Business: boolean
   wa1PhoneNumber?: string | null
   wa1BackupEmail?: string | null
+  /** Phase 27 / FE-27 — the Account row the backup Gmail comes from; the server mirrors its address. */
+  wa1BackupAccountId?: string | null
   wa1BackupDate?: string | null // "YYYY-MM-DD"
   wa1BackupUsedGB?: number | null
   wa1BackupTotalGB?: number | null
@@ -484,6 +499,8 @@ export interface PhoneAssignmentPayload {
   wa2Business?: boolean | null
   wa2PhoneNumber?: string | null
   wa2BackupEmail?: string | null
+  /** Phase 27 / FE-27 — the Account row the secondary backup Gmail comes from. */
+  wa2BackupAccountId?: string | null
   wa2BackupDate?: string | null
   wa2BackupUsedGB?: number | null
   wa2BackupTotalGB?: number | null

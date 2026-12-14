@@ -283,7 +283,7 @@ function normAccountAssignment(raw: unknown): AccountAssignmentInfo | null {
  * someone in that room), `subcategory` (exact, case-insensitive) and `assigned=free|assigned`, the explicit
  * alias of `inUse`. `sort=inUse` orders by the holding assignment.
  */
-export function useAccounts(filters: { q?: string; kind?: string; identifier?: string; subcategory?: string; employeeId?: string; roomId?: string; assigned?: 'free' | 'assigned'; isWhatsAppBackup?: boolean; isActive?: boolean; sort?: string; order?: 'asc' | 'desc'; page?: number; pageSize?: number }, enabled = true) {
+export function useAccounts(filters: { q?: string; kind?: string; identifier?: string; subcategory?: string; employeeId?: string; roomId?: string; assigned?: 'free' | 'assigned'; isWhatsAppBackup?: boolean; isActive?: boolean; availableForBackup?: 1 | 0 | true | false; sort?: string; order?: 'asc' | 'desc'; page?: number; pageSize?: number }, enabled = true) {
   return useQuery({
     queryKey: ['accounts', filters],
     enabled,
@@ -1378,7 +1378,7 @@ export function useImportApply() {
       unwrap(await api.upload<R>('/import/apply', importForm(file, type, categoryId, { matchExisting, restoreArchived, matchByName }))) as ImportApplyResult,
     onSuccess: (_result, { type }) => {
       // The records belong to one list (and to the reports/dashboard counts).
-      qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : 'employees'] })
+      qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : type === 'accounts' ? 'accounts' : 'employees'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
     },
   })

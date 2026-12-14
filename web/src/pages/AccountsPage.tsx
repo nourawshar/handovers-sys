@@ -783,6 +783,12 @@ export default function AccountsPage() {
                     const kindTitle = [t(`kindHint.${a.kind}`, { defaultValue: '' }), a.subcategory, a.isWhatsAppBackup ? t('waBackupTag') : '']
                       .filter(Boolean)
                       .join(' · ')
+                    /**
+                     * Phase 27 / FE-27 — a Gmail flagged as a WhatsApp backup that a live handover holds was bound
+                     * AS that handover's backup (BE-27 sets currentAssignmentId on the linked row). Ordinary logins a
+                     * handover holds show only "Assigned"; this one also says which handover it backs.
+                     */
+                    const backupFor = a.isWhatsAppBackup && a.currentAssignment ? a.currentAssignment : null
                     return (
                       <tr
                         key={a.id}
@@ -829,6 +835,16 @@ export default function AccountsPage() {
                         </td>
                         <td className="h-[52px] overflow-hidden px-3 align-middle text-sm">
                           {a.email ? <OneLine text={a.email} mono className="text-slate-600 dark:text-slate-300" /> : <span className="text-slate-400">—</span>}
+                          {/* Phase 27 / FE-27 — a Gmail bound AS the backup of a live handover says so, and links there. */}
+                          {backupFor && (
+                            <Link
+                              to={`/assignments/${backupFor.id}`}
+                              title={t('backupFor', { code: backupFor.assignmentCode })}
+                              className="mt-0.5 block truncate text-[11px] font-medium text-brand-700 hover:underline dark:text-brand-300"
+                            >
+                              {t('backupFor', { code: backupFor.assignmentCode })}
+                            </Link>
+                          )}
                         </td>
                         <td className="h-[52px] overflow-hidden px-1.5 align-middle text-sm">
                           <PasswordCell account={a} canDecrypt={admin} onNotice={setNotice} />

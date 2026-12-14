@@ -54,6 +54,9 @@
   "decryptFailed": "Stored credential could not be decrypted (wrong CREDENTIALS_ENC_KEY?)",
   "backupEmailInUse": "Backup email \"{{email}}\" is already used by assignment {{assignmentCode}}",
   "backupEmailIsWhatsappAccount": "Backup email \"{{email}}\" is the identifier of a WhatsApp account already in use by assignment {{assignmentCode}}",
+  "backupAccountNotEmail": "Account \"{{identifier}}\" is a {{kind}} account — a WhatsApp backup must be a GMAIL account",
+  "backupAccountInactive": "Account \"{{identifier}}\" is inactive — activate it before using it as a WhatsApp backup",
+  "backupAccountNotBackup": "Account \"{{identifier}}\" is not marked as a WhatsApp backup account",
   "whatsappAccountInUse": "WhatsApp account \"{{identifier}}\" is already in use by active assignment {{assignmentCode}}",
   "phoneNumberInUse": "Phone number \"{{number}}\" is already in use ({{slot}}) by active assignment {{assignmentCode}}",
 

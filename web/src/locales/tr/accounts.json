@@ -35,6 +35,7 @@
     "assigned": "Atanmış"
   },
   "waBackupTag": "WhatsApp yedeği",
+  "backupFor": "{{code}} için yedek",
   "counts": {
     "free_one": "{{count}} boşta",
     "free_other": "{{count}} boşta",
