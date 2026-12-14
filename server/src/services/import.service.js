@@ -299,8 +299,9 @@ const EMPLOYEE_COLUMNS = [
 /**
  * The `accounts` sheet (Phase 27). Kind + Identifier is the database's unique key (`@@unique([kind, identifier])`),
  * so these two are the row's identity and the only columns the parser refuses to work without. Password is marked
- * required because the COLUMN must be in the sheet (a new account cannot be created without one), while a single
- * row may leave the cell empty — that means "keep the stored password" on an update (BE-27).
+ * required because the COLUMN must be in the sheet, while a single row may leave the cell empty: that means
+ * "keep the stored password" on an update, and on a NEW row it is allowed only for kind=WHATSAPP, which signs in by
+ * SMS and whose Password cell holds the optional 2-step PIN (BE-27).
  *
  * `whatsappBackup` / `active` are yes/no cells: `normalizeBoolean()` accepts yes/no, true/false, 1/0, evet/hayır,
  * نعم/لا, so a workbook written in any of the three languages previews. `whatsappBackup` only means anything for a
@@ -417,7 +418,7 @@ const TEXT = {
     accountsBullets: [
       'Fill the "Accounts" sheet. Row 1 is the header — keep the header texts as they are. Row 2 is a grey example: delete it or type over it.',
       'Every row is CREATED or UPDATED. An account whose Kind + Identifier already exists is refreshed with the values in this sheet — never duplicated. Leave a cell empty to keep what is stored; an empty Password on an existing account keeps the current password.',
-      'The Password column is plain text in this file — keep the file private. The password is encrypted when it is imported and is never shown in the preview, in a response or in a log.',
+      'The Password column is plain text in this file — keep the file private. The password is encrypted when it is imported and is never shown in the preview, in a response or in a log. A new GMAIL / BITRIX / OTHER row needs one; a WHATSAPP row does not (it signs in by SMS, the cell only holds the optional 2-step PIN).',
       'Columns are matched by their header text, so the order does not matter. Unknown headers are reported in the preview.',
       'Required columns are marked with *. The "lists" sheet holds the allowed values.',
       'Preview the file first: the server shows every row as create, update, skipped or error before anything is written.',
@@ -461,7 +462,7 @@ const TEXT = {
         'The address for a GMAIL account, the number for WHATSAPP, the login for BITRIX / OTHER. Up to 200 characters. Kind + identifier identify the account: an existing pair is updated, never duplicated.',
       email: 'Optional. A GMAIL account defaults to its identifier (which must then be an address).',
       password:
-        'Plain text in this file, encrypted when imported and never shown again. Required for a new account; leave it empty on an existing account to keep the current password.',
+        'Plain text in this file, encrypted when imported and never shown again. Required for a new GMAIL / BITRIX / OTHER account; a WHATSAPP account signs in by SMS, so its Password may stay empty (it only holds the optional 2-step PIN). Leave it empty on an existing account to keep the current password.',
       subcategory: 'Free text, up to 100 characters.',
       whatsappBackup:
         'yes / no. Only a GMAIL account can be a WhatsApp backup — "yes" on any other kind is an error. Leave empty for no.',
@@ -488,7 +489,7 @@ const TEXT = {
     accountsBullets: [
       '"Accounts" sayfasını doldurun. 1. satır başlıktır — başlık metinlerini olduğu gibi bırakın. 2. satır gri bir örnektir: silin veya üzerine yazın.',
       'Her satır OLUŞTURULUR veya GÜNCELLENİR. Tür + Tanımlayıcı sistemde zaten varsa hesap bu sayfadaki değerlerle yenilenir — asla çoğaltılmaz. Bir hücreyi boş bırakırsanız kayıtlı değer korunur; mevcut bir hesapta boş Şifre, mevcut şifreyi korur.',
-      'Şifre sütunu bu dosyada düz metindir — dosyayı gizli tutun. Şifre içe aktarılırken şifrelenir ve önizlemede, yanıtta veya günlükte asla gösterilmez.',
+      'Şifre sütunu bu dosyada düz metindir — dosyayı gizli tutun. Şifre içe aktarılırken şifrelenir ve önizlemede, yanıtta veya günlükte asla gösterilmez. Yeni GMAIL / BITRIX / OTHER satırında şifre gerekir; WHATSAPP satırında gerekmez (SMS ile giriş yapar, hücre yalnızca isteğe bağlı 2 adımlı PIN\'i tutar).',
       'Sütunlar başlık metnine göre eşleştirilir; sıraları önemli değildir. Tanınmayan başlıklar önizlemede raporlanır.',
       'Zorunlu sütunlar * ile işaretlidir. "lists" sayfası izin verilen değerleri içerir.',
       'Önce önizleyin: sunucu her satırı oluşturulacak, güncellenecek, atlanacak veya hatalı olarak gösterir; hiçbir şey yazılmadan önce.',
@@ -532,7 +533,7 @@ const TEXT = {
         'GMAIL için adres, WHATSAPP için numara, BITRIX / OTHER için giriş bilgisi. En fazla 200 karakter. Tür + Tanımlayıcı hesabı tanımlar: var olan çift güncellenir, asla çoğaltılmaz.',
       email: 'İsteğe bağlı. GMAIL hesabında boş bırakılırsa tanımlayıcı kullanılır (o zaman tanımlayıcı bir adres olmalıdır).',
       password:
-        'Bu dosyada düz metin; içe aktarılırken şifrelenir ve bir daha gösterilmez. Yeni hesap için zorunlu; mevcut hesapta boş bırakılırsa mevcut şifre korunur.',
+        'Bu dosyada düz metin; içe aktarılırken şifrelenir ve bir daha gösterilmez. Yeni GMAIL / BITRIX / OTHER hesabı için zorunlu; WHATSAPP hesabı SMS ile giriş yaptığı için Şifre boş kalabilir (yalnızca isteğe bağlı 2 adımlı PIN\'i tutar). Mevcut hesapta boş bırakılırsa mevcut şifre korunur.',
       subcategory: 'Serbest metin, en fazla 100 karakter.',
       whatsappBackup:
         'evet / hayır. Yalnızca GMAIL hesabı WhatsApp yedeği olabilir — diğer türlerde "evet" hatadır. Boş bırakılırsa hayır.',
@@ -559,7 +560,7 @@ const TEXT = {
     accountsBullets: [
       'املأ ورقة "Accounts". الصف الأول هو العناوين — اترك نصوصها كما هي. الصف الثاني مثال رمادي: احذفه أو اكتب فوقه.',
       'كل صف يُنشأ أو يُحدَّث. الحساب الذي يوجد نوعه ومعرّفه في النظام يُحدَّث بالقيم في هذه الورقة — ولا يُكرَّر أبدًا. اترك الخلية فارغة للإبقاء على القيمة المحفوظة؛ وكلمة مرور فارغة في حساب موجود تُبقي الكلمة الحالية.',
-      'عمود كلمة المرور نص صريح في هذا الملف — احتفظ بالملف سرًا. تُشفَّر كلمة المرور عند الاستيراد ولا تظهر أبدًا في المعاينة أو الاستجابة أو السجل.',
+      'عمود كلمة المرور نص صريح في هذا الملف — احتفظ بالملف سرًا. تُشفَّر كلمة المرور عند الاستيراد ولا تظهر أبدًا في المعاينة أو الاستجابة أو السجل. صف GMAIL / BITRIX / OTHER جديد يحتاج إليها؛ وصف WHATSAPP لا يحتاجها (يسجّل الدخول برسالة SMS، والخلية تحمل رمز PIN الاختياري فقط).',
       'تُطابَق الأعمدة بنص العنوان، لذا ترتيبها غير مهم. العناوين غير المعروفة تُبلَّغ في المعاينة.',
       'الأعمدة الإلزامية معلَّمة بـ *. ورقة "lists" تحوي القيم المسموحة.',
       'اعرض الملف أولًا: يعرض الخادم كل صف كإنشاء أو تحديث أو تخطٍّ أو خطأ قبل كتابة أي شيء.',
@@ -603,7 +604,7 @@ const TEXT = {
         'العنوان لحساب GMAIL، والرقم لحساب WHATSAPP، واسم الدخول لحساب BITRIX / OTHER. بحد أقصى 200 حرف. النوع + المعرّف يحددان الحساب: الزوج الموجود يُحدَّث ولا يُكرَّر أبدًا.',
       email: 'اختياري. في حساب GMAIL يُستخدم المعرّف افتراضيًا (ويجب حينها أن يكون عنوانًا).',
       password:
-        'نص صريح في هذا الملف، يُشفَّر عند الاستيراد ولا يظهر مرة أخرى. إلزامي لحساب جديد؛ واتركه فارغًا في حساب موجود للإبقاء على كلمة المرور الحالية.',
+        'نص صريح في هذا الملف، يُشفَّر عند الاستيراد ولا يظهر مرة أخرى. إلزامي لحساب GMAIL / BITRIX / OTHER جديد؛ أما حساب WHATSAPP فيسجّل الدخول برسالة SMS، لذا يمكن أن تبقى كلمة المرور فارغة (وهي تحمل رمز PIN الاختياري للتحقق بخطوتين فقط). واتركها فارغة في حساب موجود للإبقاء على كلمة المرور الحالية.',
       subcategory: 'نص حر، بحد أقصى 100 حرف.',
       whatsappBackup:
         'نعم / لا. حساب GMAIL فقط يمكن أن يكون نسخة واتساب احتياطية — و"نعم" على أي نوع آخر خطأ. اتركه فارغًا لـ لا.',
@@ -1609,8 +1610,9 @@ function validateAccountRow(cells, ctx, rowNumber) {
       };
     else ctx.fileAccountKeys.set(key, rowNumber);
   }
-  // A new account cannot exist without a password; on an existing one an empty cell keeps the stored password.
-  if (!match && !passwordText) err('password', K.importAccountPasswordRequired);
+  // A new account cannot exist without a password — except a WHATSAPP one, which signs in by SMS and only carries
+  // an optional 2-step PIN. On an existing account an empty cell keeps the stored password.
+  if (!match && !passwordText && values.kind !== 'WHATSAPP') err('password', K.importAccountPasswordRequired);
 
   // Email — optional; a GMAIL row defaults to its identifier, which must then be an address. On an update an empty
   // cell keeps the stored email: an import never blanks a column the sheet does not mention.
@@ -1975,7 +1977,9 @@ async function createAccountRow(tx, r) {
       identifier: r.values.identifier,
       email: r.values.email ?? null,
       subcategory: r.values.subcategory ?? null,
-      passwordEnc: encrypt(r.password),
+      // A WHATSAPP row may leave the Password cell empty (it signs in by SMS): stored as an empty encrypted payload,
+      // never a null column — every other path decrypts this field.
+      passwordEnc: encrypt(r.password ?? ''),
       isWhatsAppBackup: r.values.kind === 'GMAIL' && r.values.isWhatsAppBackup === true,
       isActive: r.values.isActive !== false,
       notes: r.values.notes ?? null,

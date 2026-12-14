@@ -501,7 +501,9 @@ List (searchable; paginated; credentials masked for non-Admin). Query: `q`, `kin
   "notes": null
 }
 ```
-**Response 201 / `data`:** account object (`passwordEnc` omitted). **Errors:** `400 VALIDATION_ERROR` (password required for GMAIL/WHATSAPP/BITRIX).
+**Response 201 / `data`:** account object (`passwordEnc` omitted, `password` is always the mask, `hasPassword` says whether a password is really stored). **Errors:** `400 VALIDATION_ERROR` (password required for GMAIL/BITRIX/OTHER).
+
+`password` is **optional for `kind: "WHATSAPP"`**: that account signs in by SMS, so the cell only ever holds the optional 2-step PIN. An omitted password is stored as `encrypt("")` (the column is NOT nullable) and the row answers `hasPassword: false` — including in `GET /accounts`. A WhatsApp account is also created automatically by a phone handover carrying its number (identifier = the digits-only number, notes naming the assignment).
 
 ### 6.3 PATCH `/accounts/:id` (Admin)
 Partial (same fields; send `password` to rotate). **Response 200 / `data`:** account.
@@ -685,6 +687,7 @@ Order: body schema → ids → business rules → availability (inside the trans
    `Phone number "<n>" is already in use (SIM 1 | SIM 2 | WhatsApp 1 | WhatsApp 2) by active assignment A-000012`, or
    `WhatsApp account "<n>" is already in use by active assignment A-000012`.
    `error.details = { number, slot?, assignmentCode }`. The number is free again once that assignment is `RETURNED`.
+   The number's **account** is part of the handover: a `wa1PhoneNumber` / `wa2PhoneNumber` no `kind=WHATSAPP` account knows yet creates one in the same transaction (`identifier` = the digits-only number, no password, `notes = "created automatically from phone handover <A-code>"`) and binds it; a known number is only bound, never duplicated. `POST /assignments/:id/activate` does the same for a phone draft that carries numbers.
 5. **Other 400s:** `sim1Number` ≠ `wa1PhoneNumber`, or `sim2Number` ≠ `wa2PhoneNumber` ("the SIM number is the single source"); slot-1 number equals slot-2 number; the same asset in two slots; body `imei` differing from the IMEI recorded on the phone asset (or supplied for a phone that has none).
 
 ### 7.6a POST `/assignments/generic` (Admin)

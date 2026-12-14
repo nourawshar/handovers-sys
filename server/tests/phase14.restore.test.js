@@ -410,7 +410,11 @@ test('preview lists every file row as create / update / conflict, with a summary
   assert.deepEqual(body.summary.employees, { create: 0, update: 3, conflict: 0, total: 3 });
   assert.deepEqual(body.summary.assets, { create: 0, update: 3, conflict: 0, total: 3 });
   assert.deepEqual(body.summary.assignments, { create: 0, update: 2, conflict: 0, total: 2 });
-  assert.deepEqual(body.summary.accounts, { create: 0, update: 1, conflict: 0, total: 1 });
+  // Two accounts are in scope: the Bitrix login the handover named, and the WHATSAPP account its number created
+  // (Phase 27 follow-up — the phone handover of this fixture IS the number's account). Both exist in the database,
+  // so both come back as `update`.
+  assert.deepEqual(body.summary.accounts, { create: 0, update: 2, conflict: 0, total: 2 });
+
   assert.deepEqual(body.summary.totals, { create: 1, update: fileRows - 4, conflict: 3, total: fileRows });
 
   // The whole file is previewed: every list of data.json has a list of rows.

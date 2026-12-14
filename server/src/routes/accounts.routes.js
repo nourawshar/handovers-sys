@@ -42,24 +42,71 @@ const publicSelect = {
   _count: { select: { photos: true } },
 };
 
-/** The encrypted blob never leaves the server; clients only ever see a mask. */
-const shape = (a) => ({ ...a, password: MASK, hasPassword: true });
+/**
+ * The encrypted blob never leaves the server; clients only ever see a mask. `hasPassword` says whether a password
+ * is really stored: a WHATSAPP account may legitimately have none (it signs in by SMS, the 2-step PIN is optional),
+ * and those rows hold `encrypt('')` — the caller resolves that with hasStoredPassword() below.
+ */
+const shape = (a, hasPassword = true) => ({ ...a, password: MASK, hasPassword });
+
+/** Does the stored payload hold a real password? Decrypting is the only honest answer, and it never leaves here. */
+const storedHasPassword = (passwordEnc) => {
+  try {
+    return decrypt(passwordEnc) !== '';
+  } catch {
+    return true; // an unreadable payload is still a stored one — never report a password as absent
+  }
+};
+
+/**
+ * Phase 27 follow-up — `hasPassword` of ONE row. Only a WHATSAPP row is questioned (every other kind requires a
+ * password, so `true` is a fact, not a guess) and only that row's blob is read.
+ */
+async function hasStoredPassword(row) {
+  if (row.kind !== 'WHATSAPP') return true;
+  const stored = await prisma.account.findUnique({ where: { id: row.id }, select: { passwordEnc: true } });
+  return storedHasPassword(stored?.passwordEnc ?? '');
+}
+
+/** The list page: one extra read for the WHATSAPP rows of the page — never one query per row. */
+async function whatsappHasPassword(rows) {
+  const ids = rows.filter((r) => r.kind === 'WHATSAPP').map((r) => r.id);
+  if (!ids.length) return new Map();
+  const stored = await prisma.account.findMany({ where: { id: { in: ids } }, select: { id: true, passwordEnc: true } });
+  return new Map(stored.map((s) => [s.id, storedHasPassword(s.passwordEnc)]));
+}
+
+/**
+ * Phase 27 follow-up — a WhatsApp account IS a phone number, not a login: it signs in by SMS and only carries an
+ * optional 2-step PIN, so `password` is optional for kind=WHATSAPP (an omitted one is stored as encrypt('')).
+ * GMAIL / BITRIX / OTHER cannot log in without one, so the refine below keeps it required for them.
+ */
+const accountFields = {
+  kind,
+  subcategory: z.string().trim().max(100).nullish(),
+  identifier: z.string().trim().min(1).max(200),
+  email: z.email().max(200).nullish(),
+  password: z.string().min(1).max(500).optional(),
+  isWhatsAppBackup: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+  assetId: z.uuid().nullish(),
+  notes: z.string().trim().max(5000).nullish(),
+};
 
 const createBody = z
-  .object({
-    kind,
-    subcategory: z.string().trim().max(100).nullish(),
-    identifier: z.string().trim().min(1).max(200),
-    email: z.email().max(200).nullish(),
-    password: z.string().min(1).max(500),
-    isWhatsAppBackup: z.boolean().default(false),
-    isActive: z.boolean().default(true),
-    assetId: z.uuid().nullish(),
-    notes: z.string().trim().max(5000).nullish(),
-  })
-  .strict();
+  .object(accountFields)
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.kind !== 'WHATSAPP' && v.password === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['password'], message: 'Password is required for a GMAIL, BITRIX or OTHER account' });
+    }
+  });
 
-const patchBody = createBody.partial().extend({ email: z.email().max(200).nullable().optional(), subcategory: z.string().trim().max(100).nullable().optional(), assetId: z.uuid().nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() }).strict();
+const patchBody = z
+  .object(accountFields)
+  .strict()
+  .partial()
+  .extend({ email: z.email().max(200).nullable().optional(), subcategory: z.string().trim().max(100).nullable().optional(), assetId: z.uuid().nullable().optional(), notes: z.string().trim().max(5000).nullable().optional() });
 
 async function assertAssetFree(assetId, exceptAccountId) {
   if (!assetId) return;
@@ -195,7 +242,8 @@ router.get(
       prisma.account.count({ where }),
       prisma.account.findMany({ where, select: publicSelect, orderBy: orderByFor(f.sort, f.order), ...paginate(f) }),
     ]);
-    res.json({ data: rows.map(shape), meta: pageMeta(f, total) });
+    const hasPassword = await whatsappHasPassword(rows);
+    res.json({ data: rows.map((r) => shape(r, hasPassword.get(r.id) ?? true)), meta: pageMeta(f, total) });
   }),
 );
 
@@ -206,7 +254,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const a = await prisma.account.findUnique({ where: { id: req.params.id }, select: { ...publicSelect, photos: { select: { id: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true } } } });
     if (!a) throw keyed.notFound(K.accountNotFound);
-    res.json({ data: { ...shape(a), photos: a.photos.map((p) => ({ ...p, url: `/api/v1/photos/${p.id}/file` })) } });
+    res.json({ data: { ...shape(a, await hasStoredPassword(a)), photos: a.photos.map((p) => ({ ...p, url: `/api/v1/photos/${p.id}/file` })) } });
   }),
 );
 
@@ -217,9 +265,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const { password, ...rest } = req.body;
     await assertAssetFree(rest.assetId);
-    const a = await prisma.account.create({ data: { ...rest, assetId: rest.assetId ?? null, passwordEnc: encrypt(password) }, select: publicSelect });
+    // A WhatsApp account has no password: an omitted one is stored as an EMPTY encrypted payload — never a null
+    // column, every other path decrypts this field (Phase 27 follow-up).
+    const a = await prisma.account.create({ data: { ...rest, assetId: rest.assetId ?? null, passwordEnc: encrypt(password ?? '') }, select: publicSelect });
     await audit(req, 'account.create', 'Account', a.id, { kind: a.kind, identifier: a.identifier });
-    res.status(201).json({ data: shape(a) });
+    res.status(201).json({ data: shape(a, await hasStoredPassword(a)) });
   }),
 );
 
@@ -238,7 +288,7 @@ router.patch(
       select: publicSelect,
     });
     await audit(req, password !== undefined ? 'account.password_change' : 'account.update', 'Account', a.id, { changes: Object.keys(req.body).filter((k) => k !== 'password') });
-    res.json({ data: shape(a) });
+    res.json({ data: shape(a, await hasStoredPassword(a)) });
   }),
 );
 

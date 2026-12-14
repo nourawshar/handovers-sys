@@ -4,7 +4,9 @@
  *
  * The sheet carries the credentials the owner keeps for the phones: the Gmail backups, the WhatsApp numbers and the
  * Bitrix logins. Kind + Identifier is the database's unique key, so an import is an upsert on that pair; a password
- * is required for a NEW account and optional for an existing one (empty = keep it). The password is plain text in
+ * is required for a NEW GMAIL / BITRIX / OTHER account and optional for an existing one (empty = keep it). A NEW
+ * WHATSAPP row may also leave it empty — that account signs in by SMS (phase27.whatsapp-account.test.js covers it).
+ * The password is plain text in
  * the workbook and encrypted on the way in — it must never appear in the preview, an apply result or an audit row.
  *
  * Talks to a RUNNING server over HTTP only (BASE_URL) and cleans its own rows through Prisma, so the file can be
@@ -168,6 +170,7 @@ const ident = (label) => `${PREFIX}${label}@gmail.test`;
 
 const FX = {
   newGmail: ident('new1'),
+  noPassGmail: ident('nopass'),
   existingGmail: ident('existing'),
   waNumber: `+9055500${String(Date.now()).slice(-5)}`,
   existingPassword: 'Old-Pass-27!',
@@ -178,15 +181,16 @@ const FX = {
 
 const HEADERS = ['Kind*', 'Identifier*', 'Email', 'Password*', 'Subcategory', 'WhatsApp backup', 'Active', 'Notes'];
 
-/** The 3-row file the card asks for: new Gmail backup · existing Gmail with a new password · bad row (no password). */
+/** The 3-row file: new Gmail backup · existing Gmail with a new password · new Gmail with NO password (refused). */
 async function accountsSheet() {
   return makeWorkbook(HEADERS, [
     // row 2 — a brand-new Gmail backup: Email empty, so it defaults to the identifier
     ['GMAIL', FX.newGmail, '', FX.newPassword, 'GMail for WhatsApp backup', 'yes', 'yes', 'created by the accounts import'],
     // row 3 — the seeded account, lower-case kind, a new password, backup flag and subcategory
     ['gmail', FX.existingGmail, FX.existingGmail, FX.rotatedPassword, 'GMail for WhatsApp backup', 'yes', '', ''],
-    // row 4 — a WHATSAPP account with no password: a new account needs one
-    ['WHATSAPP', FX.waNumber, '', '', 'WhatsApp Business', 'no', '', ''],
+    // row 4 — a brand-new GMAIL with no password: refused. Only a WHATSAPP row may leave the cell empty (it signs in
+    // by SMS); see phase27.whatsapp-account.test.js for that half.
+    ['GMAIL', FX.noPassGmail, '', '', 'GMail', 'no', '', ''],
   ]);
 }
 
@@ -319,7 +323,7 @@ test('POST /import/preview?type=accounts — create / update / error, and no pas
   });
   assert.deepEqual([...rows[1].fields].sort(), ['isWhatsAppBackup', 'password', 'subcategory']);
 
-  // Row 4 — a WHATSAPP row with no password is refused: a new account needs one.
+  // Row 4 — a brand-new GMAIL with no password is refused: only a WHATSAPP row may leave it empty.
   assert.equal(rows[2].errors.length, 1, JSON.stringify(rows[2]));
   assert.equal(rows[2].errors[0].column, 'Password*');
   assert.equal(rows[2].errors[0].key, 'importAccountPasswordRequired');

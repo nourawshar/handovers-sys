@@ -3,6 +3,7 @@
 const prisma = require('../db');
 const { conflict, badRequest, keyed, fieldError } = require('../utils/errors');
 const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
+const { encrypt } = require('../utils/crypto');
 
 /** BE-1 — Assignment creation + listing + detail (phone wizard persistence layer).
  * Owns the create-and-activate transaction, the dual-active guard, the handover
@@ -421,6 +422,67 @@ async function assertNumbersFree(numbers, tx = prisma, excludeAssignmentId) {
   }
 }
 
+/**
+ * The WHATSAPP account of one number, matched the way a human writes it: exactly as sent, digits-only, or with the
+ * spacing / the leading `+` an operator typed. `null` when the inventory has no account for that number yet.
+ *
+ * The digits-only pass is deliberate: the account's identifier is normally already the digits-only number, but rows
+ * created by hand, by an import or by an older seed may carry "+90 536 970 08 89". Accounts are few, so one extra
+ * read is cheaper than creating a second row for a number the inventory already knows.
+ *
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ * @param {string} number the WhatsApp / SIM number as the handover submitted it
+ * @returns {Promise<{ id: string, identifier: string }|null>}
+ */
+async function findWhatsAppAccount(tx, number) {
+  const digits = digitsOf(number);
+  const exact = await tx.account.findFirst({
+    where: { kind: 'WHATSAPP', identifier: { in: [...new Set([number, digits].filter(Boolean))] } },
+    select: { id: true, identifier: true },
+  });
+  if (exact || !digits) return exact;
+  const all = await tx.account.findMany({ where: { kind: 'WHATSAPP' }, select: { id: true, identifier: true } });
+  return all.find((a) => digitsOf(a.identifier) === digits) ?? null;
+}
+
+/**
+ * Phase 27 follow-up — every WhatsApp slot of a phone handover owns its ACCOUNT, and the handover binds it.
+ *
+ * A WhatsApp account IS the number (kind WHATSAPP, identifier = the digits-only number); the accounts screen can
+ * create one by hand, but the number is born on the handover, so a handover carrying a number no account knows
+ * creates the row here — inside the same transaction, so there is no half-created account and no handover without
+ * its number. A number that already has an account is only bound, never duplicated; a number another LIVE assignment
+ * holds never reaches this function (assertNumbersFree() answers the 409 first), so nothing is ever stolen.
+ *
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ * @param {{ id: string, assignmentCode: string }} assignment the handover the accounts are bound to
+ * @param {Array<{ number: string }>} slots the WhatsApp slots that carry a number (wa1 / wa2)
+ * @returns {Promise<Array<{ id: string, identifier: string, created: boolean }>>} the accounts that were bound
+ */
+async function bindWhatsAppAccounts(tx, assignment, slots) {
+  const bound = [];
+  for (const slot of slots) {
+    const existing = await findWhatsAppAccount(tx, slot.number);
+    const account =
+      existing ??
+      (await tx.account.create({
+        data: {
+          kind: 'WHATSAPP',
+          identifier: digitsOf(slot.number), // the number, digits only — the form every lookup and report uses
+          passwordEnc: encrypt(''), // a WhatsApp account signs in by SMS: no password, the 2-step PIN is optional
+          isActive: true,
+          isWhatsAppBackup: false,
+          email: null,
+          notes: `created automatically from phone handover ${assignment.assignmentCode}`,
+        },
+        select: { id: true, identifier: true },
+      }));
+    await tx.account.update({ where: { id: account.id }, data: { currentAssignmentId: assignment.id } });
+    bound.push({ id: account.id, identifier: account.identifier, created: !existing });
+  }
+  return bound;
+}
+
 /** AssetCondition values (mirrors the Prisma enum). */
 const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'POOR', 'DAMAGED', 'DISPOSED'];
 
@@ -759,16 +821,10 @@ async function createPhoneAssignment(body, userId) {
         throw conflict('A WhatsApp backup account was taken by another handover while this request was being processed; reload and try again');
       }
     }
-    // WhatsApp accounts are bound by identifier (the number). assertNumbersFree() above already proved no
-    // other live assignment uses these numbers, so this only (re)binds a free — or stale — account.
-    for (const wa of waIds) {
-      const account = await tx.account.findFirst({
-        where: { kind: 'WHATSAPP', identifier: { in: [...new Set([wa.number, digitsOf(wa.number)])] } },
-      });
-      if (account) {
-        await tx.account.update({ where: { id: account.id }, data: { currentAssignmentId: assignment.id } });
-      }
-    }
+    // WhatsApp accounts are bound by identifier (the number). assertNumbersFree() above already proved no other live
+    // assignment uses these numbers, so this only (re)binds a free — or stale — account, and creates the account of a
+    // number the inventory does not know yet (Phase 27 follow-up: the handover is where a WhatsApp number is born).
+    await bindWhatsAppAccounts(tx, assignment, waIds);
 
     // Handover snapshot timeline entry (primary asset).
     const snapshot = buildSnapshot(assignment, phoneDetail, items);
@@ -930,7 +986,7 @@ async function activate(tx, assignmentId, opts = {}) {
     where: { id: assignmentId },
     include: {
       items: { select: { id: true, assetId: true, role: true, conditionAtHandover: true, isActive: true } },
-      phoneDetail: { select: { id: true } },
+      phoneDetail: { select: { id: true, wa1PhoneNumber: true, wa2PhoneNumber: true } },
     },
   });
   if (!assignment) throw keyed.notFound(K.assignmentNotFound);
@@ -980,6 +1036,14 @@ async function activate(tx, assignmentId, opts = {}) {
   // Bind the accounts the draft carried (phone drafts keep theirs on the phoneDetail).
   if (accountIds.length) {
     await tx.account.updateMany({ where: { id: { in: accountIds } }, data: { currentAssignmentId: assignment.id } });
+  }
+  // A phone draft that carries WhatsApp numbers gets exactly what the wizard gives them (Phase 27 follow-up): the
+  // number's ACCOUNT exists and is bound to the handover, created on the spot when the inventory does not know it.
+  // A number another LIVE assignment holds is the same 409 the wizard answers — no stealing, no duplicate row.
+  const waNumbers = [assignment.phoneDetail?.wa1PhoneNumber, assignment.phoneDetail?.wa2PhoneNumber].filter(Boolean);
+  if (waNumbers.length) {
+    await assertNumbersFree(waNumbers, tx, assignment.id);
+    await bindWhatsAppAccounts(tx, updated, waNumbers.map((number) => ({ number })));
   }
 
   // Handover snapshot timeline entry per item (BE-19): primary first, then every other reserved item.
