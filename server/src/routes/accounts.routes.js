@@ -20,6 +20,11 @@ const decryptCap = requireCapability('accounts:decrypt');
 const idParams = z.object({ id: z.uuid() });
 const kind = z.enum(['GMAIL', 'WHATSAPP', 'BITRIX', 'OTHER']);
 
+/** Phase 27 BE-27 — `availableForBackup=1` as the card / the wizard's hook sends it (`true` / `0` / `false` too). */
+const flagQuery = z
+  .enum(['1', '0', 'true', 'false'], { error: 'Expected 1 or 0 (or true / false)' })
+  .transform((v) => v === '1' || v === 'true');
+
 const MASK = '••••••••';
 
 /**
@@ -109,6 +114,14 @@ async function backupInUseAccountIds() {
 }
 
 /**
+ * Handover history of an account: it was the Bitrix login of a phone handover, or the backup Gmail one of its
+ * WhatsApp slots was linked to (Phase 27 BE-27). Such a row is never hard-deleted (the handover would lose its
+ * link); it is deactivated instead.
+ */
+const historyCount = (row) =>
+  row._count.phoneAssignmentDetails + row._count.wa1BackupDetails + row._count.wa2BackupDetails;
+
+/**
  * Phase 21 / BE-21A — free vs assigned (docs/PHASE_21_ACCOUNTS.md §1). `assigned=free|assigned` is the explicit alias
  * of `inUse`, which stays for the clients that already send it. Filters AND like every other query parameter, so a
  * request that names both a value and its opposite matches nothing instead of silently picking one.
@@ -141,6 +154,8 @@ router.get(
       identifier: z.string().trim().min(1).max(200).optional(),
       isActive: boolQuery.optional(),
       isWhatsAppBackup: boolQuery.optional(),
+      /** Phase 27 BE-27 — true = the wizard's dropdown in one request: GMAIL + active + WhatsApp backup + free. */
+      availableForBackup: flagQuery.optional(),
       inUse: boolQuery.optional(),
       /** true = email is the backup address of an ACTIVE WhatsApp handover; false = it is not. */
       backupInUse: boolQuery.optional(),
@@ -156,13 +171,22 @@ router.get(
     const f = req.validQuery;
     const backupIds = f.backupInUse === undefined ? null : await backupInUseAccountIds();
     const holder = f.employeeId || f.roomId ? holderWhere(f) : null;
+    // Phase 27 BE-27 — `availableForBackup=1` is the wizard's dropdown in ONE request: GMAIL + active +
+    // isWhatsAppBackup + free. It is expressed as an AND clause, never as overrides, so it can only narrow the
+    // caller's other filters: `kind=WHATSAPP&availableForBackup=1` matches nothing instead of silently returning Gmails.
+    const availableForBackup = f.availableForBackup
+      ? [{ kind: 'GMAIL' }, { isActive: true }, { isWhatsAppBackup: true }, { currentAssignmentId: null }]
+      : [];
+    const inUse = inUseWhere(f);
+    const and = [...availableForBackup, ...(inUse.AND ?? [])];
     const where = {
       ...(f.kind && { kind: f.kind }),
       ...(f.identifier && { identifier: f.identifier }),
       ...(f.subcategory && { subcategory: { equals: f.subcategory, mode: 'insensitive' } }),
       ...(f.isActive !== undefined && { isActive: f.isActive }),
       ...(f.isWhatsAppBackup !== undefined && { isWhatsAppBackup: f.isWhatsAppBackup }),
-      ...inUseWhere(f),
+      ...(inUse.currentAssignmentId !== undefined && { currentAssignmentId: inUse.currentAssignmentId }),
+      ...(and.length && { AND: and }),
       ...(holder && { currentAssignment: { is: holder } }),
       ...(backupIds && { id: f.backupInUse ? { in: backupIds } : { notIn: backupIds } }),
       ...(f.q && { OR: [{ identifier: { contains: f.q, mode: 'insensitive' } }, { email: { contains: f.q, mode: 'insensitive' } }, { subcategory: { contains: f.q, mode: 'insensitive' } }, { notes: { contains: f.q, mode: 'insensitive' } }] }),
@@ -223,10 +247,10 @@ router.delete(
   write,
   validate({ params: idParams }),
   asyncHandler(async (req, res) => {
-    const a = await prisma.account.findUnique({ where: { id: req.params.id }, include: { photos: true, _count: { select: { phoneAssignmentDetails: true } } } });
+    const a = await prisma.account.findUnique({ where: { id: req.params.id }, include: { photos: true, _count: { select: { phoneAssignmentDetails: true, wa1BackupDetails: true, wa2BackupDetails: true } } } });
     if (!a) throw keyed.notFound(K.accountNotFound);
     if (a.currentAssignmentId) throw keyed.conflict(K.accountInUse);
-    if (a._count.phoneAssignmentDetails) {
+    if (historyCount(a)) {
       await prisma.account.update({ where: { id: a.id }, data: { isActive: false } }); // history must not break
       await audit(req, 'account.deactivate', 'Account', a.id);
       return res.json({ data: { id: a.id, softDeleted: true, isActive: false } });
@@ -412,7 +436,7 @@ router.post(
         identifier: true,
         currentAssignmentId: true,
         currentAssignment: { select: { employee: { select: { fullName: true } } } },
-        _count: { select: { phoneAssignmentDetails: true } },
+        _count: { select: { phoneAssignmentDetails: true, wa1BackupDetails: true, wa2BackupDetails: true } },
         photos: { select: { path: true } },
       },
     });
@@ -432,7 +456,7 @@ router.post(
         skipped.push({ id, identifier: row.identifier, reason: `assigned to ${holder} — return the handover first` });
         continue;
       }
-      if (row._count.phoneAssignmentDetails > 0) {
+      if (row._count.phoneAssignmentDetails + row._count.wa1BackupDetails + row._count.wa2BackupDetails > 0) {
         skipped.push({ id, identifier: row.identifier, reason: 'used in a handover — set it inactive instead' });
         continue;
       }

@@ -95,6 +95,10 @@ const ERROR_MESSAGES = Object.freeze({
   backupEmailInUse: 'Backup email "{email}" is already used by assignment {assignmentCode}',
   backupEmailIsWhatsappAccount:
     'Backup email "{email}" is the identifier of a WhatsApp account already in use by assignment {assignmentCode}',
+  /** Phase 27 BE-27 — the WhatsApp backup Gmail is chosen from the accounts list, so a wrong pick is named. */
+  backupAccountNotEmail: 'Account "{identifier}" is a {kind} account — a WhatsApp backup must be a GMAIL account',
+  backupAccountInactive: 'Account "{identifier}" is inactive — activate it before using it as a WhatsApp backup',
+  backupAccountNotBackup: 'Account "{identifier}" is not marked as a WhatsApp backup account',
   whatsappAccountInUse: 'WhatsApp account "{identifier}" is already in use by active assignment {assignmentCode}',
   phoneNumberInUse: 'Phone number "{number}" is already in use ({slot}) by active assignment {assignmentCode}',
 

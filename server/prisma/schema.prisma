@@ -496,9 +496,17 @@ model PhoneAssignmentDetail {
   wa2ChatArchivedCount Int?
   wa2AppVariant        WhatsAppVariant?
 
+  // WhatsApp backup Gmail as a real Account row (Phase 27 BE-27). The wa1/wa2BackupEmail text columns stay the
+  // source for receipts, Excel import/export and reports; the link is what keeps the address and its password
+  // together and is mirrored into the text on handover.
+  wa1BackupAccountId     String?  @db.Uuid
+  wa1BackupAccount       Account? @relation("PhoneWa1BackupAccount", fields: [wa1BackupAccountId], references: [id], onDelete: SetNull)
+  wa2BackupAccountId     String?  @db.Uuid
+  wa2BackupAccount       Account? @relation("PhoneWa2BackupAccount", fields: [wa2BackupAccountId], references: [id], onDelete: SetNull)
+
   // Bitrix + chargers
   bitrixAccountId        String?  @db.Uuid
-  bitrixAccount          Account? @relation(fields: [bitrixAccountId], references: [id])
+  bitrixAccount          Account? @relation("PhoneBitrixAccount", fields: [bitrixAccountId], references: [id])
   chargerCableAssetId    String?  @db.Uuid
   chargerCableAsset      Asset?   @relation("PhoneCable", fields: [chargerCableAssetId], references: [id])
   chargerAdapterAssetId  String?  @db.Uuid
@@ -509,6 +517,8 @@ model PhoneAssignmentDetail {
   @@index([sim1AssetId])
   @@index([sim2AssetId])
   @@index([bitrixAccountId])
+  @@index([wa1BackupAccountId])
+  @@index([wa2BackupAccountId])
 }
 
 // ───────────────────────── Accounts (credentials) ─────────────────────────
@@ -532,7 +542,9 @@ model Account {
   updatedAt           DateTime    @updatedAt
 
   photos                 Photo[]
-  phoneAssignmentDetails PhoneAssignmentDetail[]
+  phoneAssignmentDetails PhoneAssignmentDetail[] @relation("PhoneBitrixAccount")
+  wa1BackupDetails       PhoneAssignmentDetail[] @relation("PhoneWa1BackupAccount")
+  wa2BackupDetails       PhoneAssignmentDetail[] @relation("PhoneWa2BackupAccount")
 
   @@unique([kind, identifier])
   @@index([currentAssignmentId])

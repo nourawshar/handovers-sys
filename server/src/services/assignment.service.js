@@ -169,6 +169,80 @@ async function assertAccountsFree(accountIds, tx = prisma, path = 'bitrixAccount
 /** The request fields that carry a WhatsApp backup e-mail, in report order. */
 const BACKUP_EMAIL_SLOTS = ['wa1BackupEmail', 'wa2BackupEmail'];
 
+/** Phase 27 BE-27 — the request fields that carry a WhatsApp backup ACCOUNT (a real Account row) and the text
+ *  column each one is mirrored into. */
+const BACKUP_ACCOUNT_SLOTS = [
+  { idField: 'wa1BackupAccountId', emailField: 'wa1BackupEmail' },
+  { idField: 'wa2BackupAccountId', emailField: 'wa2BackupEmail' },
+];
+
+/**
+ * Validate the optional linked WhatsApp backup accounts of a phone handover (Phase 27 BE-27) and work out the
+ * address each one contributes. A backup account is usable only when ALL of these hold — otherwise a 409 names the
+ * account (and, when it is held, the assignment that holds it), with the request field in `details[].path`:
+ *   - it exists (400 naming the field, like every other unknown id),
+ *   - its kind is GMAIL, it is active, and it is flagged isWhatsAppBackup,
+ *   - no assignment holds it right now (currentAssignmentId is null).
+ * Concurrent handovers naming the same account serialise on an advisory lock, so the loser reads the winner's
+ * committed row and gets the same 409 instead of both passing the check.
+ *
+ * The account's own address is what the text column gets: `email`, else `identifier` (a GMAIL row's identifier is
+ * its address) — the receipt / Excel export / report read that column and must never disagree with the link.
+ *
+ * @param {{ wa1BackupAccountId?: string|null, wa2BackupAccountId?: string|null }} body
+ * @param {import('@prisma/client').Prisma.TransactionClient} tx
+ * @returns {Promise<{ linked: Array<{ id: string, idField: string, emailField: string }>, emails: Object }>}
+ *   `emails` holds the mirrored address under the text column it belongs to (only for the slots that were given).
+ */
+async function resolveBackupAccounts(body, tx = prisma) {
+  const wanted = BACKUP_ACCOUNT_SLOTS.map((slot) => ({ ...slot, id: body[slot.idField] })).filter((slot) => slot.id);
+  if (!wanted.length) return { linked: [], emails: {} };
+
+  const ids = wanted.map((slot) => slot.id);
+  if (new Set(ids).size !== ids.length) throw badRequest('The same account cannot back both WhatsApp slots of a phone handover');
+  await lockKeys(tx, 'handover-backup-account', ids);
+
+  const rows = await tx.account.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true, kind: true, identifier: true, email: true, isActive: true, isWhatsAppBackup: true, currentAssignmentId: true,
+      currentAssignment: { select: { assignmentCode: true } },
+    },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+
+  const linked = [];
+  const emails = {};
+  for (const slot of wanted) {
+    const account = byId.get(slot.id);
+    if (!account) {
+      throw keyed.badRequest(K.fieldDoesNotExist, { field: slot.idField }, [fieldError(slot.idField, K.fieldDoesNotExist, { field: slot.idField })]);
+    }
+    if (account.kind !== 'GMAIL') {
+      const params = { identifier: account.identifier, kind: account.kind };
+      throw keyed.conflict(K.backupAccountNotEmail, params, [fieldError(slot.idField, K.backupAccountNotEmail, params)]);
+    }
+    if (!account.isActive) {
+      const params = { identifier: account.identifier };
+      throw keyed.conflict(K.backupAccountInactive, params, [fieldError(slot.idField, K.backupAccountInactive, params)]);
+    }
+    if (!account.isWhatsAppBackup) {
+      const params = { identifier: account.identifier };
+      throw keyed.conflict(K.backupAccountNotBackup, params, [fieldError(slot.idField, K.backupAccountNotBackup, params)]);
+    }
+    if (account.currentAssignmentId) {
+      const assignmentCode = account.currentAssignment?.assignmentCode ?? null;
+      const params = { identifier: account.identifier, assignmentCode: assignmentCode ?? '(unknown)' };
+      throw keyed.conflict(K.accountInUseByAssignment, params, [
+        fieldError(slot.idField, K.accountInUseByAssignment, params, { assignmentCode }),
+      ]);
+    }
+    emails[slot.emailField] = account.email ?? account.identifier;
+    linked.push({ id: account.id, idField: slot.idField, emailField: slot.emailField });
+  }
+  return { linked, emails };
+}
+
 /** Assert that the backup e-mail(s) of a phone handover are not already taken (Phase 10 C9): a
  * `wa1BackupEmail` / `wa2BackupEmail` must not be the backup address of another ACTIVE assignment, and it must not
  * be the identifier of a WHATSAPP account that an ACTIVE assignment currently holds. Before this the only
@@ -520,10 +594,10 @@ async function createPhoneAssignment(body, userId) {
   const {
     employeeId, workIdentityId, workIdentity, phoneAssetId, imei,
     sim1Number, sim1AssetId,
-    wa1Business, wa1PhoneNumber, wa1BackupEmail, wa1BackupDate, wa1BackupUsedGB, wa1BackupTotalGB,
+    wa1Business, wa1PhoneNumber, wa1BackupEmail, wa1BackupAccountId, wa1BackupDate, wa1BackupUsedGB, wa1BackupTotalGB,
     wa1ChatNormalCount, wa1ChatArchivedCount, wa1AppVariant,
     sim2Number, sim2AssetId,
-    wa2Business, wa2PhoneNumber, wa2BackupEmail, wa2BackupDate, wa2BackupUsedGB, wa2BackupTotalGB,
+    wa2Business, wa2PhoneNumber, wa2BackupEmail, wa2BackupAccountId, wa2BackupDate, wa2BackupUsedGB, wa2BackupTotalGB,
     wa2ChatNormalCount, wa2ChatArchivedCount, wa2AppVariant,
     bitrixAccountId, chargerCableAssetId, chargerAdapterAssetId,
     expectedReturnAt, notes,
@@ -548,6 +622,10 @@ async function createPhoneAssignment(body, userId) {
   const slot1Number = digitsOf(sim1Number || wa1PhoneNumber);
   const slot2Number = digitsOf(sim2Number || wa2PhoneNumber);
   if (slot1Number && slot1Number === slot2Number) throw badRequest('The SIM 1 / WhatsApp 1 number and the SIM 2 / WhatsApp 2 number must be different');
+  // A Bitrix login and a WhatsApp backup Gmail are different accounts: one row cannot fill both roles.
+  if (bitrixAccountId && [wa1BackupAccountId, wa2BackupAccountId].includes(bitrixAccountId)) {
+    throw badRequest('The Bitrix account and a WhatsApp backup account must be different accounts');
+  }
   const phoneNumbers = [sim1Number, sim2Number, wa1PhoneNumber, wa2PhoneNumber];
 
   return prisma.$transaction(async (tx) => {
@@ -578,7 +656,16 @@ async function createPhoneAssignment(body, userId) {
     await assertAssetsFree(assetIds, tx);
     await assertImeiFree(imei ?? assetImei, tx);
     await assertAccountsFree(accountIds, tx);
-    await assertBackupEmailFree(body, tx);
+    // Phase 27 BE-27: a linked backup account must be free and carry the right flags, and the address it mirrors is
+    // the one the double-booking guard below sees (a text-only handover keeps the old behaviour).
+    const backup = await resolveBackupAccounts(body, tx);
+    await assertBackupEmailFree(
+      {
+        wa1BackupEmail: backup.emails.wa1BackupEmail ?? wa1BackupEmail,
+        wa2BackupEmail: backup.emails.wa2BackupEmail ?? wa2BackupEmail,
+      },
+      tx,
+    );
     await assertNumbersFree(phoneNumbers, tx);
 
     // Handover condition of the phone and of every part (R4): the submitted value, else the asset's current one.
@@ -626,7 +713,8 @@ async function createPhoneAssignment(body, userId) {
         sim1AssetId: sim1AssetId ?? null,
         wa1Business: wa1Business ?? false,
         wa1PhoneNumber: wa1PhoneNumber ?? null,
-        wa1BackupEmail: wa1BackupEmail ?? null,
+        wa1BackupEmail: backup.emails.wa1BackupEmail ?? wa1BackupEmail ?? null,
+        wa1BackupAccountId: wa1BackupAccountId ?? null,
         wa1BackupDate: wa1BackupDate ? new Date(wa1BackupDate) : null,
         wa1BackupUsedGB: wa1BackupUsedGB ?? null,
         wa1BackupTotalGB: wa1BackupTotalGB ?? null,
@@ -637,7 +725,8 @@ async function createPhoneAssignment(body, userId) {
         sim2AssetId: sim2AssetId ?? null,
         wa2Business: wa2Business ?? false,
         wa2PhoneNumber: wa2PhoneNumber ?? null,
-        wa2BackupEmail: wa2BackupEmail ?? null,
+        wa2BackupEmail: backup.emails.wa2BackupEmail ?? wa2BackupEmail ?? null,
+        wa2BackupAccountId: wa2BackupAccountId ?? null,
         wa2BackupDate: wa2BackupDate ? new Date(wa2BackupDate) : null,
         wa2BackupUsedGB: wa2BackupUsedGB ?? null,
         wa2BackupTotalGB: wa2BackupTotalGB ?? null,
@@ -658,6 +747,17 @@ async function createPhoneAssignment(body, userId) {
     // Bind accounts: actual account IDs (Bitrix) by ID, WhatsApp by identifier.
     if (accountIds.length) {
       await tx.account.updateMany({ where: { id: { in: accountIds } }, data: { currentAssignmentId: assignment.id } });
+    }
+    // Phase 27 BE-27 — bind the linked backup Gmails. resolveBackupAccounts() already saw them free under an advisory
+    // lock; this compare-and-swap is the backstop that makes a lost race a 409 instead of two assignments holding it.
+    if (backup.linked.length) {
+      const bound = await tx.account.updateMany({
+        where: { id: { in: backup.linked.map((slot) => slot.id) }, currentAssignmentId: null },
+        data: { currentAssignmentId: assignment.id },
+      });
+      if (bound.count !== backup.linked.length) {
+        throw conflict('A WhatsApp backup account was taken by another handover while this request was being processed; reload and try again');
+      }
     }
     // WhatsApp accounts are bound by identifier (the number). assertNumbersFree() above already proved no
     // other live assignment uses these numbers, so this only (re)binds a free — or stale — account.
@@ -1012,6 +1112,7 @@ module.exports = {
   assertAssetsFree,
   assertAccountsFree,
   assertBackupEmailFree,
+  resolveBackupAccounts,
   assertSeatNameAvailable,
   assertImeiFree,
   assertNumbersFree,

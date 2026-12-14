@@ -107,6 +107,15 @@ function photoSummary(p) {
   };
 }
 
+/** The linked WhatsApp backup accounts of a phone handover (Phase 27 BE-27), shaped like the
+ *  `bitrixAccount` a caller already reads: `{ wa1: { id, identifier, email } | null, wa2: … }`.
+ *  They sit beside `wa1BackupEmail` / `wa2BackupEmail`, which stay the source for the receipt and the exports. */
+function backupAccountsOf(assignment) {
+  const pd = assignment?.phoneDetail ?? null;
+  const pick = (account) => (account ? { id: account.id, identifier: account.identifier, email: account.email ?? null } : null);
+  return { wa1: pick(pd?.wa1BackupAccount), wa2: pick(pd?.wa2BackupAccount) };
+}
+
 /** Split a hydrated assignment's photos into handover (HANDOVER) vs return (RETURN) sets (BE-1). */
 function photoSets(assignment) {
   const photos = assignment.photos ?? [];
@@ -251,6 +260,9 @@ async function loadAssignment(id) {
       phoneDetail: {
         include: {
           bitrixAccount: { select: { id: true, identifier: true, email: true } },
+          // Phase 27 BE-27: the linked backup Gmails travel beside the wa1/wa2BackupEmail text columns.
+          wa1BackupAccount: { select: { id: true, identifier: true, email: true } },
+          wa2BackupAccount: { select: { id: true, identifier: true, email: true } },
           chargerCableAsset: { select: { id: true, code: true, name: true } },
           chargerAdapterAsset: { select: { id: true, code: true, name: true } },
         },
@@ -469,9 +481,10 @@ async function applyReturn(assignment, { returnCondition, returnNotes, returnSta
       });
     }
 
-    // Account release: every account bound to this assignment (WhatsApp-backup/Gmail and a Bitrix
-    // account that came back) goes back to the pool. A Bitrix account that did not come back keeps
-    // its currentAssignmentId — same rule as a missing asset — so it cannot be handed out again.
+    // Account release: every account bound to this assignment goes back to the pool — the WhatsApp-backup
+    // Gmails (Phase 27: a linked backup Gmail is bound to the handover, so this releases it exactly like the
+    // Bitrix login) and a Bitrix account that came back. A Bitrix account that did NOT come back keeps its
+    // currentAssignmentId — same rule as a missing asset — so it cannot be handed out again.
     await tx.account.updateMany({
       where: { currentAssignmentId: assignment.id, ...(keepBoundAccountId ? { id: { not: keepBoundAccountId } } : {}) },
       data: { currentAssignmentId: null },
@@ -1011,6 +1024,7 @@ module.exports = {
   assertReturnable,
   photoSummary,
   photoSets,
+  backupAccountsOf,
   // Phase 9 P5a
   RESOLUTIONS,
   UNRETURNED_RESOLVED,

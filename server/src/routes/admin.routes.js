@@ -446,7 +446,8 @@ async function evaluateAccounts(db, filter) {
       createdAt: true,
       currentAssignmentId: true,
       currentAssignment: { select: { employee: { select: { fullName: true } } } },
-      _count: { select: { phoneAssignmentDetails: true } },
+      // Phase 27 BE-27: a linked backup Gmail is handover history too (wa1/wa2BackupAccountId).
+      _count: { select: { phoneAssignmentDetails: true, wa1BackupDetails: true, wa2BackupDetails: true } },
     },
   });
 
@@ -461,7 +462,7 @@ async function evaluateAccounts(db, filter) {
       blocked.push({ ...state, reason: `assigned to ${holder} — return the handover first` });
       continue;
     }
-    if (row._count.phoneAssignmentDetails > 0) {
+    if (row._count.phoneAssignmentDetails + row._count.wa1BackupDetails + row._count.wa2BackupDetails > 0) {
       blocked.push({ ...state, reason: 'used in a handover — set it inactive instead' });
       continue;
     }
@@ -549,7 +550,7 @@ router.post(
           // handover instead of erroring — and this purge never deletes a row it reported as blocked.
           deleted = (
             await tx.account.deleteMany({
-              where: { id: { in: ids }, currentAssignmentId: null, phoneAssignmentDetails: { none: {} } },
+              where: { id: { in: ids }, currentAssignmentId: null, phoneAssignmentDetails: { none: {} }, wa1BackupDetails: { none: {} }, wa2BackupDetails: { none: {} } },
             })
           ).count;
         } else {

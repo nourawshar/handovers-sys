@@ -9,7 +9,7 @@ const { requireCapability, roomScope } = require('../middleware/rbac');
 const { paginationQuery, paginate, pageMeta } = require('../utils/pagination');
 const { audit } = require('../services/audit.service');
 const { upload, persistImages, removeFile } = require('../services/upload.service');
-const { loadAssignment, applyReturn, assertReturnable, comparableKeys, photoSummary, photoSets, buildReturnRecord, getUnreturned, resolveUnreturned, RESOLUTIONS } = require('../services/return.service');
+const { loadAssignment, applyReturn, assertReturnable, comparableKeys, photoSummary, photoSets, backupAccountsOf, buildReturnRecord, getUnreturned, resolveUnreturned, RESOLUTIONS } = require('../services/return.service');
 
 /**
  * BE-2 (return / handback comparison) + BE-3 (assignment-scoped timeline).
@@ -99,6 +99,8 @@ router.get(
         assignmentId: assignment.id,
         assignmentCode: assignment.assignmentCode,
         out: buildOutSnapshot(assignment),
+        /** Phase 27 BE-27 — the linked backup Gmails beside the wa1/wa2BackupEmail text fields of `out`. */
+        backupAccounts: backupAccountsOf(assignment),
         options: { bitrixAccounts, chargerCables, chargerAdapters },
         handoverPhotos: (assignment.photos ?? []).filter((p) => p.context !== 'RETURN').map(photoSummary),
       },
@@ -162,6 +164,8 @@ router.post(
         // Phase 7 #5: what the return did to each returned asset's own condition/status,
         // primary first — [{ assetId, code, name, role, from, to, changed, status }].
         assetConditions: result.assetConditions,
+        // Phase 27 BE-27: the backup Gmails this handover held (now released back to the pool).
+        backupAccounts: backupAccountsOf(assignment),
       },
     });
   }),

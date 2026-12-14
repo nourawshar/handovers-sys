@@ -131,6 +131,9 @@ const detailInclude = {
   phoneDetail: {
     include: {
       bitrixAccount: { select: { id: true, identifier: true, email: true } },
+      // Phase 27 BE-27: the linked backup Gmails beside the wa1/wa2BackupEmail text columns.
+      wa1BackupAccount: { select: { id: true, identifier: true, email: true } },
+      wa2BackupAccount: { select: { id: true, identifier: true, email: true } },
       chargerCableAsset: { select: { id: true, code: true, name: true } },
       chargerAdapterAsset: { select: { id: true, code: true, name: true } },
     },
@@ -170,6 +173,9 @@ const phoneDetailInclude = {
   phoneDetail: {
     include: {
       bitrixAccount: { select: { id: true, identifier: true, email: true } },
+      // Phase 27 BE-27: the linked backup Gmails beside the wa1/wa2BackupEmail text columns.
+      wa1BackupAccount: { select: { id: true, identifier: true, email: true } },
+      wa2BackupAccount: { select: { id: true, identifier: true, email: true } },
       chargerCableAsset: { select: { id: true, code: true, name: true } },
       chargerAdapterAsset: { select: { id: true, code: true, name: true } },
     },
@@ -549,6 +555,8 @@ const phoneBody = z
     wa1Business: z.boolean().default(false),
     wa1PhoneNumber: z.string().trim().max(30).nullish(),
     wa1BackupEmail: z.email().max(200).nullish(),
+    /** Phase 27 BE-27 — the WhatsApp backup Gmail as a linked Account row; when given it wins over `wa1BackupEmail`. */
+    wa1BackupAccountId: z.uuid().nullish(),
     wa1BackupDate: dateish.nullish(),
     wa1BackupUsedGB: z.number().nonnegative().nullish(),
     wa1BackupTotalGB: z.number().nonnegative().nullish(),
@@ -560,6 +568,8 @@ const phoneBody = z
     wa2Business: z.boolean().default(false),
     wa2PhoneNumber: z.string().trim().max(30).nullish(),
     wa2BackupEmail: z.email().max(200).nullish(),
+    /** Phase 27 BE-27 — the WhatsApp backup Gmail as a linked Account row; when given it wins over `wa2BackupEmail`. */
+    wa2BackupAccountId: z.uuid().nullish(),
     wa2BackupDate: dateish.nullish(),
     wa2BackupUsedGB: z.number().nonnegative().nullish(),
     wa2BackupTotalGB: z.number().nonnegative().nullish(),
