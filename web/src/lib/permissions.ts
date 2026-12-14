@@ -21,20 +21,33 @@ const ALL: Role[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER']
 const ADMIN: Role[] = ['ADMIN']
 const MGR: Role[] = ['ADMIN', 'MANAGER', 'CALL_CENTER_MANAGER']
 
+/**
+ * Phase 28 — IT_HELPDESK is the data-entry role (`server/src/middleware/rbac.js`): it opens every page the
+ * read roles open, plus the write screens, and is refused Reports and all of Settings.
+ *
+ *   ALL_AND_HELPDESK  the read pages a help desk works in (everything the four other roles see, bar Reports)
+ *   WRITERS           the screens that create / edit / hand over — Admin and the help desk (`*:write`)
+ *   MGR_AND_HELPDESK  Rooms: read was MGR, and the help desk keeps rooms/teams up to date (`people:write`)
+ */
+const ALL_AND_HELPDESK: Role[] = [...ALL, 'IT_HELPDESK']
+const WRITERS: Role[] = ['ADMIN', 'IT_HELPDESK']
+const MGR_AND_HELPDESK: Role[] = [...MGR, 'IT_HELPDESK']
+
 // NOTE: README §7 lists /reports as Manager/Admin, but §9 + contract §11 say Team Leaders can view
 // reports within their own room scope (no export). We follow §9/§11 (R10): the route is open to ALL,
 // and the ReportsPage hides scope pickers + export for TEAM_LEADER (server enforces the room scope).
 export const ROUTE_ACCESS: Record<RouteKey, Role[]> = {
-  dashboard: ALL,
-  assets: ALL,
-  'assets.new': ADMIN,
-  'assets.edit': ADMIN,
-  'assets.detail': ALL,
-  assignments: ALL,
-  accounts: ADMIN,
-  employees: ALL,
-  rooms: MGR,
-  departments: ALL,
+  dashboard: ALL_AND_HELPDESK,
+  assets: ALL_AND_HELPDESK,
+  'assets.new': WRITERS,
+  'assets.edit': WRITERS,
+  'assets.detail': ALL_AND_HELPDESK,
+  assignments: ALL_AND_HELPDESK,
+  // Phase 28 — the help desk files logins (`accounts:read` / `accounts:write`) but can never decrypt one.
+  accounts: WRITERS,
+  employees: ALL_AND_HELPDESK,
+  rooms: MGR_AND_HELPDESK,
+  departments: ALL_AND_HELPDESK,
   reports: ALL,
   'settings.categories': ADMIN,
   'settings.users': ADMIN,
@@ -53,6 +66,13 @@ export function can(role: Role | undefined | null, key: RouteKey): boolean {
  */
 export const CAPABILITIES = {
   'reports:export': ['ADMIN', 'MANAGER'],
+  // Phase 28 — the write half of `server/src/middleware/rbac.js`, mirrored so a screen can gate a button by
+  // what the server will actually allow instead of comparing `user.role === 'ADMIN'`. `accounts:decrypt` is
+  // here for the same reason: the reveal eye must stay ADMIN-only while the help desk may edit the row.
+  'inventory:write': ['ADMIN', 'IT_HELPDESK'],
+  'people:write': ['ADMIN', 'IT_HELPDESK'],
+  'accounts:write': ['ADMIN', 'IT_HELPDESK'],
+  'accounts:decrypt': ['ADMIN'],
 } as const satisfies Record<string, readonly Role[]>
 
 export type Capability = keyof typeof CAPABILITIES
@@ -68,6 +88,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   MANAGER: 'Manager',
   TEAM_LEADER: 'Team Leader',
   CALL_CENTER_MANAGER: 'Call Center Manager',
+  IT_HELPDESK: 'IT Help Desk',
 }
 
 /** Role-aware landing page. Everyone lands on the dashboard; kept as a function so it can diverge per role. */
@@ -77,6 +98,7 @@ export function homeFor(role: Role | undefined | null): string {
     case 'MANAGER':
     case 'TEAM_LEADER':
     case 'CALL_CENTER_MANAGER':
+    case 'IT_HELPDESK':
       return '/dashboard'
     default:
       return '/login'

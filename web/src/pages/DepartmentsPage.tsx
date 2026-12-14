@@ -5,7 +5,7 @@ import { useDeleteDepartment, useDepartments, useSaveDepartment } from '@/api/ho
 import type { Department } from '@/api/types'
 import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
-import { isAdmin } from '@/lib/permissions'
+import { hasCapability } from '@/lib/permissions'
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 
@@ -102,8 +102,9 @@ export function DepartmentsPage() {
   const { t } = useTranslation(['people', 'common'])
   const user = useAuthStore((s) => s.user)
   const departments = useDepartments()
-  // Reads stay open to ALL via the route (RequireRole access="departments"); writes are Admin-only (people:write).
-  const admin = isAdmin(user)
+  // Reads stay open to ALL via the route (RequireRole access="departments"); writes follow `people:write`
+  // (ADMIN + IT_HELPDESK since Phase 28), not a bare ADMIN comparison.
+  const admin = hasCapability(user?.role, 'people:write')
   const [form, setForm] = useState<Department | 'new' | null>(null)
 
   const depts = departments.data ?? []

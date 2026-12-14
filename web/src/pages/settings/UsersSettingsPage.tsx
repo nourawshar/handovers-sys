@@ -13,9 +13,9 @@ import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/li
 import { fmtDate } from '@/lib/utils'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { Badge, Button, Dialog, EmptyState, Field, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap } from '@/components/ui'
-import { FailState, Pager, roleLabel, sortTitle } from './settingsUi'
+import { FailState, Pager, roleLabel, roleTone, sortTitle } from './settingsUi'
 
-const ROLES: Role[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER']
+const ROLES: Role[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER', 'IT_HELPDESK']
 
 /** Create/edit modal. `user` null → create; otherwise edit (username + password are create-only). */
 function UserFormModal({ user, onClose, currentUserId }: { user: User | null; onClose: () => void; currentUserId?: string }) {
@@ -305,7 +305,7 @@ export default function UsersSettingsPage() {
                   <tr key={u.id} className="hover:bg-slate-50">
                     <td className="td font-medium text-slate-900">{u.fullName}{u.id === currentUser?.id && <span className="ms-1 text-xs text-slate-400">{t('users.you')}</span>}</td>
                     <td className="td code text-xs">{u.username}</td>
-                    <td className="td"><Badge tone="blue">{roleLabel(t, u.role)}</Badge></td>
+                    <td className="td"><Badge tone={roleTone(u.role)}>{roleLabel(t, u.role)}</Badge></td>
                     <td className="td">{u.room?.code ?? '—'}</td>
                     <td className="td">{u.isActive === false ? <Badge>{t('users.inactive')}</Badge> : <Badge tone="green">{t('users.active')}</Badge>}</td>
                     <td className="td">{fmtDate(u.lastLoginAt, true)}</td>

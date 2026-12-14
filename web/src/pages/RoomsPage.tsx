@@ -5,7 +5,7 @@ import { useDeleteRoom, useEmployees, useRooms, useSaveRoom } from '@/api/hooks'
 import type { Employee, Room } from '@/api/types'
 import { ApiError, errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
-import { isAdmin } from '@/lib/permissions'
+import { hasCapability } from '@/lib/permissions'
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { ApiErrorBanner } from '@/components/ApiErrorBanner'
 
@@ -130,8 +130,9 @@ export function RoomsPage() {
   const rooms = useRooms()
   const [empQ, setEmpQ] = useState('')
   const employees = useEmployees({ q: empQ || undefined, pageSize: 100 })
-  // Reads stay MGR via the route (RequireRole access="rooms"); writes are Admin-only (people:write).
-  const admin = isAdmin(user)
+  // Reads stay open to ALL via the route (RequireRole access="rooms"); writes follow `people:write`
+  // (ADMIN + IT_HELPDESK since Phase 28), not a bare ADMIN comparison.
+  const admin = hasCapability(user?.role, 'people:write')
   const [form, setForm] = useState<Room | 'new' | null>(null)
 
   return (

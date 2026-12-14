@@ -10,7 +10,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import { fmtDate } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth'
-import { isAdmin } from '@/lib/permissions'
+import { hasCapability } from '@/lib/permissions'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { ApiError, api, errorText } from '@/api/client'
 import { normEmployee, normList } from '@/api/normalize'
@@ -478,11 +478,15 @@ export default function EmployeesPage() {
   // Back from a row returns to the same scroll position in the same filtered list.
   useScrollRestore(loc.pathname)
   const user = useAuthStore((s) => s.user)
-  const admin = isAdmin(user)
+  /**
+   * Phase 28 — the New / Edit / Delete controls follow `people:write` (ADMIN + IT_HELPDESK), the same
+   * capability the server's employee routes require, instead of a bare ADMIN comparison.
+   */
+  const admin = hasCapability(user?.role, 'people:write')
   /**
    * Phase 17 FE-17A — both bulk routes take an explicit ADMIN/MANAGER role list on the server, so the checkbox
-   * column and the selection bar exist only for them (a team leader would get a 403). Editing and the per-row
-   * delete stay `admin`-only, exactly as before.
+   * column and the selection bar exist only for them (a team leader would get a 403; the help desk's
+   * `people:write` does not reach the bulk endpoint either).
    */
   const canBulk = user?.role === 'ADMIN' || user?.role === 'MANAGER'
   const rooms = useRooms()

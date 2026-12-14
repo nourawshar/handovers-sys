@@ -26,7 +26,8 @@
     "ADMIN": "مدير النظام",
     "MANAGER": "مدير",
     "TEAM_LEADER": "قائد فريق",
-    "CALL_CENTER_MANAGER": "مدير مركز الاتصال"
+    "CALL_CENTER_MANAGER": "مدير مركز الاتصال",
+    "IT_HELPDESK": "مكتب المساعدة التقني"
   },
   "header": {
     "mainNav": "القائمة الرئيسية",

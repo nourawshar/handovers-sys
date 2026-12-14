@@ -4,7 +4,7 @@
   "new": "Yeni hesap",
   "auditNote": "Şifre gösterme denetlenen ve yalnızca yöneticiye açık bir işlemdir. Gösterilen değerler {{seconds}} saniye sonra otomatik gizlenir.",
   "itOnlyNote": "Şifreler maskeli kalır. Yalnızca BT yöneticileri gösterebilir ve her gösterim denetim kaydına yazılır.",
-  "adminNote": "Hesap oluşturma, düzenleme ve silme yalnızca yöneticiye açıktır. Yöneticiler hesapları salt okunur görür.",
+  "adminNote": "Hesap oluşturma, düzenleme ve silme Admin ve BT Yardım Masası yetkisindedir. Yöneticiler hesapları salt okunur görür.",
   "rolesHelp": "Gmail hesabı bir giriştir. WhatsApp hesabı ise bir telefon numarasıdır — şifre gerektirmez ve bu numaraya sahip bir telefonu teslim ettiğinizde otomatik olarak bağlanır.",
   "searchPlaceholder": "Tanımlayıcı, e-posta veya alt kategori ara…",
   "searchAria": "Hesap ara",

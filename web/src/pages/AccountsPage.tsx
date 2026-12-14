@@ -11,7 +11,7 @@ import {
 import type { Account, AccountBulkSkipped, AccountSavePayload } from '@/api/types'
 import { ApiError, errorText } from '@/api/client'
 import { useAuthStore } from '@/store/auth'
-import { isAdmin } from '@/lib/permissions'
+import { hasCapability } from '@/lib/permissions'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
 import { SortTh, sortParams, useSort } from '@/components/SortHeader'
 import {
@@ -422,8 +422,15 @@ export default function AccountsPage() {
   // Back from a row lands on the same scroll position in the same filtered list.
   useScrollRestore(loc.pathname)
   const user = useAuthStore((s) => s.user)
-  const admin = isAdmin(user)
-  /** The three bulk routes are ADMIN/MANAGER on the server; the page itself is Admin-only today. */
+  /**
+   * Phase 28 — two separate privileges on this page, exactly as the server splits them:
+   *  - `canWrite`  (`accounts:write`, ADMIN + IT_HELPDESK): the New button, edit and delete.
+   *  - `canDecrypt` (`accounts:decrypt`, ADMIN only): the reveal eye. The help desk files logins, it never
+   *    reads a password back.
+   */
+  const canWrite = hasCapability(user?.role, 'accounts:write')
+  const canDecrypt = hasCapability(user?.role, 'accounts:decrypt')
+  /** The three bulk routes are ADMIN/MANAGER on the server; the page itself is write-roles only. */
   const canBulk = user?.role === 'ADMIN' || user?.role === 'MANAGER'
 
   const f = useListUrlState(URL_KEYS)
@@ -563,13 +570,13 @@ export default function AccountsPage() {
       <PageHeader
         title={t('title')}
         subtitle={t('subtitle')}
-        actions={admin && <Button onClick={() => setForm('new')}><Plus className="h-4 w-4" /> {t('new')}</Button>}
+        actions={canWrite && <Button onClick={() => setForm('new')}><Plus className="h-4 w-4" /> {t('new')}</Button>}
       />
       <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
         <span>{t('auditNote', { seconds: REVEAL_MS / 1000 })}</span>
       </div>
-      {admin ? (
+      {canDecrypt ? (
         <p className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
           {t('adminNote')}
         </p>
@@ -817,7 +824,7 @@ export default function AccountsPage() {
       )}
 
       <div className="card overflow-hidden">
-        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState bare error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('emptyTitle')} hint={activeFilters > 0 ? t('emptyHintFiltered') : admin ? t('emptyHintAdmin') : undefined} /> : (
+        {list.isLoading ? <Spinner label={t('common:loading')} /> : list.isError ? <div className="p-4"><ErrorState bare error={list.error} onRetry={() => list.refetch()} /></div> : !list.data?.items.length ? <EmptyState title={t('emptyTitle')} hint={activeFilters > 0 ? t('emptyHintFiltered') : canWrite ? t('emptyHintAdmin') : undefined} /> : (
           <>
             {/*
               A FIXED table layout, inside the same scroll box TableWrap uses. Auto layout sized every column
@@ -857,7 +864,7 @@ export default function AccountsPage() {
                     <SortTh className="w-[18%] px-3" label={t('colEmail')} title={sortTitle(t('colEmail'))} sortKey="email" {...th} />
                     <th scope="col" className="th w-[9%] px-1.5">{t('colPassword')}</th>
                     <SortTh className="w-[7%] px-2" label={t('colActive')} title={sortTitle(t('colActive'))} sortKey="isActive" {...th} />
-                    {admin && <th scope="col" className="th w-[90px] min-w-[90px] pe-2 ps-0 text-end">{t('colActions')}</th>}
+                    {canWrite && <th scope="col" className="th w-[90px] min-w-[90px] pe-2 ps-0 text-end">{t('colActions')}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
@@ -932,12 +939,12 @@ export default function AccountsPage() {
                           )}
                         </td>
                         <td className="h-[52px] overflow-hidden px-1.5 align-middle text-sm">
-                          <PasswordCell account={a} canDecrypt={admin} onNotice={setNotice} />
+                          <PasswordCell account={a} canDecrypt={canDecrypt} onNotice={setNotice} />
                         </td>
                         <td className="h-[52px] overflow-hidden px-2 align-middle text-sm">
                           <Badge tone={a.isActive ? 'green' : 'slate'}>{a.isActive ? t('activePill.active') : t('activePill.inactive')}</Badge>
                         </td>
-                        {admin && (
+                        {canWrite && (
                           <td className="h-[52px] overflow-hidden pe-2 ps-0 align-middle">
                             <div className="flex items-center justify-end gap-1">
                               <button

@@ -26,7 +26,8 @@
     "ADMIN": "Admin",
     "MANAGER": "Manager",
     "TEAM_LEADER": "Team Leader",
-    "CALL_CENTER_MANAGER": "Call Center Manager"
+    "CALL_CENTER_MANAGER": "Call Center Manager",
+    "IT_HELPDESK": "IT Help Desk"
   },
   "header": {
     "mainNav": "Main",

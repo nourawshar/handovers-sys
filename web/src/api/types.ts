@@ -1,7 +1,7 @@
 // Domain types. Field names follow README §5 (data model) until docs/API_CONTRACT.md exists.
 // Any divergence is isolated in src/api/normalize.ts so the contract can be reconciled in one place.
 
-export type Role = 'ADMIN' | 'MANAGER' | 'TEAM_LEADER' | 'CALL_CENTER_MANAGER'
+export type Role = 'ADMIN' | 'MANAGER' | 'TEAM_LEADER' | 'CALL_CENTER_MANAGER' | 'IT_HELPDESK'
 
 export const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'POOR', 'DAMAGED', 'DISPOSED'] as const
 export type Condition = (typeof CONDITIONS)[number]

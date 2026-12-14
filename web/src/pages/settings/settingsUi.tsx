@@ -109,13 +109,25 @@ export function FailState({ error, onRetry, bare }: { error: unknown; onRetry?: 
 /** Tooltip of a sortable header; `SortTh` itself only knows the English fallback. */
 export const sortTitle = (t: TFn, label: string) => t('sortBy', { label })
 
-const ROLE_CODES: readonly string[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER']
+const ROLE_CODES: readonly string[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER', 'IT_HELPDESK']
 
 /** Roles are shared with the sidebar, so their labels live in `nav:roles.*` — never duplicated. */
 export function roleLabel(t: TFn, role?: string | null): string {
   if (!role) return '—'
   const key = `nav:roles.${role}`
   return ROLE_CODES.includes(role) && i18n.exists(key) ? t(key) : titleCase(String(role))
+}
+
+/**
+ * Phase 28 — one badge colour per role, so a mixed users list is scannable: the IT help desk gets its own
+ * (green) instead of sharing the one blue badge every role used to wear.
+ */
+const ROLE_TONE: Record<string, 'green' | 'blue' | 'violet' | 'amber' | 'red'> = {
+  ADMIN: 'red', MANAGER: 'blue', TEAM_LEADER: 'violet', CALL_CENTER_MANAGER: 'amber', IT_HELPDESK: 'green',
+}
+
+export function roleTone(role?: string | null): 'green' | 'blue' | 'violet' | 'amber' | 'red' | 'slate' {
+  return ROLE_TONE[role ?? ''] ?? 'slate'
 }
 
 /**

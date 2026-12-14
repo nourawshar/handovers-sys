@@ -26,7 +26,8 @@
     "ADMIN": "Admin",
     "MANAGER": "Müdür",
     "TEAM_LEADER": "Takım lideri",
-    "CALL_CENTER_MANAGER": "Çağrı merkezi müdürü"
+    "CALL_CENTER_MANAGER": "Çağrı merkezi müdürü",
+    "IT_HELPDESK": "BT Yardım Masası"
   },
   "header": {
     "mainNav": "Ana menü",

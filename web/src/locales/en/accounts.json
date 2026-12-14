@@ -4,7 +4,7 @@
   "new": "New account",
   "auditNote": "Revealing a password is an audited, Admin-only action. Revealed values auto-hide after {{seconds}} seconds.",
   "itOnlyNote": "Passwords stay masked. Only IT administrators can reveal them, and every reveal is audited.",
-  "adminNote": "Creating, editing and deleting accounts are Admin-only actions. Managers can view accounts read-only.",
+  "adminNote": "Creating, editing and deleting accounts are Admin and IT Help Desk actions. Managers can view accounts read-only.",
   "rolesHelp": "A Gmail account is a login. A WhatsApp account is a phone number — it needs no password, and it is bound automatically when you hand over a phone with that number.",
   "searchPlaceholder": "Search identifier, email or subcategory…",
   "searchAria": "Search accounts",
