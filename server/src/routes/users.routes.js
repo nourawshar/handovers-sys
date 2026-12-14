@@ -15,7 +15,8 @@ router.use(requireCapability('users:manage'));
 const idParams = z.object({ id: z.uuid() });
 const password = z.string().min(10, 'Password must be at least 10 characters').max(200);
 // CHANGE 7 / BE-17: CALL_CENTER_MANAGER added (CEO + assistant, read-only across all call-center rooms).
-const role = z.enum(['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER']);
+// Phase 28: IT_HELPDESK added (data entry across the whole clinic; no settings, reports or credentials).
+const role = z.enum(['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER', 'IT_HELPDESK']);
 // Room-scope discriminator: 'OWN_ROOM' = TEAM_LEADER scoped to User.roomId; null = unrestricted.
 const scope = z.enum(['OWN_ROOM']).nullish();
 
@@ -32,7 +33,9 @@ const createBody = z
     isActive: z.boolean().default(true),
   })
   .refine((v) => v.role !== 'TEAM_LEADER' || v.roomId, { path: ['roomId'], message: 'roomId is required for TEAM_LEADER' })
-  .refine((v) => v.role !== 'CALL_CENTER_MANAGER' || v.scope !== 'OWN_ROOM', { path: ['scope'], message: 'CALL_CENTER_MANAGER scope must be null (breadth comes from the role)' });
+  .refine((v) => v.role !== 'CALL_CENTER_MANAGER' || v.scope !== 'OWN_ROOM', { path: ['scope'], message: 'CALL_CENTER_MANAGER scope must be null (breadth comes from the role)' })
+  // Phase 28: same unrestricted shape as ADMIN / MANAGER — never the TEAM_LEADER (OWN_ROOM) shape.
+  .refine((v) => v.role !== 'IT_HELPDESK' || v.scope !== 'OWN_ROOM', { path: ['scope'], message: 'IT_HELPDESK scope must be null (breadth comes from the role)' });
 
 const patchBody = z
   .object({
@@ -58,7 +61,7 @@ const sortQuery = {
 /**
  * Prisma orderBy for a sort key: the key itself, then username as the natural tie-break (the former default order) and
  * ALWAYS `id` last, so rows with equal values page deterministically. `role` follows the enum's declaration order
- * (ADMIN, MANAGER, TEAM_LEADER, CALL_CENTER_MANAGER) — the order PostgreSQL gives an enum column.
+ * (ADMIN, MANAGER, TEAM_LEADER, CALL_CENTER_MANAGER, IT_HELPDESK) — the order PostgreSQL gives an enum column.
  */
 const orderByFor = (sort, dir) => [
   ...{
@@ -111,6 +114,7 @@ router.patch(
     const next = { ...existing, ...req.body };
     if (next.role === 'TEAM_LEADER' && !next.roomId) throw badRequest('roomId is required for TEAM_LEADER');
     if (next.role === 'CALL_CENTER_MANAGER' && next.scope === 'OWN_ROOM') throw badRequest('CALL_CENTER_MANAGER scope must be null (breadth comes from the role)');
+    if (next.role === 'IT_HELPDESK' && next.scope === 'OWN_ROOM') throw badRequest('IT_HELPDESK scope must be null (breadth comes from the role)');
     if (existing.id === req.user.id && (req.body.isActive === false || (req.body.role && req.body.role !== 'ADMIN')))
       throw conflict('You cannot deactivate or demote your own account');
     const data = {

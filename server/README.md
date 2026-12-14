@@ -39,7 +39,7 @@ server/
 | `COOKIE_SECURE` | no | `true` in production (HTTPS) |
 | `CORS_ORIGIN` | no | comma-separated origins, default `http://localhost:5173` |
 | `UPLOAD_DIR` / `MAX_UPLOAD_MB` | no | photo uploads |
-| `SEED_ADMIN_PASSWORD` / `SEED_MANAGER_PASSWORD` / `SEED_TL_PASSWORD` | no | seed logins (keep quotes) |
+| `SEED_ADMIN_PASSWORD` / `SEED_MANAGER_PASSWORD` / `SEED_TL_PASSWORD` / `SEED_HELPDESK_PASSWORD` | no | seed logins (keep quotes) |
 | `SEED_RESET_PASSWORDS` | no | `true` to overwrite seeded-user passwords on re-run |
 
 ## Run

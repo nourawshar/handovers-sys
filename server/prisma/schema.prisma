@@ -61,6 +61,9 @@ enum UserRole {
   TEAM_LEADER
   /// CEO + assistant: read-only across ALL call-center rooms (CHANGE 7 / BE-17).
   CALL_CENTER_MANAGER
+  /// IT help desk (Phase 28): data entry across the WHOLE clinic (hospital + call center rooms);
+  /// no settings, no reports, no credentials — see CAPABILITIES in middleware/rbac.js.
+  IT_HELPDESK
 }
 
 enum EmployeeStatus {

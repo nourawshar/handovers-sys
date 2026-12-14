@@ -11,7 +11,9 @@ const { audit } = require('../services/audit.service');
 
 const router = express.Router();
 const read = requireCapability('inventory:read');
-const write = requireCapability('inventory:write');
+// Phase 28: category + custom-column design moved off `inventory:write` so the IT help desk (which may edit
+// assets and their custom-column VALUES) cannot create/edit/delete categories through the API.
+const write = requireCapability('categories:write');
 
 const idParams = z.object({ id: z.uuid() });
 const fieldParams = z.object({ fieldId: z.uuid() });

@@ -82,6 +82,8 @@ async function main() {
     const users = [
       { username: 'admin', fullName: 'System Admin', role: 'ADMIN', scope: null, password: pw('SEED_ADMIN_PASSWORD', 'Admin#12345') },
       { username: 'manager', fullName: 'IT Manager', role: 'MANAGER', scope: null, password: pw('SEED_MANAGER_PASSWORD', 'Manager#12345') },
+      // Phase 28: the IT help desk — data entry across the whole clinic, no settings/reports/credentials.
+      { username: 'helpdesk', fullName: 'IT Help Desk', role: 'IT_HELPDESK', scope: null, password: pw('SEED_HELPDESK_PASSWORD', 'Helpdesk#12345') },
       { username: 'tl.tr1', fullName: 'Team Leader TR1', role: 'TEAM_LEADER', roomId: rooms.TR1.id, scope: 'OWN_ROOM', password: pw('SEED_TL_PASSWORD', 'Leader#12345') },
       { username: 'tl.tr2', fullName: 'Team Leader TR2', role: 'TEAM_LEADER', roomId: rooms.TR2.id, scope: 'OWN_ROOM', password: pw('SEED_TL_PASSWORD', 'Leader#12345') },
       // Real people (CHANGE 7)
@@ -226,7 +228,7 @@ async function main() {
 
   const counts = await Promise.all([prisma.user.count(), prisma.departmentTeam.count(), prisma.room.count(), prisma.workIdentity.count(), prisma.employee.count(), prisma.assetCategory.count(), prisma.asset.count(), prisma.account.count()]);
   console.log('Seed complete:', Object.fromEntries(['users', 'departments', 'rooms', 'workIdentities', 'employees', 'categories', 'assets', 'accounts'].map((k, i) => [k, counts[i]])));
-  console.log('Logins: admin / manager / tl.tr1 / tl.tr2 / nour.awshar / abdulkader / ayman / mr.mahmoud / mr.ayman / hazim / fateh / diaa / ayman.tr4 (passwords from SEED_*_PASSWORD env, see server/README.md)');
+  console.log('Logins: admin / manager / helpdesk / tl.tr1 / tl.tr2 / nour.awshar / abdulkader / ayman / mr.mahmoud / mr.ayman / hazim / fateh / diaa / ayman.tr4 (passwords from SEED_*_PASSWORD env, see server/README.md)');
 }
 
 main()
