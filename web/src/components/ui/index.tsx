@@ -110,6 +110,15 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
   const listId = `${uid}-list`
 
   const selected = options.find((o) => o.value === value)
+  /**
+   * Remember every label we have ever rendered for a value. With a SERVER-searched option list the row you
+   * picked can leave `options` while the next query is in flight (or after the list is reopened and the
+   * query cleared), which used to blank the field the moment you clicked away. The cache keeps the name on
+   * screen; the value in the parent state was never lost.
+   */
+  const labelCache = useRef<Map<string, string>>(new Map())
+  if (selected) labelCache.current.set(selected.value, selected.label)
+  const selectedLabel = selected?.label ?? labelCache.current.get(value) ?? ''
   const needles = useMemo(() => foldTr(query.trim()), [query])
   const filtered = useMemo(() => {
     if (!query.trim()) return options
@@ -119,7 +128,23 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
     })
   }, [options, query, needles])
 
-  const close = () => { setOpen(false); setQuery('') }
+  /**
+   * Closing must also drop a SERVER-side filter. With `onSearch`, the option list is whatever the last
+   * query returned; if that filter outlives the selection, the picked row is no longer among the options,
+   * `selected` below resolves to undefined and the trigger renders as if nothing was chosen. Clearing the
+   * query in the same tick keeps the selected value visible.
+   */
+  const onSearchRef = useRef(onSearch)
+  onSearchRef.current = onSearch
+  const searchedRef = useRef<string | null>(null)
+  const close = () => {
+    setOpen(false)
+    setQuery('')
+    if (onSearchRef.current && searchedRef.current !== '') {
+      searchedRef.current = ''
+      onSearchRef.current('')
+    }
+  }
   const openList = () => {
     if (disabled || open) return
     const idx = filtered.findIndex((o) => o.value === value)
@@ -129,10 +154,7 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
   const pick = (v: string) => { onChange(v); close() }
 
   // Optional server search: hand the typed text up 250 ms after the last keystroke (and '' when the
-  // box closes / clears). Without `onSearch` nothing at all happens — default behaviour is untouched.
-  const onSearchRef = useRef(onSearch)
-  onSearchRef.current = onSearch
-  const searchedRef = useRef<string | null>(null)
+  // box closes / clears — see close() above). Without `onSearch` nothing happens at all.
   useEffect(() => {
     if (!onSearchRef.current) return
     const q = query.trim()
@@ -195,7 +217,7 @@ export function SearchableSelect({ options, value, onChange, placeholder = 'Type
         autoComplete="off"
         disabled={disabled}
         className={cn('input', showClear ? 'pe-16' : 'pe-9', !open && !selected && 'text-slate-500')}
-        value={open ? query : (selected?.label ?? selectPlaceholder)}
+        value={open ? query : (selectedLabel || selectPlaceholder)}
         placeholder={open ? placeholder : undefined}
         onFocus={openList}
         onClick={openList}
