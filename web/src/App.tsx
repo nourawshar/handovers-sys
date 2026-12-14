@@ -64,11 +64,11 @@ export default function App() {
           <Route path="/settings/logs" element={<RequireRole access="settings.logs"><LogsPage /></RequireRole>} />
           {/* Phase 14 FE-B — ADMIN only, but the page itself says so instead of redirecting (a
               non-admin may land here from a bookmark and deserves the reason, not "/forbidden"). */}
-          <Route path="/settings/backup" element={<BackupPage />} />
+          <Route path="/settings/backup" element={<RequireRole access="settings.backup"><BackupPage /></RequireRole>} />
           {/* Phase 14 FE-X — same reasoning: ADMIN only, and the page says so instead of redirecting. */}
-          <Route path="/settings/import" element={<ImportPage />} />
+          <Route path="/settings/import" element={<RequireRole access="settings.import"><ImportPage /></RequireRole>} />
           {/* Phase 15 FE-A — deletes rows for good: ADMIN only, and the page explains it (no redirect). */}
-          <Route path="/settings/purge" element={<PurgePage />} />
+          <Route path="/settings/purge" element={<RequireRole access="settings.purge"><PurgePage /></RequireRole>} />
 
           <Route path="/forbidden" element={<Forbidden />} />
           <Route path="*" element={<NotFound />} />

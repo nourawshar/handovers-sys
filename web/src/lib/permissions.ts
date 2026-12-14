@@ -16,6 +16,9 @@ export type RouteKey =
   | 'settings.categories'
   | 'settings.users'
   | 'settings.logs'
+  | 'settings.backup'
+  | 'settings.import'
+  | 'settings.purge'
 
 const ALL: Role[] = ['ADMIN', 'MANAGER', 'TEAM_LEADER', 'CALL_CENTER_MANAGER']
 const ADMIN: Role[] = ['ADMIN']
@@ -52,6 +55,12 @@ export const ROUTE_ACCESS: Record<RouteKey, Role[]> = {
   'settings.categories': ADMIN,
   'settings.users': ADMIN,
   'settings.logs': ADMIN,
+  // Phase 28 — these three used to rely on an in-page "admin only" card, which still rendered the
+  // page (header, subtitle, the lot) to any role. The IT help desk must not see the Settings section
+  // at all, so they get the same route guard as the rest.
+  'settings.backup': ADMIN,
+  'settings.import': ADMIN,
+  'settings.purge': ADMIN,
 }
 
 export function can(role: Role | undefined | null, key: RouteKey): boolean {
