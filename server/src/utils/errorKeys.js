@@ -64,6 +64,10 @@ const ERROR_MESSAGES = Object.freeze({
   assetCategoryMismatch: '{field} must be an asset of the "{category}" category ("{assetCode}" is in "{assetCategory}")',
   assetAssignedForChange: 'Asset is part of an active assignment; return it before changing status, category or disposing it',
   assetAssignedReturnFirst: 'Asset is part of an active assignment; return it first',
+  /** Phase 25 BE-25A — GET /assets/export refuses a set larger than ASSET_EXPORT_MAX_ROWS instead of writing a
+   *  truncated file (a file that silently loses assets is worse than no file). */
+  assetExportTooManyRows:
+    'This export would contain {count} assets; the limit is {max} rows. Narrow the filter (category, room, status, condition) and try again.',
 
   /* ───────────── categories ───────────── */
   categoryNameTaken: 'A category named "{name}" already exists at this level',

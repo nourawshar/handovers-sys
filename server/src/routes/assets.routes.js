@@ -10,12 +10,17 @@ const { paginationQuery, paginate, pageMeta } = require('../utils/pagination');
 const { audit } = require('../services/audit.service');
 const { upload, persistImages, removeFile } = require('../services/upload.service');
 const svc = require('../services/asset.service');
+const exportSvc = require('../services/assetExport.service');
 const { assignmentScopeWhere } = require('../services/assignment.service');
 const { getUnreturned } = require('../services/return.service');
 
 const router = express.Router();
 const read = requireCapability('inventory:read');
 const write = requireCapability('inventory:write');
+/** Phase 25 BE-25A — exporting the asset list is the reports' privilege: ADMIN / MANAGER (TEAM_LEADER → 403). */
+const exportCap = requireCapability('reports:export');
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const idParams = z.object({ id: z.uuid() });
 /** Conditions ranked best → worst: NEW > GOOD > FAIR > POOR > DAMAGED > DISPOSED. The position is the rank (handover-history
@@ -152,6 +157,23 @@ const listQuery = z.object({
   holderId: z.uuid().optional(),
   ...sortQuery,
 });
+
+/**
+ * GET /assets/export takes everything GET /assets takes — minus the pagination it must not apply — plus `format`.
+ * Built from `listQuery`, not retyped, so a filter added to the list is a filter the export honours (Phase 25
+ * BE-25A). `format` defaults to csv: the smaller file, and the one a text editor can check.
+ */
+const exportQuery = listQuery
+  .omit({ page: true, pageSize: true })
+  .extend({ format: z.enum(['csv', 'xlsx'], { error: 'Unknown format. Allowed: csv, xlsx' }).default('csv') });
+
+/** The filters a caller actually set, as they will appear in the `asset.export` audit row. */
+const EXPORT_FILTER_KEYS = [
+  'q', 'imei', 'code', 'categoryId', 'condition', 'conditionIn', 'missingPhoto', 'status', 'hideDisposed',
+  'roomId', 'holderId', 'sort', 'order',
+];
+const exportFilterSummary = (f) =>
+  Object.fromEntries(EXPORT_FILTER_KEYS.filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
 
 /** The asset's own gallery: inventory photos uploaded to the asset itself (POST /assets/:id/photos). Photos taken
  *  during a handover / return carry an assignmentId (and, for an item, this asset's id as assetId); they belong to
@@ -375,40 +397,49 @@ async function loadHandoverHistory(assetId, user) {
   return rows.sort((x, y) => y.at - x.at || y.createdAt - x.createdAt || y.row.assignmentCode.localeCompare(x.row.assignmentCode)).map((r) => r.row);
 }
 
+/**
+ * The list's filters → one Prisma `where`. Shared by GET /assets and GET /assets/export (Phase 25 BE-25A): the
+ * export must never fork this, or a file and the screen it was taken from would drift apart.
+ *
+ * `and[0]` is the caller's room scope. Archived (DISPOSED) rows are hidden only when the caller opts in (the
+ * inventory screens do); an explicit status filter always wins, so "Disposed" stays reachable.
+ */
+async function assetWhere(f, user) {
+  const and = [scopeWhere(user)];
+  if (f.categoryId) and.push({ categoryId: { in: await categoryIdsWithChildren(f.categoryId) } });
+  if (f.condition) and.push({ condition: f.condition });
+  // Phase 20 BE-20B — the dashboard's poor/damaged link. Combines with condition / hideDisposed / the room scope.
+  if (f.conditionIn) and.push({ condition: { in: f.conditionIn } });
+  // Phase 20 BE-20B — the dashboard's missing-photos link: ASSIGNED and no photo at all (gallery or handover).
+  if (f.missingPhoto) and.push({ status: 'ASSIGNED' }, { photos: { none: {} } });
+  if (f.status) and.push({ status: f.status });
+  else if (f.hideDisposed) and.push({ status: { not: 'DISPOSED' } });
+  if (f.roomId) and.push({ roomId: f.roomId });
+  if (f.holderId) and.push({ currentHolderEmployeeId: f.holderId });
+  if (f.imei) and.push({ phoneDetail: { imei: { contains: f.imei } } });
+  if (f.code) and.push({ code: { contains: f.code, mode: 'insensitive' } });
+  if (f.q)
+    and.push({
+      OR: [
+        { code: { contains: f.q, mode: 'insensitive' } },
+        { name: { contains: f.q, mode: 'insensitive' } },
+        { serialNumber: { contains: f.q, mode: 'insensitive' } },
+        { phoneDetail: { imei: { contains: f.q } } },
+        { phoneDetail: { model: { contains: f.q, mode: 'insensitive' } } },
+        { currentHolder: { fullName: { contains: f.q, mode: 'insensitive' } } },
+        { account: { identifier: { contains: f.q, mode: 'insensitive' } } },
+      ],
+    });
+  return { AND: and };
+}
+
 router.get(
   '/',
   read,
   validate({ query: listQuery }),
   asyncHandler(async (req, res) => {
     const f = req.validQuery;
-    const and = [scopeWhere(req.user)];
-    if (f.categoryId) and.push({ categoryId: { in: await categoryIdsWithChildren(f.categoryId) } });
-    if (f.condition) and.push({ condition: f.condition });
-    // Phase 20 BE-20B — the dashboard's poor/damaged link. Combines with condition / hideDisposed / the room scope.
-    if (f.conditionIn) and.push({ condition: { in: f.conditionIn } });
-    // Phase 20 BE-20B — the dashboard's missing-photos link: ASSIGNED and no photo at all (gallery or handover).
-    if (f.missingPhoto) and.push({ status: 'ASSIGNED' }, { photos: { none: {} } });
-    if (f.status) and.push({ status: f.status });
-    // Archived (DISPOSED) rows are hidden only when the caller opts in (the inventory screens do);
-    // an explicit status filter always wins, so "Disposed" stays reachable.
-    else if (f.hideDisposed) and.push({ status: { not: 'DISPOSED' } });
-    if (f.roomId) and.push({ roomId: f.roomId });
-    if (f.holderId) and.push({ currentHolderEmployeeId: f.holderId });
-    if (f.imei) and.push({ phoneDetail: { imei: { contains: f.imei } } });
-    if (f.code) and.push({ code: { contains: f.code, mode: 'insensitive' } });
-    if (f.q)
-      and.push({
-        OR: [
-          { code: { contains: f.q, mode: 'insensitive' } },
-          { name: { contains: f.q, mode: 'insensitive' } },
-          { serialNumber: { contains: f.q, mode: 'insensitive' } },
-          { phoneDetail: { imei: { contains: f.q } } },
-          { phoneDetail: { model: { contains: f.q, mode: 'insensitive' } } },
-          { currentHolder: { fullName: { contains: f.q, mode: 'insensitive' } } },
-          { account: { identifier: { contains: f.q, mode: 'insensitive' } } },
-        ],
-      });
-    const where = { AND: and };
+    const where = await assetWhere(f, req.user);
     const [total, data] = await Promise.all([
       prisma.asset.count({ where }),
       prisma.asset.findMany({ where, include: listInclude, orderBy: orderByFor(f.sort, f.order), ...paginate(f) }),
@@ -421,6 +452,56 @@ router.get(
       if (defs) defsByCat.set(cid, defs.fields);
     }
     res.json({ data: data.map((a) => shapeCustomFields(a, defsByCat.get(a.categoryId) ?? [])), meta: pageMeta(f, total) });
+  }),
+);
+
+/**
+ * GET /api/v1/assets/export?format=csv|xlsx — Phase 25 BE-25A: the whole filtered set as a file, because the
+ * owner has to hand his real asset list to the reviewer and no endpoint could produce it (who-has-what only lists
+ * ACTIVE assignments, and he has none).
+ *
+ * Same filters and room scope as GET /assets — the SAME where-builder, so the file matches the screen. No
+ * pagination: the file is the whole set. Past ASSET_EXPORT_MAX_ROWS the answer is a 400 that names the limit and
+ * tells the caller to narrow the filter — never a truncated file that silently loses assets.
+ *
+ * ADMIN / MANAGER only (reports:export): the owner's list is an export of the whole inventory, exactly like the
+ * reports' own exports. The row is audited as `asset.export` with the filter summary and the row count.
+ */
+router.get(
+  '/export',
+  exportCap,
+  validate({ query: exportQuery }),
+  asyncHandler(async (req, res) => {
+    const f = req.validQuery;
+    const where = await assetWhere(f, req.user);
+
+    const total = await prisma.asset.count({ where });
+    if (total > exportSvc.ASSET_EXPORT_MAX_ROWS)
+      throw keyed.badRequest(K.assetExportTooManyRows, { count: total, max: exportSvc.ASSET_EXPORT_MAX_ROWS });
+
+    const assets = await prisma.asset.findMany({
+      where,
+      include: exportSvc.ASSET_EXPORT_INCLUDE,
+      orderBy: orderByFor(f.sort, f.order),
+    });
+    const rows = assets.map(exportSvc.exportRow);
+    const date = new Date().toISOString().slice(0, 10);
+
+    await audit(req, 'asset.export', 'Asset', null, {
+      format: f.format,
+      rows: rows.length,
+      filters: exportFilterSummary(f),
+    });
+    res.setHeader('X-Export-Rows', String(rows.length));
+
+    if (f.format === 'xlsx') {
+      res.setHeader('Content-Type', XLSX_MIME);
+      res.setHeader('Content-Disposition', `attachment; filename="assets-${date}.xlsx"`);
+      return res.send(await exportSvc.assetsToXlsx(rows));
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="assets-${date}.csv"`);
+    return res.send(exportSvc.assetsToCsv(rows));
   }),
 );
 
