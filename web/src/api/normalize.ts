@@ -178,6 +178,11 @@ export function normAccount(a: R): Account {
     identifier: a.identifier ?? '',
     email: str(a.email),
     passwordMasked: a.password ?? '••••••••', // server always sends a mask, never ciphertext
+    /**
+     * Phase 27 — a WHATSAPP row may store no PIN at all; the server answers `hasPassword: false` for it and the
+     * password column then shows "—". Absent (an older payload) means "assume stored", never "no password".
+     */
+    hasPassword: a.hasPassword !== false,
     isWhatsAppBackup: !!a.isWhatsAppBackup,
     isActive: a.isActive !== false,
     currentAssignmentId: a.currentAssignmentId ?? null,

@@ -5,6 +5,7 @@
   "auditNote": "Revealing a password is an audited, Admin-only action. Revealed values auto-hide after {{seconds}} seconds.",
   "itOnlyNote": "Passwords stay masked. Only IT administrators can reveal them, and every reveal is audited.",
   "adminNote": "Creating, editing and deleting accounts are Admin-only actions. Managers can view accounts read-only.",
+  "rolesHelp": "A Gmail account is a login. A WhatsApp account is a phone number — it needs no password, and it is bound automatically when you hand over a phone with that number.",
   "searchPlaceholder": "Search identifier, email or subcategory…",
   "searchAria": "Search accounts",
   "colStatus": "Status",
@@ -23,7 +24,7 @@
   "kindHint": {
     "GMAIL": "A Gmail mailbox — the identifier is the address, and it doubles as the WhatsApp backup account when flagged.",
     "BITRIX": "A Bitrix24 login — the identifier is the address; the password is whatever Bitrix accepts.",
-    "WHATSAPP": "Created automatically from the SIM number — nothing to enter.",
+    "WHATSAPP": "A phone number, not a login — WhatsApp signs in by SMS, and the account is bound automatically when you hand over a phone with that number.",
     "OTHER": "Any other login (vendor portal, tool) — keep the identifier unique so it cannot be confused with an email."
   },
   "activePill": {

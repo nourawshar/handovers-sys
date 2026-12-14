@@ -170,6 +170,11 @@ export interface Account {
   email: string | null
   /** Server returns a mask (or nothing); we never receive the real password in list responses. */
   passwordMasked: string
+  /**
+   * Phase 27 — whether a password/PIN is really stored. A WHATSAPP account signs in by SMS, so it may have none; the
+   * list, the single GET and both writes answer this, and the password column shows "—" when it is false.
+   */
+  hasPassword?: boolean
   isWhatsAppBackup: boolean
   isActive: boolean
   currentAssignmentId: string | null

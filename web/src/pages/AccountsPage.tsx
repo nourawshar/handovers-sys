@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 import {
-  AlertTriangle, CheckCircle2, Eye, EyeOff, Loader2, Pencil, Plus, Power, PowerOff, Search, ShieldAlert, Star, StarOff, Trash2, X,
+  AlertTriangle, CheckCircle2, Eye, EyeOff, Info, Loader2, Pencil, Plus, Power, PowerOff, Search, ShieldAlert, Star, StarOff, Trash2, X,
 } from 'lucide-react'
 import {
   decryptAccount, useAccounts, useBulkDeleteAccounts, useBulkSetAccountsActive, useBulkSetAccountsBackup,
@@ -22,12 +22,26 @@ import {
 const REVEAL_MS = 30_000
 const PAGE_SIZE = 25
 
-/** Kinds a user may create. WHATSAPP accounts are created automatically from the SIM number. */
-const ACCOUNT_KINDS = ['GMAIL', 'BITRIX', 'OTHER'] as const
-type AccountKind = (typeof ACCOUNT_KINDS)[number] | 'WHATSAPP'
+/**
+ * Phase 27 — kinds a user may create. A WHATSAPP account is a phone number, not a login: it can be entered by hand
+ * here, and a phone handover carrying that number binds (or creates) the same row on its own.
+ */
+const ACCOUNT_KINDS = ['GMAIL', 'WHATSAPP', 'BITRIX', 'OTHER'] as const
+type AccountKind = (typeof ACCOUNT_KINDS)[number]
 
-/** Kinds that require a password on create (server enforces, contract §6.2). */
-const PASSWORD_REQUIRED_KINDS: ReadonlySet<string> = new Set(['GMAIL', 'WHATSAPP', 'BITRIX'])
+/**
+ * Kinds that require a password on create (server enforces, contract §6.2). WHATSAPP is not one of them: it signs in
+ * by SMS to its number, so the field only ever holds an optional 2-step PIN — an empty one means "no PIN stored".
+ */
+const PASSWORD_REQUIRED_KINDS: ReadonlySet<string> = new Set(['GMAIL', 'BITRIX', 'OTHER'])
+
+/**
+ * A WHATSAPP identifier IS a phone number: 7–15 digits after the spaces, dashes and one optional leading `+` are
+ * dropped. It is saved digits-only — exactly the shape a phone handover writes — so the two always find each other.
+ */
+const PHONE_DIGITS_RE = /^\d{7,15}$/
+const phoneDigits = (v: string) => v.replace(/[\s()\-]/g, '').replace(/^\+/, '')
+const isPhoneIdentifier = (v: string) => PHONE_DIGITS_RE.test(phoneDigits(v))
 
 /** Every kind the list can be narrowed to, in the order the select shows them. */
 const FILTER_KINDS = ['GMAIL', 'WHATSAPP', 'BITRIX', 'OTHER'] as const
@@ -107,6 +121,14 @@ function PasswordCell({ account, canDecrypt, onNotice }: {
     finally { setBusy(false) }
   }
 
+  /**
+   * Phase 27 — a WHATSAPP row that stores no PIN has nothing to reveal, so it shows "—" instead of the mask (a mask
+   * would claim a password that does not exist). A row that does store a PIN keeps the mask and the eye.
+   */
+  if (account.kind === 'WHATSAPP' && account.hasPassword === false) {
+    return <span className="code text-[11px] text-slate-400" title={t('accounts.noPin')} data-testid="password-none">—</span>
+  }
+
   return (
     <div className="flex min-w-0 items-center gap-0.5">
       {/* Masked: eight dots. Revealed: the value is truncated (the cell is 9% of the table) but `select-all`
@@ -145,15 +167,32 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
   const [notes, setNotes] = useState(account?.notes ?? '')
   const [err, setErr] = useState<string | null>(null)
 
-  const isWhatsApp = kind === 'WHATSAPP' // only reachable when editing an old auto-created account
+  /**
+   * Phase 27 — a WHATSAPP account is a phone number: its field is an optional 2-step PIN, never a password. The kind
+   * of an existing WhatsApp row stays fixed (the number is the key a handover binds to), which is the only lock left.
+   */
+  const isWhatsApp = kind === 'WHATSAPP'
+  const kindLocked = isEdit && isWhatsApp
   const passwordRequired = !isEdit && PASSWORD_REQUIRED_KINDS.has(kind)
+  const trimmedIdentifier = identifier.trim()
+  /** A WhatsApp identifier that is not a phone number is refused here, with the field itself saying why. */
+  const phoneInvalid = isWhatsApp && trimmedIdentifier !== '' && !isPhoneIdentifier(trimmedIdentifier)
+  const identifierHint = isWhatsApp
+    ? t('accounts.form.identifierHintWhatsapp')
+    : kind === 'GMAIL'
+      ? t('accounts.form.identifierHintGmail')
+      : t('accounts.form.identifierHintOther')
 
   const submit = () => {
     setErr(null)
+    if (isWhatsApp && !isPhoneIdentifier(trimmedIdentifier)) {
+      setErr(t('accounts.form.identifierErrorPhone'))
+      return
+    }
     const payload: AccountSavePayload = {
-      kind, // an existing WHATSAPP account keeps its kind
+      kind, // an existing row keeps its kind; a WhatsApp number is saved digits-only, like the handover writes it
       subcategory: subcategory.trim() || null,
-      identifier: identifier.trim(),
+      identifier: isWhatsApp ? phoneDigits(trimmedIdentifier) : trimmedIdentifier,
       email: email.trim() || null,
       notes: notes.trim() || null,
       ...(password ? { password } : {}),
@@ -172,7 +211,7 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
       onClose={onClose}
       footer={<>
         <Button variant="secondary" onClick={onClose}>{t('common:cancel')}</Button>
-        <Button onClick={submit} loading={save.isPending} disabled={!identifier.trim() || (passwordRequired && !password)}>
+        <Button onClick={submit} loading={save.isPending} disabled={!trimmedIdentifier || phoneInvalid || (passwordRequired && !password)}>
           {isEdit ? t('accounts.form.save') : t('accounts.form.create')}
         </Button>
       </>}
@@ -180,8 +219,7 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
         <div className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t('accounts.form.kind')} required>
-              <Select value={kind} onChange={(e) => setKind(e.target.value as AccountKind)} aria-label={t('accounts.form.kind')} disabled={isWhatsApp}>
-                {isWhatsApp && <option value="WHATSAPP">{t('accounts:kindLabel.WHATSAPP')}</option>}
+              <Select value={kind} onChange={(e) => setKind(e.target.value as AccountKind)} aria-label={t('accounts.form.kind')} disabled={kindLocked}>
                 {ACCOUNT_KINDS.map((k) => <option key={k} value={k}>{t(`accounts:kindLabel.${k}`)}</option>)}
               </Select>
             </Field>
@@ -191,18 +229,41 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
           </div>
           {/* Phase 22 — the sentence that used to sit in the Kind cell of every row lives here, where it is read once. */}
           <p className="-mt-1 text-xs text-slate-500 dark:text-slate-400">{t(`accounts:kindHint.${kind}`)}</p>
-          <Field label={t('accounts.form.identifier')} required hint={isWhatsApp ? t('accounts.form.identifierHintSim') : t('accounts.form.identifierHintOther')}>
-            <Input value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder={isWhatsApp ? t('accounts.form.identifierPlaceholderSim') : t('accounts.form.identifierPlaceholderOther')} dir="ltr" autoFocus />
+          <Field
+            label={t('accounts.form.identifier')}
+            required
+            hint={identifierHint}
+            error={phoneInvalid ? t('accounts.form.identifierErrorPhone') : undefined}
+          >
+            <Input
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder={isWhatsApp ? t('accounts.form.identifierPlaceholderWhatsapp') : t('accounts.form.identifierPlaceholderOther')}
+              dir="ltr"
+              autoFocus
+              invalid={phoneInvalid}
+            />
           </Field>
           <Field label={t('accounts.form.email')}>
             <Input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="account@example.com" dir="ltr" />
           </Field>
+          {/* Phase 27 — for WhatsApp this field is the optional 2-step PIN, not a password: WhatsApp signs in by SMS. */}
           <Field
-            label={t('accounts.form.password')}
+            label={isWhatsApp ? t('accounts.form.pin') : t('accounts.form.password')}
             required={passwordRequired}
-            hint={isEdit ? t('accounts.form.passwordHintEdit') : undefined}
+            hint={isWhatsApp ? t('accounts.form.pinHint') : isEdit ? t('accounts.form.passwordHintEdit') : undefined}
           >
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isEdit ? t('accounts.form.passwordPlaceholderEdit') : t('accounts.form.passwordPlaceholderNew')} dir="ltr" />
+            <Input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={
+                isWhatsApp
+                  ? t('accounts.form.pinPlaceholder')
+                  : isEdit ? t('accounts.form.passwordPlaceholderEdit') : t('accounts.form.passwordPlaceholderNew')
+              }
+              dir="ltr"
+            />
           </Field>
           {kind === 'GMAIL' && (
             <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 text-sm font-medium text-slate-800 dark:border-slate-700 dark:text-slate-200">
@@ -517,6 +578,12 @@ export default function AccountsPage() {
           {t('itOnlyNote')}
         </p>
       )}
+
+      {/* Phase 27 — the two roles in one sentence: a Gmail account is a login, a WhatsApp account is a number. */}
+      <p className="mb-4 flex items-start gap-1.5 text-xs text-slate-500 dark:text-slate-400" data-testid="accounts-roles-note">
+        <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>{t('rolesHelp')}</span>
+      </p>
 
       {/*
         Phase 22 FE-22A §2 — the filter panel, rebuilt: one card, a header strip that carries the count and

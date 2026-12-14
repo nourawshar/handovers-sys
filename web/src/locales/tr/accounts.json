@@ -5,6 +5,7 @@
   "auditNote": "Şifre gösterme denetlenen ve yalnızca yöneticiye açık bir işlemdir. Gösterilen değerler {{seconds}} saniye sonra otomatik gizlenir.",
   "itOnlyNote": "Şifreler maskeli kalır. Yalnızca BT yöneticileri gösterebilir ve her gösterim denetim kaydına yazılır.",
   "adminNote": "Hesap oluşturma, düzenleme ve silme yalnızca yöneticiye açıktır. Yöneticiler hesapları salt okunur görür.",
+  "rolesHelp": "Gmail hesabı bir giriştir. WhatsApp hesabı ise bir telefon numarasıdır — şifre gerektirmez ve bu numaraya sahip bir telefonu teslim ettiğinizde otomatik olarak bağlanır.",
   "searchPlaceholder": "Tanımlayıcı, e-posta veya alt kategori ara…",
   "searchAria": "Hesap ara",
   "colStatus": "Durum",
@@ -23,7 +24,7 @@
   "kindHint": {
     "GMAIL": "Bir Gmail kutusu — tanımlayıcı adresin kendisidir; işaretlendiğinde WhatsApp yedeği hesabı olarak da kullanılır.",
     "BITRIX": "Bir Bitrix24 hesabı — tanımlayıcı adresin kendisidir; şifre Bitrix'in kabul ettiği şifredir.",
-    "WHATSAPP": "SIM numarasından otomatik oluşturulur — girilecek bir şey yok.",
+    "WHATSAPP": "Giriş değil, bir telefon numarası — WhatsApp SMS ile giriş yapar ve bu numaraya sahip bir telefonu teslim ettiğinizde hesap otomatik bağlanır.",
     "OTHER": "Diğer tüm hesaplar (tedarikçi paneli, araç) — bir e-posta ile karışmaması için tanımlayıcıyı benzersiz tutun."
   },
   "activePill": {
