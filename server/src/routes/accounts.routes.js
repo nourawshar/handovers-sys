@@ -165,7 +165,7 @@ router.get(
       ...inUseWhere(f),
       ...(holder && { currentAssignment: { is: holder } }),
       ...(backupIds && { id: f.backupInUse ? { in: backupIds } : { notIn: backupIds } }),
-      ...(f.q && { OR: [{ identifier: { contains: f.q, mode: 'insensitive' } }, { email: { contains: f.q, mode: 'insensitive' } }, { subcategory: { contains: f.q, mode: 'insensitive' } }] }),
+      ...(f.q && { OR: [{ identifier: { contains: f.q, mode: 'insensitive' } }, { email: { contains: f.q, mode: 'insensitive' } }, { subcategory: { contains: f.q, mode: 'insensitive' } }, { notes: { contains: f.q, mode: 'insensitive' } }] }),
     };
     const [total, rows] = await Promise.all([
       prisma.account.count({ where }),

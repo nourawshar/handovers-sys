@@ -302,6 +302,22 @@ test('search: an IMEI (full and partial) finds its phone', async () => {
   assert.ok(partial.assets.some((a) => a.code === 'PHN-000001'), JSON.stringify(partial.assets));
 });
 
+test('search: a word that exists only in an asset note finds that asset (list + palette)', async () => {
+  // The owner imports his holder/location into the Notes column, so the note is where the
+  // answer usually lives. Searching it was the gap: the palette and the list both ignored it.
+  const token = `zqnote${RUN}`;
+  const w = await world();
+  const asset = await newAsset('note carrier', { categoryId: w.cat('Laptops').id, notes: `drawer three ${token}` });
+  const data = await searchData(token);
+  assert.ok(data.assets.some((a) => a.id === asset.id), JSON.stringify(data.assets));
+
+  const client = await as('admin');
+  const list = await client.req('GET', `/assets?q=${encodeURIComponent(token)}`);
+  assert.equal(list.status, 200);
+  assert.equal(list.body.meta.total, 1);
+  assert.equal(list.body.data[0].id, asset.id);
+});
+
 test('search: an employee name finds the employee', async () => {
   const employee = await newEmployee('search person', (await world()).room('TR1').id);
   const data = await searchData(`P15 ${RUN} search person`);

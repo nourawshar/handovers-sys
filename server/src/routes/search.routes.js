@@ -93,7 +93,7 @@ function employeeScopeWhere(scope) {
 
 /* ───────────────────────────── the four searches ───────────────────────────── */
 
-const ASSET_FIELDS = ['code', 'name', 'serialNumber', 'phoneDetail.imei'];
+const ASSET_FIELDS = ['code', 'name', 'serialNumber', 'phoneDetail.imei', 'notes'];
 const assetItem = (a) => ({ id: a.id, code: a.code, name: a.name, label: `${a.code} — ${a.name}`, href: `/assets/${a.id}` });
 const searchAssets = (q, scope) =>
   searchType(prisma.asset, {
@@ -105,7 +105,7 @@ const searchAssets = (q, scope) =>
     shape: assetItem,
   });
 
-const EMPLOYEE_FIELDS = ['fullName', 'phoneContact', 'internalEmail'];
+const EMPLOYEE_FIELDS = ['fullName', 'phoneContact', 'internalEmail', 'notes'];
 /** An employee has no code: `code` stays null so every row of the palette has the same five keys. */
 const employeeItem = (e) => ({ id: e.id, code: null, name: e.fullName, label: e.fullName, href: `/employees/${e.id}` });
 const searchEmployees = (q, scope) =>
@@ -136,7 +136,7 @@ const searchAssignments = (q, scope) =>
     shape: assignmentItem,
   });
 
-const ACCOUNT_FIELDS = ['identifier', 'email'];
+const ACCOUNT_FIELDS = ['identifier', 'email', 'notes'];
 /** Accounts have no detail page: the row navigates to the accounts list, which is where they are managed. */
 const accountItem = (a) => ({
   id: a.id,

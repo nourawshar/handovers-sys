@@ -424,6 +424,7 @@ async function assetWhere(f, user) {
         { code: { contains: f.q, mode: 'insensitive' } },
         { name: { contains: f.q, mode: 'insensitive' } },
         { serialNumber: { contains: f.q, mode: 'insensitive' } },
+        { notes: { contains: f.q, mode: 'insensitive' } },
         { phoneDetail: { imei: { contains: f.q } } },
         { phoneDetail: { model: { contains: f.q, mode: 'insensitive' } } },
         { currentHolder: { fullName: { contains: f.q, mode: 'insensitive' } } },
