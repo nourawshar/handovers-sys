@@ -1,13 +1,14 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Plus, Pencil, Printer, Search, Archive, X } from 'lucide-react'
-import { useAssets, useCategories, useDeleteAsset, useEmployees } from '@/api/hooks'
-import { CONDITIONS, type Asset, type BulkEditResult } from '@/api/types'
+import { Plus, Pencil, Printer, Search, Archive, X, Download, ChevronDown, FileSpreadsheet, FileText, type LucideIcon } from 'lucide-react'
+import { useAssets, useCategories, useDeleteAsset, useEmployees, useExportAssets } from '@/api/hooks'
+import { CONDITIONS, type Asset, type BulkEditResult, type ExportFormat } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
-import { can } from '@/lib/permissions'
+import { can, hasCapability } from '@/lib/permissions'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
-import { fmtDate } from '@/lib/utils'
+import { cn, fmtDate } from '@/lib/utils'
+import { errorText } from '@/api/client'
 import {
   Button, EmptyState, Input, PageHeader, SearchableSelect, Select, Spinner, TableWrap,
 } from '@/components/ui'
@@ -62,6 +63,107 @@ function ArchiveAssetButton({ asset, onMessage }: { asset: Asset; onMessage: (m:
     <Button size="sm" variant="ghost" className="text-slate-500 hover:bg-amber-50 hover:text-amber-700 dark:hover:bg-amber-500/15 dark:hover:text-amber-300" onClick={handle} loading={del.isPending} aria-label={t('list.deleteAria', { code: asset.code })} title={t('delete.action')}>
       <Archive className="h-4 w-4" />
     </Button>
+  )
+}
+
+/**
+ * Phase 25 FE-25A — "Export" sits beside "Print labels": the same list, as a file.
+ *
+ * Two formats behind a small menu, because one button that silently picks a format is a question the
+ * user never got to answer. The control is NOT hidden for a role without `reports:export`
+ * (TEAM_LEADER / CALL_CENTER_MANAGER): a feature nobody can see is a feature nobody can ask for, so it
+ * is disabled and its tooltip says which roles may export — instead of a click that ends in a 403.
+ *
+ * The line under the button is the receipt: the row count the server wrote, or the server's own refusal
+ * verbatim (past 5000 rows it asks the user to narrow the filter rather than hand back a short file).
+ */
+function ExportMenu({ disabled, pending, note, onPick }: {
+  disabled: boolean
+  pending: boolean
+  note: { kind: 'info' | 'warn'; text: string } | null
+  onPick: (format: ExportFormat) => void
+}) {
+  const { t } = useTranslation('assets')
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const pick = (format: ExportFormat) => {
+    setOpen(false)
+    onPick(format)
+  }
+
+  const formats: { format: ExportFormat; label: string; Icon: LucideIcon }[] = [
+    { format: 'xlsx', label: t('export.xlsx'), Icon: FileSpreadsheet },
+    { format: 'csv', label: t('export.csv'), Icon: FileText },
+  ]
+
+  return (
+    <div ref={rootRef} className="relative flex flex-col items-end gap-1">
+      {/* The tooltip lives on the wrapper: a disabled <button> still has to explain itself. */}
+      <span className="inline-flex" title={disabled ? t('export.noPermission') : undefined}>
+        <Button
+          variant="secondary"
+          disabled={disabled}
+          loading={pending}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-label={t('export.aria')}
+          title={disabled ? t('export.noPermission') : t('export.aria')}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <Download className="h-4 w-4" aria-hidden /> {t('export.button')}
+          <ChevronDown className={cn('h-3.5 w-3.5 transition', open && 'rotate-180')} aria-hidden />
+        </Button>
+      </span>
+      {open && !disabled && (
+        <ul
+          role="listbox"
+          aria-label={t('export.menuAria')}
+          className="absolute end-0 top-full z-50 mt-1 w-44 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg dark:border-slate-700 dark:bg-slate-800"
+        >
+          {formats.map(({ format, label, Icon }) => (
+            <li key={format} role="option" aria-selected={false}>
+              <button
+                type="button"
+                onClick={() => pick(format)}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-start text-slate-700 transition hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
+                {label}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {note && (
+        <p
+          data-testid="export-note"
+          role="status"
+          className={cn(
+            'max-w-[16rem] text-end text-[11px] leading-snug',
+            note.kind === 'warn' ? 'text-red-600 dark:text-red-300' : 'text-slate-500 dark:text-slate-400',
+          )}
+        >
+          {note.text}
+        </p>
+      )}
+    </div>
   )
 }
 
@@ -126,25 +228,54 @@ export default function AssetListPage() {
   const dashboardParams: Record<string, string> = {}
   if (conditionList.length) dashboardParams.conditionIn = conditionList.join(',')
   if (missingPhoto) dashboardParams.missingPhoto = '1'
-  const list = useAssets(
-    {
-      q: isImei ? undefined : dq || undefined,
-      imei: isImei ? dq : undefined,
-      categoryId: categoryId || undefined,
-      condition: condition || undefined,
-      status: status || undefined,
-      // Archived assets stay out of the inventory list unless the viewer asks for Disposed.
-      hideDisposed: status === 'DISPOSED' ? undefined : true,
-      holderId: holderId || undefined,
-      ...sortParams(sort, order),
-      ...dashboardParams,
-      page,
-      pageSize: PAGE_SIZE,
-    },
-    categories.isSuccess,
-  )
+  /**
+   * Phase 25 FE-25A — the list's query in ONE object. `GET /assets` and `GET /assets/export` are built
+   * from the same server-side `assetWhere()`, so the file must be handed this exact set: the list adds
+   * `page`/`pageSize`, the export adds `format`, and nothing else may differ — a retyped filter list
+   * would be a download that does not match the screen it came from.
+   */
+  const listParams = {
+    q: isImei ? undefined : dq || undefined,
+    imei: isImei ? dq : undefined,
+    categoryId: categoryId || undefined,
+    condition: condition || undefined,
+    status: status || undefined,
+    // Archived assets stay out of the inventory list unless the viewer asks for Disposed.
+    hideDisposed: status === 'DISPOSED' ? undefined : true,
+    holderId: holderId || undefined,
+    ...sortParams(sort, order),
+    ...dashboardParams,
+  }
+  const list = useAssets({ ...listParams, page, pageSize: PAGE_SIZE }, categories.isSuccess)
   const data = list.data
   const isAdmin = can(user?.role, 'assets.edit')
+
+  /* ---------- Phase 25 FE-25A: the list as a file ---------- */
+  // Same privilege as the reports' exports (server: reports:export — ADMIN/MANAGER). A role without it
+  // still sees the button, disabled, with a tooltip that says why.
+  const canExport = hasCapability(user?.role, 'reports:export')
+  const exportAssets = useExportAssets()
+  const [exportNote, setExportNote] = useState<{ kind: 'info' | 'warn'; text: string } | null>(null)
+  /**
+   * The receipt belongs to ONE filter set: the moment the user changes a filter, "142 assets exported"
+   * describes something else, so it is cleared rather than left to age in place.
+   */
+  const filterSignature = JSON.stringify(listParams)
+  useEffect(() => setExportNote(null), [filterSignature])
+
+  const runExport = async (format: ExportFormat) => {
+    setExportNote(null)
+    try {
+      const { rows } = await exportAssets.mutateAsync({ filters: listParams, format })
+      // The server states the count it wrote; the list's own total is the fallback for a server that does not.
+      const count = rows ?? data?.total ?? 0
+      setExportNote({ kind: 'info', text: t('export.done', { count }) })
+    } catch (err) {
+      // Verbatim (or translated, when the key is in `errors.json`): the 400 past 5000 rows tells the user
+      // exactly which filters to narrow, so it is never replaced by a generic sentence.
+      setExportNote({ kind: 'warn', text: errorText(err, t) })
+    }
+  }
 
   /* ---------- Phase 20 FE-20B: the incoming filter reads back as a removable chip ---------- */
   // The dashboard's cards land here with their filters in the URL. A filter that has no control of its own in the
@@ -231,6 +362,14 @@ export default function AssetListPage() {
           <>
             {/* Always visible: bulk printing is its own task, not something you find after printing one sticker. */}
             <Link to="/assets/labels"><Button variant="secondary"><Printer className="h-4 w-4" /> {t('common:printLabels')}</Button></Link>
+            {/* Phase 25 FE-25A — the same list as a file, with the filters it is showing. Visible (and
+                disabled, with a reason) for a role that may not export: discoverable, but honest. */}
+            <ExportMenu
+              disabled={!canExport}
+              pending={exportAssets.isPending}
+              note={exportNote}
+              onPick={runExport}
+            />
             {can(user?.role, 'assets.new') && (
               <Link to="/assets/new"><Button><Plus className="h-4 w-4" /> {t('list.newAsset')}</Button></Link>
             )}

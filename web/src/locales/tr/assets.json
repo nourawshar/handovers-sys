@@ -38,6 +38,16 @@
       "separator": ", "
     }
   },
+  "export": {
+    "button": "Dışa aktar",
+    "aria": "Filtrelenmiş demirbaş listesini dışa aktar",
+    "menuAria": "Dışa aktarma biçimi",
+    "xlsx": "Excel (.xlsx)",
+    "csv": "CSV (.csv)",
+    "noPermission": "Demirbaş listesini yalnızca Admin ve Yönetici dışa aktarabilir",
+    "done_one": "{{count}} demirbaş dışa aktarıldı",
+    "done_other": "{{count}} demirbaş dışa aktarıldı"
+  },
   "delete": {
     "action": "Arşivle",
     "confirm": "«{{name}}» ({{code}}) arşivlensin mi?\n\nKayıt etkin listeden çıkar ve durumu «{{status}}» olur. Zimmet geçmişi, fotoğraflar ve hesap kayıtları korunur — kayıtları kalıcı olarak yalnızca Ayarlar → Eski verileri temizle siler.",

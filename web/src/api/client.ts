@@ -81,6 +81,17 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * A file fetch that kept its metadata (Phase 25 FE-25A): the bytes, the name the server gave the
+ * file in `Content-Disposition`, and the row count it reported in `X-Export-Rows` (null when the
+ * endpoint does not say). Both are advisory — the caller always has a fallback.
+ */
+export interface DownloadedFile {
+  blob: Blob
+  filename: string | null
+  rows: number | null
+}
+
 /* ───────────────────────────── translated errors (Phase 15 FE-E) ───────────────────────────── */
 
 /** The namespace that mirrors `server/src/utils/errorKeys.js`: one entry per server key, in en/tr/ar. */
@@ -316,6 +327,61 @@ export async function request<T = unknown>(path: string, opts: RequestOpts = {})
   return data as T
 }
 
+/**
+ * The filename a `Content-Disposition` header names: `attachment; filename="assets-2026-12-14.csv"`.
+ * RFC 5987's `filename*=UTF-8''…` wins when both are present (it is the one that survives non-ASCII
+ * names); an unparseable header simply means "no filename" and the caller falls back to its own.
+ */
+function filenameFromDisposition(header: string | null): string | null {
+  if (!header) return null
+  const unquote = (v: string) => v.trim().replace(/^"|"$/g, '')
+  const extended = /filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i.exec(header)
+  if (extended) {
+    const raw = unquote(extended[1])
+    try {
+      return decodeURIComponent(raw)
+    } catch {
+      return raw
+    }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(header)
+  return plain ? unquote(plain[1]) : null
+}
+
+/**
+ * Fetch a file endpoint and hand back the Response — the shared half of `download` and `downloadFile`
+ * (Phase 25 FE-25A). Same 401 refresh/logout handling as `request`, and the same `ApiError` on a
+ * refusal, so an endpoint's translated key (`errors.<key>`) reaches the page either way.
+ */
+async function fetchFile(path: string, query: Query, accept: string): Promise<Response> {
+  const doFetch = () =>
+    fetch(`${API_BASE}${path}${qs(query)}`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: { Accept: accept },
+    })
+  let res: Response
+  try {
+    res = await doFetch()
+  } catch {
+    throw new ApiError(0, 'The server did not answer. Is the API running?', undefined, 'NETWORK_ERROR')
+  }
+  if (res.status === 401) {
+    const ok = await refreshSession()
+    if (ok) res = await doFetch()
+    if (res.status === 401) throw sessionExpired()
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    let body: unknown = text
+    try { body = JSON.parse(text) } catch { /* keep the raw text */ }
+    const err = toApiError(res.status, body)
+    if (err.message.startsWith('Request failed (')) err.message = `Export failed (${res.status})`
+    throw err
+  }
+  return res
+}
+
 export const api = {
   get: <T = unknown>(path: string, query?: Query) => request<T>(path, { query }),
   // Auth endpoints opt out of the refresh/redirect handling: a 401 there means "wrong password", not "expired".
@@ -328,32 +394,20 @@ export const api = {
    * Fetch a file (blob) endpoint — the export endpoints return a download, not JSON, so the normal
    * `request`/`get` JSON parser can't be used. Handles the 401 refresh like `request` does.
    */
-  download: async (path: string, query: Query, accept: string): Promise<Blob> => {
-    const doFetch = () =>
-      fetch(`${API_BASE}${path}${qs(query)}`, {
-        method: 'GET',
-        credentials: 'include',
-        headers: { Accept: accept },
-      })
-    let res: Response
-    try {
-      res = await doFetch()
-    } catch {
-      throw new ApiError(0, 'The server did not answer. Is the API running?', undefined, 'NETWORK_ERROR')
+  download: async (path: string, query: Query, accept: string): Promise<Blob> =>
+    (await fetchFile(path, query, accept)).blob(),
+  /**
+   * Phase 25 FE-25A — the same file fetch, but it keeps what the response's headers say about the
+   * file: the name the server gave it (`Content-Disposition`) and the row count it reports
+   * (`X-Export-Rows`, sent by GET /assets/export). `download` stays as it was for the reports.
+   */
+  downloadFile: async (path: string, query: Query, accept: string): Promise<DownloadedFile> => {
+    const res = await fetchFile(path, query, accept)
+    const rowsHeader = res.headers.get('X-Export-Rows')?.trim() ?? ''
+    return {
+      blob: await res.blob(),
+      filename: filenameFromDisposition(res.headers.get('Content-Disposition')),
+      rows: /^\d+$/.test(rowsHeader) ? Number(rowsHeader) : null,
     }
-    if (res.status === 401) {
-      const ok = await refreshSession()
-      if (ok) res = await doFetch()
-      if (res.status === 401) throw sessionExpired()
-    }
-    if (!res.ok) {
-      const text = await res.text().catch(() => '')
-      let body: unknown = text
-      try { body = JSON.parse(text) } catch { /* keep the raw text */ }
-      const err = toApiError(res.status, body)
-      if (err.message.startsWith('Request failed (')) err.message = `Export failed (${res.status})`
-      throw err
-    }
-    return res.blob()
   },
 }

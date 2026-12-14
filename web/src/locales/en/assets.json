@@ -38,6 +38,16 @@
       "separator": ", "
     }
   },
+  "export": {
+    "button": "Export",
+    "aria": "Export the filtered asset list",
+    "menuAria": "Export format",
+    "xlsx": "Excel (.xlsx)",
+    "csv": "CSV (.csv)",
+    "noPermission": "Only Admins and Managers can export the asset list",
+    "done_one": "{{count}} asset exported",
+    "done_other": "{{count}} assets exported"
+  },
   "delete": {
     "action": "Archive",
     "confirm": "Archive \"{{name}}\" ({{code}})?\n\nIt leaves the active list and its status becomes {{status}}. Its handover history, photos and account rows are kept — only Settings → Clean up old data removes records for good.",

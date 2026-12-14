@@ -45,6 +45,22 @@ export function can(role: Role | undefined | null, key: RouteKey): boolean {
   return !!role && ROUTE_ACCESS[key].includes(role)
 }
 
+/**
+ * Phase 25 FE-25A — client mirror of `server/src/middleware/rbac.js`'s capability map. A capability is
+ * not a route, so it does not belong in `ROUTE_ACCESS`: `reports:export` is the privilege the reports'
+ * own exports use, and since BE-25A the asset list's export uses it too. The server is the authority —
+ * this exists so the control can be shown and disabled honestly instead of vanishing (or 403-ing).
+ */
+export const CAPABILITIES = {
+  'reports:export': ['ADMIN', 'MANAGER'],
+} as const satisfies Record<string, readonly Role[]>
+
+export type Capability = keyof typeof CAPABILITIES
+
+export function hasCapability(role: Role | undefined | null, capability: Capability): boolean {
+  return !!role && (CAPABILITIES[capability] as readonly Role[]).includes(role)
+}
+
 export const isAdmin = (u?: User | null) => u?.role === 'ADMIN'
 
 export const ROLE_LABEL: Record<Role, string> = {

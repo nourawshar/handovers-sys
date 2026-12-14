@@ -913,6 +913,50 @@ export function useExportReport() {
   })
 }
 
+const ASSET_EXPORT_PATH = '/assets/export'
+
+/** What one finished export left behind: the file's name and the rows the server wrote into it. */
+export interface AssetExportResult {
+  filename: string
+  /** `X-Export-Rows` from the response, or null when the server did not say. */
+  rows: number | null
+}
+
+/**
+ * Phase 25 FE-25A — export the asset list as it is on screen.
+ *
+ * `GET /assets/export` takes EXACTLY the filters `GET /assets` takes (the server builds both from the
+ * same `assetWhere()`), so the caller passes the list's own query object — never a retyped subset, or
+ * the file and the screen it was taken from drift apart. No pagination: the file is the whole filtered
+ * set, which is also why the server refuses past 5000 rows instead of writing a truncated file.
+ *
+ * The download is triggered here (the reports' `useExportReport` pattern); the server's
+ * `Content-Disposition` names the file and `X-Export-Rows` states its row count, both falling back to
+ * `assets-YYYY-MM-DD.<ext>`. A refusal throws `ApiError` — show it with `errorText(err, t)`.
+ */
+export function useExportAssets() {
+  return useMutation({
+    mutationFn: async ({ filters, format }: { filters: Record<string, string | number | boolean | null | undefined>; format: ExportFormat }): Promise<AssetExportResult> => {
+      const ext = format === 'xlsx' ? 'xlsx' : 'csv'
+      const fallback = `assets-${new Date().toISOString().slice(0, 10)}.${ext}`
+      const file = await api.downloadFile(ASSET_EXPORT_PATH, { ...filters, format }, EXPORT_ACCEPT[format])
+      const filename = file.filename || fallback
+      const url = URL.createObjectURL(file.blob)
+      try {
+        const a = document.createElement('a')
+        a.href = url
+        a.download = filename
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+      return { filename, rows: file.rows }
+    },
+  })
+}
+
 /* ---------- Phase 9: asset condition over handovers ---------- */
 export function useAssetHandoverHistory(id: string | undefined, enabled = true) {
   return useQuery({
