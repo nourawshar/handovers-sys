@@ -751,6 +751,7 @@ export default function PhoneAssignPage() {
                     }}
                     placeholder={t('phone.simSearch')}
                     selectPlaceholder={t('phone.simPlaceholder')}
+                    onSearch={setSimQuery}
                   />
                   {draft.sim2Number && (
                     <p className="mt-1 text-xs text-slate-500">{t('phone.sim2Number')} <span className="font-mono font-semibold text-slate-800" dir="ltr">{draft.sim2Number}</span></p>
