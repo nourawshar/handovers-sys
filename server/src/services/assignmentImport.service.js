@@ -6,15 +6,20 @@
  * (`proposal.xlsx` — sheets Summary / Proposal / Accessories / Conflicts / No holder). This service turns
  * that workbook into DRAFT handovers; nothing here ever activates an assignment or rewrites an asset.
  *
- *   Proposal     row 1 = headers. Kind (PHONE|ASSET), Asset code, Employee (real name), Work name,
- *                Department, Room, Condition, Notes. The approved file also carries Category, Name, IMEI,
- *                Serial and Matched on — they are read as unknown-but-harmless columns and ignored.
+ *   Proposal     row 1 = headers. Kind (PHONE|ASSET), Asset code, Employee (real name), Work name — the
+ *                approved file names that column "Seat (work name)" — Department, Room, Condition, Notes.
+ *                The approved file also carries Category, Name, Seat chosen by, IMEI, Serial and
+ *                Matched on: a human reads them to review the file, the import writes none of them, so
+ *                they are recognised and skipped, never reported as "ignored" (to the owner that word
+ *                reads like his own data is being dropped).
  *   Accessories  row 1 = headers. Asset code, Employee, Attach to (phone code) — the approved file also
- *                has Category, Name, Room, "For phone (from note)" and Notes.
+ *                has Category, Name, Room, "For phone (from note)" and Notes. Category, Name and "For
+ *                phone (from note)" are review aids; the note is never used to bind an accessory.
  *
  * Columns are matched BY HEADER NAME, never by position, so a sheet with the card's eight columns and the
- * approved file's thirteen both work, and a re-ordered sheet cannot silently move a value into the wrong
- * field. Unknown headers are reported, never written.
+ * owner's fourteen both work, and a re-ordered sheet cannot silently move a value into the wrong field.
+ * Each sheet is compared only against its OWN column set, so a header that belongs to the other sheet is
+ * a genuine surprise there. Anything genuinely unknown is reported once, never written.
  *
  * `preview()` validates EVERY line and answers per line — an invalid row is a row status, never a 500.
  * `applyProposal()` re-validates the same file and refuses the WHOLE file when any line has an error
@@ -68,7 +73,12 @@ const PROPOSAL_COLUMNS = [
     required: true,
     aliases: ['employee (real name)', 'employee', 'employee name', 'real name', 'full name'],
   },
-  { key: 'workName', label: 'Work name', aliases: ['work name', 'workname', 'seat', 'seat name', 'work identity', 'work identity name'] },
+  {
+    key: 'workName',
+    label: 'Work name',
+    // "Seat (work name)" is what the approved proposal calls this column; "Seat" alone is the short form.
+    aliases: ['work name', 'workname', 'seat', 'seat name', 'seat (work name)', 'work identity', 'work identity name'],
+  },
   { key: 'department', label: 'Department', aliases: ['department', 'dept', 'department team', 'team'] },
   { key: 'room', label: 'Room', aliases: ['room', 'room code'] },
   { key: 'condition', label: 'Condition', aliases: ['condition', 'handover condition', 'state'] },
@@ -90,6 +100,19 @@ const ACCESSORY_COLUMNS = [
   { key: 'attachTo', label: 'Attach to (phone code)', aliases: ['attach to (phone code)', 'attach to', 'attach to phone', 'attach to phone code', 'phone code'] },
   { key: 'notes', label: 'Notes', aliases: ['notes', 'note', 'comment', 'comments'] },
 ];
+
+/**
+ * Headers each sheet carries ON PURPOSE that this import does not read — the reviewer's own review aids.
+ * `Category` / `Name` save a human from looking the asset up, `Seat chosen by` says which rule picked the
+ * seat, `Matched on` says how the row was matched, `IMEI` / `Serial` identify the device beside its code.
+ * They are recognised and skipped: never a missing column, never an "ignored columns" entry (to a
+ * non-technical owner that reads as if his data were being dropped).
+ *
+ * The lists are per sheet and never merged. "For phone (from note)" is an Accessories header: seeing it on
+ * the Proposal sheet is a real surprise there and stays reported.
+ */
+const PROPOSAL_REVIEW_COLUMNS = ['Category', 'Name', 'Seat chosen by', 'Matched on', 'IMEI', 'Serial'];
+const ACCESSORY_REVIEW_COLUMNS = ['Category', 'Name', 'For phone (from note)'];
 
 /* ───────────────────────────── small helpers ───────────────────────────── */
 
@@ -175,13 +198,31 @@ async function openWorkbook(buffer) {
 const findSheet = (wb, name) => wb.worksheets.find((ws) => normHeader(ws.name) === name) ?? null;
 
 /**
- * Map header cells → column keys. An unknown header is reported as ignored (the approved file's Category /
- * Name / IMEI / Serial / Matched on), a repeated one is refused, and a missing required column names itself.
+ * The same header spelled twice (`Category`, `CATEGORY`) is one entry, keeping the first spelling the
+ * sheet used — one complaint per column, not one per sheet that happens to carry it.
+ */
+function uniqueHeaders(list) {
+  const seen = new Set();
+  const out = [];
+  for (const raw of list) {
+    const key = normHeader(raw);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(raw);
+  }
+  return out;
+}
+
+/**
+ * Map header cells → column keys. A review column (`reviewColumns`, this sheet's own list) is recognised
+ * and skipped; anything else the sheet has no column for is reported once as ignored, a repeated column is
+ * refused, and a missing required column names itself.
  * @returns {{ byCol: Map<number, string>, matched: string[], ignored: string[] }}
  */
-function mapHeaders(sheet, columns) {
+function mapHeaders(sheet, columns, reviewColumns = []) {
   const aliasToKey = new Map();
   for (const col of columns) for (const alias of col.aliases) aliasToKey.set(normHeader(alias), col.key);
+  const review = new Set(reviewColumns.map(normHeader));
 
   const byCol = new Map();
   const matched = [];
@@ -192,9 +233,10 @@ function mapHeaders(sheet, columns) {
   for (let i = 1; i <= headerRow.cellCount; i += 1) {
     const raw = cellText(headerRow.getCell(i));
     if (!raw) continue;
-    const key = aliasToKey.get(normHeader(raw));
+    const header = normHeader(raw);
+    const key = aliasToKey.get(header);
     if (!key) {
-      ignored.push(raw);
+      if (!review.has(header)) ignored.push(raw);
       continue;
     }
     if (seen.has(key)) {
@@ -213,13 +255,13 @@ function mapHeaders(sheet, columns) {
     const params = { columns: missing.map((c) => c.label).join(', ') };
     throw keyed.badRequest(K.importMissingColumns, params, [{ path: 'headers', message: errorText(K.importMissingColumns, params), key: K.importMissingColumns, params }]);
   }
-  return { byCol, matched, ignored };
+  return { byCol, matched, ignored: uniqueHeaders(ignored) };
 }
 
 /** Every non-empty row of a sheet as `{ line, cells }` — `line` is the sheet's row number, the number the
  *  preview and the assignment note quote ("line 2" is the first data row of a headed sheet). */
-function readRows(sheet, columns) {
-  const { byCol, matched, ignored } = mapHeaders(sheet, columns);
+function readRows(sheet, columns, reviewColumns = []) {
+  const { byCol, matched, ignored } = mapHeaders(sheet, columns, reviewColumns);
   const rows = [];
   for (let r = 2; r <= sheet.rowCount; r += 1) {
     const row = sheet.getRow(r);
@@ -724,13 +766,20 @@ async function analyze(buffer) {
     ]);
 
   const ctx = await loadContext();
-  const proposal = readRows(proposalSheet, PROPOSAL_COLUMNS);
+  const proposal = readRows(proposalSheet, PROPOSAL_COLUMNS, PROPOSAL_REVIEW_COLUMNS);
   const rows = proposal.rows.map((r) => validateProposalRow(r, ctx));
 
   const accessorySheet = findSheet(wb, ACCESSORIES_SHEET);
-  const accessorySheetRows = accessorySheet ? readRows(accessorySheet, ACCESSORY_COLUMNS) : { rows: [], matched: [], ignored: [] };
+  const accessorySheetRows = accessorySheet
+    ? readRows(accessorySheet, ACCESSORY_COLUMNS, ACCESSORY_REVIEW_COLUMNS)
+    : { rows: [], matched: [], ignored: [] };
   const accessories = accessorySheetRows.rows.map((r) => validateAccessoryRow(r, ctx));
   wireAccessories(rows, accessories, ctx);
+
+  // One list for the screen: each sheet was compared with its OWN columns, and a header both sheets lack
+  // is still one thing to tell the owner, not two. Empty when nothing genuinely unexpected is left, so the
+  // UI can hide the block entirely.
+  const ignoredColumns = uniqueHeaders([...proposal.ignored, ...accessorySheetRows.ignored]);
 
   const all = [...rows, ...accessories];
   const summary = {
@@ -750,6 +799,11 @@ async function analyze(buffer) {
       summary,
       rows,
       accessories,
+      /**
+       * Headers neither sheet's own column set knows (`Banana`): deduped across the two sheets and empty
+       * when the file only carries the approved format — the screen hides the block then.
+       */
+      ignoredColumns,
       columns: {
         proposal: { matched: proposal.matched, ignored: proposal.ignored },
         accessories: { sheet: Boolean(accessorySheet), matched: accessorySheetRows.matched, ignored: accessorySheetRows.ignored },

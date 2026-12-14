@@ -134,6 +134,24 @@ const approvedRow = ({ kind, code, category = '', name = '', employee, workName 
   [kind, code, category, name, employee, workName, department, room, condition, '', '', employee, notes];
 const accessoryRow = ({ code, employee, attachTo = '', room = 'TR1', notes = '' }) => [code, '', '', employee, room, '', attachTo, notes];
 
+/**
+ * The owner's own proposal header row, exactly as the reviewer exports it for the 156-row file: the seat
+ * column is "Seat (work name)", and Category / Name / Seat chosen by / IMEI / Serial / Matched on are the
+ * review aids the format carries on purpose.
+ */
+const OWNER_PROPOSAL_HEADERS = [
+  'Kind', 'Asset code', 'Category', 'Name', 'Employee (real name)', 'Seat (work name)', 'Seat chosen by',
+  'Department', 'Room', 'Condition', 'IMEI', 'Serial', 'Matched on', 'Notes',
+];
+const OWNER_ACCESSORY_HEADERS = ['Asset code', 'Category', 'Name', 'Employee', 'Room', 'For phone (from note)', 'Attach to (phone code)', 'Notes'];
+
+/** A row of the owner's 14-column sheet; only the columns the test needs are filled. */
+const ownerRow = ({
+  kind, code, category = '', name = '', employee, seat = '', seatChosenBy = 'room', department = 'Call Center',
+  room = 'TR1', condition = 'GOOD', imei = '', serial = '', matchedOn = '', notes = '',
+}) => [kind, code, category, name, employee, seat, seatChosenBy, department, room, condition, imei, serial, matchedOn, notes];
+const ownerAccessoryRow = ({ code, employee, attachTo = '', forPhone = '', room = 'TR1', notes = '' }) => [code, '', '', employee, room, forPhone, attachTo, notes];
+
 const preview = async (client, buffer) => client.upload('/assignments/import/preview', buffer);
 const apply = async (client, buffer) => client.upload('/assignments/import/apply', buffer);
 
@@ -245,6 +263,10 @@ before(async () => {
   fx.accAttached = await makeAsset(`${MARK}-ACC-ATTACHED`, cableCat.id);
   fx.accOrphan = await makeAsset(`${MARK}-ACC-ORPHAN`, cableCat.id);
   fx.seatHeld = await makeAsset(`${MARK}-SEAT-HELD`, laptopsCat.id);
+  // The owner's own header row ("Seat (work name)" + the review columns) reads as-is.
+  fx.ownerPhone = await makeAsset(`${MARK}-OWNER-PHONE`, phonesCat.id);
+  fx.ownerLaptop = await makeAsset(`${MARK}-OWNER-LAPTOP`, laptopsCat.id);
+  fx.ownerSim = await makeAsset(`${MARK}-OWNER-SIM`, simCat.id, { condition: 'NEW' });
 
   // The held laptop really is held: an ordinary ACTIVE generic handover for it.
   const heldFor = await prisma.employee.findFirst({ where: { fullName: 'Sofia Petrova' } });
@@ -311,8 +333,10 @@ test('preview: the approved 13-column sheet and the card 8-column sheet both rea
   assert.equal(d.rows[1].condition, 'FAIR', 'the row condition is read');
   assert.equal(d.accessories[0].attachedToPhone, fx.phone.code, 'the accessory attaches to the phone of this file');
   assert.deepEqual(d.accessories[0].warnings, []);
-  // The approved sheet's extra columns are reported as ignored, never written into a field.
-  assert.deepEqual(d.columns.proposal.ignored, ['Category', 'Name', 'IMEI', 'Serial', 'Matched on']);
+  // The approved sheet's review columns (Category, Name, IMEI, Serial, Matched on) are recognised and
+  // skipped — nothing about the owner's own format is reported as "ignored".
+  assert.deepEqual(d.columns.proposal.ignored, []);
+  assert.deepEqual(d.ignoredColumns, [], 'the approved format leaves no ignored column to report');
 
   // The card's 8-column layout reads the same way (headers are matched by name, not by position).
   const card = await workbook({
@@ -327,6 +351,75 @@ test('preview: the approved 13-column sheet and the card 8-column sheet both rea
   // Preview writes NOTHING: no assignment names the fixture assets yet.
   const count = await prisma.assignment.count({ where: { assetId: { in: [fx.phone.id, fx.laptop.id, fx.fallback.id] } } });
   assert.equal(count, 0, 'a preview never creates an assignment');
+});
+
+/* ─────────────────── 1b. the owner's own header row is not "ignored columns" ─────────────────── */
+
+test('preview: the owner\'s exact header row is accepted as-is — "Seat (work name)" is read, the review columns are not ignored', async () => {
+  const wb = await workbook({
+    headers: OWNER_PROPOSAL_HEADERS,
+    proposal: [
+      ownerRow({
+        kind: 'PHONE', code: fx.ownerPhone.code, category: 'Phones', name: 'Samsung', employee: employee.fullName,
+        seat: `Seat ${RUN}`, seatChosenBy: 'device name in the note', imei: '356789012345678', serial: 'SN-1', matchedOn: employee.fullName,
+      }),
+      ownerRow({
+        kind: 'ASSET', code: fx.ownerLaptop.code, category: 'Laptops', name: 'Lenovo', employee: employee.fullName,
+        seat: `Seat ${RUN}`, seatChosenBy: 'room', serial: 'SN-2', matchedOn: employee.fullName,
+      }),
+    ],
+    accessoryHeaders: OWNER_ACCESSORY_HEADERS,
+    accessories: [ownerAccessoryRow({ code: fx.ownerSim.code, employee: employee.fullName, attachTo: fx.ownerPhone.code, forPhone: 'from the note' })],
+  });
+
+  const r = await preview(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const d = r.body.data;
+  assert.deepEqual(
+    d.summary,
+    { total: 3, ready: 3, warning: 0, error: 0, phone: 1, asset: 1, accessories: 1, attached: 1 },
+    'every line of the owner\'s file is read with zero errors',
+  );
+  assert.equal(d.rows[0].workName, `Seat ${RUN}`, '"Seat (work name)" is the Work name — the phone row keeps its seat');
+  assert.equal(d.rows[1].workName, `Seat ${RUN}`, 'an ASSET row reads the same column');
+  assert.equal(d.rows[0].status, 'ready', 'the review columns are not errors either');
+
+  // The whole point of the card: the owner's own format leaves nothing to report as "ignored".
+  assert.deepEqual(d.ignoredColumns, [], 'the owner\'s header set yields ignoredColumns: []');
+  assert.deepEqual(d.columns.proposal.ignored, []);
+  assert.deepEqual(d.columns.accessories.ignored, []);
+  // Each sheet is compared with its OWN columns: the Accessories-only header is never held against Proposal.
+  assert.ok(!d.columns.proposal.ignored.includes('For phone (from note)'), 'an Accessories header is not a Proposal complaint');
+  assert.deepEqual(d.columns.accessories.matched, ['Asset code', 'Employee', 'Room', 'Attach to (phone code)', 'Notes']);
+
+  // "Seat" alone is the short form of the same column.
+  const short = await workbook({
+    headers: ['Kind', 'Asset code', 'Employee (real name)', 'Seat', 'Department', 'Room', 'Condition', 'Notes'],
+    proposal: [['PHONE', fx.ownerPhone.code, employee.fullName, `Seat ${RUN}`, 'Call Center', 'TR1', 'GOOD', '']],
+  });
+  const r2 = await preview(admin, short);
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  assert.equal(r2.body.data.rows[0].workName, `Seat ${RUN}`, '"Seat" is accepted as the Work name too');
+});
+
+test('preview: a header neither sheet knows ("Banana") is reported once, even when both sheets carry it', async () => {
+  const wb = await workbook({
+    headers: [...OWNER_PROPOSAL_HEADERS, 'Banana'],
+    proposal: [
+      [...ownerRow({ kind: 'ASSET', code: fx.ownerLaptop.code, employee: employee.fullName, seat: `Seat ${RUN}` }), 'yellow'],
+    ],
+    accessoryHeaders: [...OWNER_ACCESSORY_HEADERS, 'Banana'],
+    accessories: [ownerAccessoryRow({ code: fx.ownerSim.code, employee: employee.fullName, attachTo: fx.ownerPhone.code })].map((row) => [...row, 'yellow']),
+  });
+
+  const r = await preview(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const d = r.body.data;
+  assert.deepEqual(d.ignoredColumns, ['Banana'], 'one unknown header is one complaint for the whole file');
+  assert.deepEqual(d.columns.proposal.ignored, ['Banana'], 'the Proposal sheet reports it');
+  assert.deepEqual(d.columns.accessories.ignored, ['Banana'], 'the Accessories sheet reports it too');
+  assert.equal(d.summary.error, 0, 'an unknown header never blocks the file');
+  assert.equal(d.summary.total, 2, 'both lines are still read');
 });
 
 test('preview: "employee not found by real name, then by work name" — the work name is the second pass', async () => {
@@ -633,6 +726,37 @@ test('apply: one accessory rides with the phone, the orphan becomes its own ASSE
   const attachedDetail = await admin.req('GET', `/assignments/${phoneDraft.assignmentId}`);
   const attachedCodes = (attachedDetail.body.data.items ?? []).map((i) => i.asset.code).sort();
   assert.deepEqual(attachedCodes, [fx.accAttached.code, fx.accPhone.code].sort(), 'the attached accessory is an item, not a handover');
+});
+
+test('apply: the owner\'s exact header row is accepted and the phone draft lands under the seat it names', async () => {
+  const seatName = `${MARK} OWNER SEAT`;
+  const wb = await workbook({
+    headers: OWNER_PROPOSAL_HEADERS,
+    proposal: [
+      ownerRow({
+        kind: 'PHONE', code: fx.ownerPhone.code, category: 'Phones', name: 'Samsung', employee: employee.fullName,
+        seat: seatName, seatChosenBy: 'device name in the note', imei: '356789012345678', serial: 'SN-1', matchedOn: employee.fullName,
+      }),
+    ],
+    accessoryHeaders: OWNER_ACCESSORY_HEADERS,
+    accessories: [ownerAccessoryRow({ code: fx.ownerSim.code, employee: employee.fullName, attachTo: fx.ownerPhone.code, forPhone: 'from the note' })],
+  });
+
+  const r = await apply(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [draft] = r.body.data.drafts;
+  assert.equal(draft.kind, 'PHONE');
+  assert.equal(draft.assetCode, fx.ownerPhone.code);
+  assert.equal(draft.items, 2, 'PRIMARY + the accessory the file attaches to it');
+
+  // The seat the owner's sheet names is the seat the draft carries — not a missing one.
+  assert.equal(draft.workIdentity, seatName, '"Seat (work name)" reaches the draft');
+  const seat = await prisma.workIdentity.findFirst({ where: { name: seatName } });
+  assert.ok(seat, 'the import created that seat');
+  assert.equal(draft.workIdentityId, seat.id);
+  const assignment = await prisma.assignment.findUnique({ where: { id: draft.assignmentId }, select: { workIdentityId: true, status: true } });
+  assert.equal(assignment.status, 'DRAFT');
+  assert.equal(assignment.workIdentityId, seat.id, 'the stored handover is recorded under that seat');
 });
 
 test('apply: re-running the same file while its drafts still exist refuses with "already in a draft"', async () => {

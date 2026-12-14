@@ -1146,6 +1146,11 @@ export interface HandoverImportPreview {
   summary: HandoverImportSummary
   rows: HandoverImportRow[]
   accessories: HandoverImportRow[]
+  /**
+   * Headers neither sheet's own column set knows, deduped across the two sheets. Empty for the approved
+   * proposal format (its review columns are recognised, not "ignored") — the screen hides the block then.
+   */
+  ignoredColumns: string[]
   columns: {
     proposal: HandoverImportColumnReport
     accessories: HandoverImportColumnReport & { sheet: boolean }

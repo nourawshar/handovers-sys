@@ -1342,9 +1342,7 @@ function HandoverImportSection() {
   const plannedPhones = preview?.summary.phone ?? 0
   const plannedAssets = Math.max(plannedCount - plannedPhones, 0)
   const blocked = errorRows > 0
-  const ignoredColumns = preview
-    ? [...preview.columns.proposal.ignored, ...preview.columns.accessories.ignored]
-    : []
+  const ignoredColumns = preview ? preview.ignoredColumns : []
 
   const reset = () => chooseFile(null)
 
