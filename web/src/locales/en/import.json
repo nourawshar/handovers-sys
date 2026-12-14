@@ -8,6 +8,7 @@
   "tabs": {
     "assets": "Assets",
     "employees": "Employees",
+    "accounts": "Accounts",
     "handovers": "Handovers"
   },
   "columns": {
@@ -27,6 +28,16 @@
       "phoneContact": "Phone",
       "internalEmail": "Internal email",
       "status": "Status",
+      "notes": "Notes"
+    },
+    "accounts": {
+      "kind": "Kind",
+      "identifier": "Identifier",
+      "email": "Email",
+      "password": "Password",
+      "subcategory": "Subcategory",
+      "isWhatsAppBackup": "WhatsApp backup",
+      "isActive": "Active",
       "notes": "Notes"
     }
   },
@@ -62,7 +73,18 @@
       "status": "Status — ACTIVE, ON_LEAVE or LEFT (INACTIVE is read as LEFT).",
       "notes": "Notes — free text."
     },
+    "accountColumns": {
+      "kind": "Kind — GMAIL, WHATSAPP, BITRIX or OTHER (required). Together with the identifier it is what matches an existing account.",
+      "identifier": "Identifier — the login: the e-mail address for GMAIL and BITRIX, the phone number for WHATSAPP (required).",
+      "email": "Email — optional. A GMAIL row defaults to its identifier, which must then be a valid address.",
+      "password": "Password — required for a new account. It is encrypted before it is stored and never shown again; leave the cell empty on an account that already exists to keep the stored password.",
+      "subcategory": "Subcategory — free text, at most 100 characters (a clinic, a department).",
+      "isWhatsAppBackup": "WhatsApp backup — yes or no. Only a GMAIL account can back WhatsApp up; marking another kind is an error.",
+      "isActive": "Active — yes or no (default yes). A no keeps the login in the list but inactive.",
+      "notes": "Notes — free text."
+    },
     "readmeHint": "The readme sheet in the file repeats this: every row is created or updated by code, serial number or IMEI, an empty cell never blanks a stored value, and nothing is ever deleted. A column the importer does not recognise is named in the preview instead of being dropped.",
+    "readmeHintAccounts": "The readme sheet in the file repeats this: a row is created or updated by its Kind and Identifier, an empty cell never blanks a stored value, a password is encrypted before it is stored, and nothing is ever deleted. A column the importer does not recognise is named in the preview instead of being dropped.",
     "customFieldsTitle": "Custom columns of {{category}}",
     "noCustomFields": "This category has no custom fields."
   },
@@ -121,7 +143,8 @@
       "code": "code",
       "serialNumber": "serial number",
       "imei": "IMEI",
-      "name": "name and room"
+      "name": "name and room",
+      "kind+identifier": "kind and identifier"
     },
     "noKey": "no serial or IMEI",
     "rowsRead_one": "{{count}} row read",
@@ -150,6 +173,33 @@
     "applyFailed": "The import did not run.",
     "willUpdate": "{{count}} updates",
     "willCreate": "{{count}} new"
+  },
+  "accounts": {
+    "columns": {
+      "status": "Status",
+      "message": "Message"
+    },
+    "changes": "Will change: {{fields}}",
+    "separator": ", ",
+    "confirmQuestion": "?",
+    "confirmCreate_one": "Create {{count}} account",
+    "confirmCreate_other": "Create {{count}} accounts",
+    "confirmUpdate_one": "Update {{count}} account",
+    "confirmUpdate_other": "Update {{count}} accounts",
+    "confirmTitle": "Import these accounts?",
+    "confirmNote": "One transaction: if any row fails to write, nothing at all is stored. A password is encrypted on the way in and never shown again, an empty password cell keeps the stored one, and nothing is ever deleted.",
+    "importing": "Writing the accounts…",
+    "willSkip_one": "{{count}} skipped row",
+    "willSkip_other": "{{count}} skipped rows",
+    "apply_one": "Import {{count}} account",
+    "apply_other": "Import {{count}} accounts",
+    "applyBlocked_one": "Fix {{count}} row before importing.",
+    "applyBlocked_other": "Fix {{count}} rows before importing.",
+    "applyHint": "Read every row above first — nothing has been written yet.",
+    "nothingToImport": "No row can be imported: every row already matches a stored account.",
+    "resultSkipped": "skipped",
+    "resultHint": "The WhatsApp-backup badge on the accounts list shows the account this sheet flagged. Passwords are stored encrypted and are never shown on screen.",
+    "skippedTitle": "Rows skipped"
   },
   "handovers": {
     "title": "Import handovers from the proposal",
@@ -274,6 +324,7 @@
     "again": "Import another file",
     "viewList": "Open the {{type}} list",
     "assets": "assets",
-    "employees": "employees"
+    "employees": "employees",
+    "accounts": "accounts"
   }
 }

@@ -8,6 +8,7 @@
   "tabs": {
     "assets": "Demirbaşlar",
     "employees": "Çalışanlar",
+    "accounts": "Hesaplar",
     "handovers": "Teslimler"
   },
   "columns": {
@@ -27,6 +28,16 @@
       "phoneContact": "Telefon",
       "internalEmail": "Kurum içi e-posta",
       "status": "Durum",
+      "notes": "Notlar"
+    },
+    "accounts": {
+      "kind": "Tür",
+      "identifier": "Tanımlayıcı",
+      "email": "E-posta",
+      "password": "Şifre",
+      "subcategory": "Alt kategori",
+      "isWhatsAppBackup": "WhatsApp yedeği",
+      "isActive": "Aktif",
       "notes": "Notlar"
     }
   },
@@ -63,6 +74,17 @@
       "notes": "Notlar — serbest metin."
     },
     "readmeHint": "Dosyadaki readme sayfası bunları tekrarlar: her satır kod, seri numarası veya IMEI ile oluşturulur ya da güncellenir, boş bir hücre var olan değeri asla silmez ve hiçbir şey silinmez. Tanınmayan bir sütun sessizce atılmaz, önizlemede adıyla gösterilir.",
+    "accountColumns": {
+      "kind": "Tür — GMAIL, WHATSAPP, BITRIX veya OTHER (zorunlu). Tanımlayıcı ile birlikte var olan bir hesapla eşleşmeyi belirler.",
+      "identifier": "Tanımlayıcı — giriş bilgisi: GMAIL ve BITRIX için e-posta adresi, WHATSAPP için telefon numarası (zorunlu).",
+      "email": "E-posta — isteğe bağlı. GMAIL satırında boş bırakılırsa tanımlayıcı kullanılır; o zaman tanımlayıcı geçerli bir adres olmalıdır.",
+      "password": "Şifre — yeni bir hesap için zorunlu. Kaydedilmeden önce şifrelenir ve bir daha gösterilmez; var olan bir hesapta hücreyi boş bırakırsanız kayıtlı şifre korunur.",
+      "subcategory": "Alt kategori — serbest metin, en fazla 100 karakter (klinik, departman).",
+      "isWhatsAppBackup": "WhatsApp yedeği — evet veya hayır. Yalnızca GMAIL hesabı WhatsApp yedeği olabilir; başka bir türde evet yazmak hatadır.",
+      "isActive": "Aktif — evet veya hayır (varsayılan evet). Hayır, girişi listede pasif olarak tutar.",
+      "notes": "Notlar — serbest metin."
+    },
+    "readmeHintAccounts": "Dosyadaki readme sayfası bunları tekrarlar: bir satır Tür ve Tanımlayıcı ile oluşturulur ya da güncellenir, boş bir hücre var olan değeri asla silmez, şifre kaydedilmeden önce şifrelenir ve hiçbir şey silinmez. Tanınmayan bir sütun sessizce atılmaz, önizlemede adıyla gösterilir.",
     "customFieldsTitle": "{{category}} kategorisinin özel sütunları",
     "noCustomFields": "Bu kategorinin özel alanı yok."
   },
@@ -121,7 +143,8 @@
       "code": "kod",
       "serialNumber": "seri no",
       "imei": "IMEI",
-      "name": "ad ve oda"
+      "name": "ad ve oda",
+      "kind+identifier": "tür ve tanımlayıcı"
     },
     "noKey": "seri no veya IMEI yok",
     "rowsRead_one": "{{count}} satır okundu",
@@ -150,6 +173,33 @@
     "applyFailed": "İçe aktarma çalıştırılamadı.",
     "willUpdate": "{{count}} güncelleme",
     "willCreate": "{{count}} yeni"
+  },
+  "accounts": {
+    "columns": {
+      "status": "Durum",
+      "message": "Açıklama"
+    },
+    "changes": "Değişecek: {{fields}}",
+    "separator": ", ",
+    "confirmQuestion": "?",
+    "confirmCreate_one": "{{count}} hesap oluştur",
+    "confirmCreate_other": "{{count}} hesap oluştur",
+    "confirmUpdate_one": "{{count}} hesap güncelle",
+    "confirmUpdate_other": "{{count}} hesap güncelle",
+    "confirmTitle": "Bu hesaplar içe aktarılsın mı?",
+    "confirmNote": "Tek işlem: satırlardan biri yazılamazsa hiçbir şey kaydedilmez. Şifre içeri alınırken şifrelenir ve bir daha gösterilmez, boş şifre hücresi kayıtlı şifreyi korur ve hiçbir kayıt silinmez.",
+    "importing": "Hesaplar yazılıyor…",
+    "willSkip_one": "{{count}} atlanan satır",
+    "willSkip_other": "{{count}} atlanan satır",
+    "apply_one": "{{count}} hesabı içe aktar",
+    "apply_other": "{{count}} hesabı içe aktar",
+    "applyBlocked_one": "İçe aktarmadan önce {{count}} satırı düzeltin.",
+    "applyBlocked_other": "İçe aktarmadan önce {{count}} satırı düzeltin.",
+    "applyHint": "Önce yukarıdaki her satırı okuyun — henüz hiçbir şey yazılmadı.",
+    "nothingToImport": "İçe aktarılabilecek satır yok: her satır var olan bir hesapla eşleşiyor.",
+    "resultSkipped": "atlandı",
+    "resultHint": "Hesaplar listesindeki WhatsApp yedeği rozeti bu dosyanın işaretlediği hesabı gösterir. Şifreler şifrelenmiş saklanır ve ekranda hiçbir zaman gösterilmez.",
+    "skippedTitle": "Atlanan satırlar"
   },
   "handovers": {
     "title": "Öneriden teslim içe aktar",
@@ -274,6 +324,7 @@
     "again": "Başka bir dosya aktar",
     "viewList": "{{type}} listesini aç",
     "assets": "demirbaşlar",
-    "employees": "çalışanlar"
+    "employees": "çalışanlar",
+    "accounts": "hesaplar"
   }
 }

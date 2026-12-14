@@ -11,7 +11,7 @@ import {
 } from '@/api/hooks'
 import type {
   CategoryField, HandoverImportApplyResult, HandoverImportIssue, HandoverImportPreview, HandoverImportRow, HandoverImportStatus,
-  ImportApplyResult, ImportPreview, ImportPreviewRow, ImportPreviewSummary, ImportRowAction, ImportRowError,
+  ImportApplyResult, ImportMatchedAccount, ImportPreview, ImportPreviewRow, ImportPreviewSummary, ImportRowAction, ImportRowError,
   ImportType, ImportUnknownColumn,
 } from '@/api/types'
 import { ApiError, errorText, fieldErrorText } from '@/api/client'
@@ -53,16 +53,20 @@ type ImportTab = ImportType | 'handovers'
 const BASE_COLUMN_KEYS: Record<ImportType, readonly string[]> = {
   assets: ['name', 'serialNumber', 'imei', 'condition', 'quantity', 'room', 'notes'],
   employees: ['fullName', 'department', 'room', 'phoneContact', 'internalEmail', 'status', 'notes'],
+  // The accounts template's own header row, in the sheet's order. `password` is listed because the COLUMN is part of
+  // the template the owner fills — its value is never read back, and no preview cell ever shows it.
+  accounts: ['kind', 'identifier', 'email', 'password', 'subcategory', 'isWhatsAppBackup', 'isActive', 'notes'],
 }
 
 /** Where the long "what this column means" sentences live. */
 const TEMPLATE_TEXT_NS: Record<ImportType, string> = {
   assets: 'template.assetColumns',
   employees: 'template.employeeColumns',
+  accounts: 'template.accountColumns',
 }
 
 /**
- * Header text → internal column key, mirroring `ASSET_COLUMNS`/`EMPLOYEE_COLUMNS` in
+ * Header text → internal column key, mirroring `ASSET_COLUMNS`/`EMPLOYEE_COLUMNS`/`ACCOUNT_COLUMNS` in
  * `server/src/services/import.service.js`. A row error names its column by the header TEXT of the sheet
  * (which can be written in any of the three languages), so the preview table needs the same aliases to
  * paint the right cell red. An unrecognised name falls into the "other errors" cell — never dropped.
@@ -86,6 +90,25 @@ const HEADER_ALIASES: Record<ImportType, Record<string, readonly string[]>> = {
     internalEmail: ['internalEmail', 'Internal email', 'Kurum içi e-posta', 'البريد الإلكتروني الداخلي'],
     status: ['status', 'Status', 'Durum', 'الحالة'],
     notes: ['notes', 'Notes', 'Notlar', 'ملاحظات'],
+  },
+  accounts: {
+    kind: ['kind', 'Kind', 'Tür', 'النوع', 'Type', 'Account kind', 'Account type', 'Tip', 'Hesap türü', 'Hesap tipi', 'نوع الحساب'],
+    identifier: [
+      'identifier', 'Identifier', 'Tanımlayıcı', 'المعرّف', 'Login', 'Username', 'User name', 'Account', 'Address', 'Number',
+      'Hesap', 'Kullanıcı adı', 'Kullanici adi', 'Giriş', 'Giris', 'اسم المستخدم', 'الحساب',
+    ],
+    email: ['email', 'Email', 'E-posta', 'البريد الإلكتروني', 'E-mail', 'Mail', 'Eposta', 'E-posta adresi', 'البريد', 'البريد الالكتروني'],
+    password: ['password', 'Password', 'Şifre', 'كلمة المرور', 'Pass', 'Parola', 'Sifre', 'كلمة السر', 'الرمز السري'],
+    subcategory: ['subcategory', 'Subcategory', 'Alt kategori', 'الفئة الفرعية', 'Sub category', 'Sub-category', 'Alt tür', 'Alt tur'],
+    isWhatsAppBackup: [
+      'whatsappBackup', 'WhatsApp backup', 'WhatsApp yedeği', 'نسخة واتساب احتياطية', 'WhatsApp backup account',
+      'Whatsapp yedek', 'WhatsApp yedek hesabı', 'WhatsApp yedegi', 'WhatsApp', 'نسخة احتياطية واتساب', 'واتساب احتياطي',
+    ],
+    isActive: ['active', 'Active', 'Aktif', 'نشط', 'Is active', 'Etkin', 'Aktif mi', 'فعال'],
+    notes: [
+      'notes', 'Notes', 'Notlar', 'ملاحظات', 'Note', 'Not', 'Notu', 'Remark', 'Remarks', 'Comment', 'Comments',
+      'Açıklama', 'Aciklama', 'ملاحظة', 'تعليق',
+    ],
   },
 }
 
@@ -274,8 +297,12 @@ function Switch({
   )
 }
 
-/** The "12 rows read · 12 new · 3 updated · 1 error" line above the table. */
-function CountsLine({ summary }: { summary: ImportPreviewSummary }) {
+/**
+ * The "12 rows read · 12 new · 3 updated · 1 error" line above the table. `skipKey` exists because the accounts
+ * sheet skips for two reasons (a repeat inside the file, or a row that changes nothing), so "duplicate rows"
+ * would be the wrong word there.
+ */
+function CountsLine({ summary, skipKey = 'preview.willSkip' }: { summary: ImportPreviewSummary; skipKey?: string }) {
   const { t } = useTranslation(['import'])
   const parts: { text: string; tone: string }[] = [
     { text: t('preview.rowsRead', { count: summary.rows }), tone: 'text-slate-600 dark:text-slate-300' },
@@ -284,7 +311,7 @@ function CountsLine({ summary }: { summary: ImportPreviewSummary }) {
   // Only worth a chip when there is something to update: "142 new · updates" reads as a broken label.
   if (summary.willUpdate > 0) parts.push({ text: t('preview.willUpdate', { count: summary.willUpdate }), tone: 'text-sky-700 dark:text-sky-300' })
   if (summary.willRestore > 0) parts.push({ text: t('preview.willRestore', { count: summary.willRestore }), tone: 'text-violet-700 dark:text-violet-300' })
-  if (summary.skipped > 0) parts.push({ text: t('preview.willSkip', { count: summary.skipped }), tone: 'text-amber-700 dark:text-amber-300' })
+  if (summary.skipped > 0) parts.push({ text: t(skipKey, { count: summary.skipped }), tone: 'text-amber-700 dark:text-amber-300' })
   // Phase 24 §4: rows nothing can be matched by — the owner must see this BEFORE importing, because a second
   // import of the same sheet creates them again. Amber, never red: the row is still imported.
   const withoutKey = summary.withoutKey ?? 0
@@ -1201,6 +1228,528 @@ function ImportSection({ type }: { type: ImportType }) {
   )
 }
 
+/* ───────────────────── Phase 27 FE-27: the accounts sheet (Gmail / WhatsApp / Bitrix credentials) ───────────────────── */
+
+/**
+ * The columns the accounts preview shows, in the sheet's order. The workbook's Password column is deliberately NOT
+ * one of them: the API never returns a password — not in `values`, not in the matched account, not in an update plan
+ * (which names the field `password` and nothing else) — so a cell for it could only ever be blank, i.e. a column that
+ * lies. The apply encrypts each password with `utils/crypto` on the way in.
+ */
+const ACCOUNT_PREVIEW_COLUMNS = ['kind', 'identifier', 'email', 'subcategory', 'isWhatsAppBackup', 'isActive'] as const
+
+/** The `fields` names an update row reports → the label its "will change" line names them by. */
+const ACCOUNT_FIELD_LABEL: Record<string, string> = {
+  email: 'columns.accounts.email',
+  subcategory: 'columns.accounts.subcategory',
+  isWhatsAppBackup: 'columns.accounts.isWhatsAppBackup',
+  isActive: 'columns.accounts.isActive',
+  notes: 'columns.accounts.notes',
+  // A field NAME only: the value never leaves the server, so the row says "password changes" and nothing more.
+  password: 'columns.accounts.password',
+}
+
+/**
+ * Settings → Import from Excel → Accounts (Phase 27).
+ *
+ * The third record sheet: Gmail / WhatsApp / Bitrix logins. Same shape as the employees sheet (template → dropzone →
+ * "Check the file" → preview → apply), with three differences the endpoint forces:
+ *  - the sheet is an UPSERT on the account's own unique key (Kind + Identifier), so a row is a create, an update or a
+ *    "nothing to change" skip — there are no switches, and the password cell is never echoed back;
+ *  - an error row BLOCKS the whole apply (`Fix 2 rows before importing`), because a half-written credentials sheet is
+ *    the one thing an owner cannot repair from the screen;
+ *  - the confirm step names the counts in the locale's own words ("Create 12 accounts, update 3?") before a single row
+ *    is written, and the result links to /accounts, where the WhatsApp-backup badge shows the flag the sheet set.
+ */
+function AccountsImportSection() {
+  const { t, i18n } = useTranslation(['import', 'accounts', 'common'])
+  const templateDownload = useImportTemplateDownload()
+  const previewMutation = useImportPreview()
+  const applyMutation = useImportApply()
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<ImportPreview | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [applied, setApplied] = useState<{ result: ImportApplyResult; name: string; at: string } | null>(null)
+  const [templateFile, setTemplateFile] = useState<{ filename: string; size: number } | null>(null)
+  const [templateError, setTemplateError] = useState<string | null>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  /** The template's header row and its readme sheet follow the UI language, like the other two sheets. */
+  const lang = (i18n.language || 'en').slice(0, 2)
+  const busyDownload = templateDownload.isPending
+  const busyPreview = previewMutation.isPending
+  const busyApply = applyMutation.isPending
+
+  const describe = (err: unknown, fallback: string): string => describeApiError(err, t, fallback)
+
+  const downloadTemplate = async () => {
+    setTemplateError(null)
+    try {
+      const downloaded = await templateDownload.mutateAsync({ type: 'accounts', lang })
+      setTemplateFile({ filename: downloaded.filename, size: downloaded.size })
+    } catch (err) {
+      setTemplateFile(null)
+      setTemplateError(describe(err, t('template.failed')))
+    }
+  }
+
+  /** A new file invalidates everything on screen: the old plan, the old result and the confirm step. */
+  const chooseFile = (picked: File | null) => {
+    setFile(picked)
+    setFileError(null)
+    setError(null)
+    setPreview(null)
+    setApplied(null)
+    setConfirming(false)
+    if (fileInput.current) fileInput.current.value = ''
+  }
+
+  const runPreview = async () => {
+    setError(null)
+    setFileError(null)
+    if (!file) { setFileError(t('upload.errorNoFile')); return }
+    try {
+      const next = await previewMutation.mutateAsync({ file, type: 'accounts' })
+      setPreview(next)
+      setApplied(null)
+      setConfirming(false)
+    } catch (err) {
+      // The file stays chosen: the owner fixes the sheet and presses "Check the file" again.
+      setPreview(null)
+      setError(describe(err, t('preview.failed')))
+    }
+  }
+
+  const runApply = async () => {
+    if (!file) return
+    setError(null)
+    try {
+      const result = await applyMutation.mutateAsync({ file, type: 'accounts' })
+      setApplied({ result, name: file.name, at: new Date().toISOString() })
+      setPreview(null)
+      setConfirming(false)
+    } catch (err) {
+      // Keep file + preview on screen so the owner can retry without picking the file again.
+      setConfirming(false)
+      setError(describe(err, t('preview.applyFailed')))
+    }
+  }
+
+  const reset = () => chooseFile(null)
+
+  const errorRows = preview?.summary.errors ?? 0
+  const willCreate = preview?.summary.willCreate ?? 0
+  const willUpdate = preview?.summary.willUpdate ?? 0
+  const willWrite = willCreate + willUpdate
+  /** The server refuses to write a sheet with an invalid cell as a whole — so the button does too, and says why. */
+  const blocked = errorRows > 0
+
+  /** "Create 12 accounts, update 3?" — each half only when it applies, joined and questioned in the locale's words. */
+  const confirmSentence = [
+    willCreate > 0 ? t('accounts.confirmCreate', { count: willCreate }) : '',
+    willUpdate > 0 ? t('accounts.confirmUpdate', { count: willUpdate }) : '',
+  ].filter(Boolean).join(t('accounts.separator')) + t('accounts.confirmQuestion')
+
+  /** Gmail / WhatsApp / Bitrix / Other — the same labels the accounts list uses. */
+  const kindLabel = (kind: unknown): string =>
+    typeof kind === 'string' && kind ? t(`accounts:kindLabel.${kind}`, { defaultValue: kind }) : t('preview.empty')
+
+  const yesNo = (value: unknown): string =>
+    value === true ? t('common:yes') : value === false ? t('common:no') : t('preview.empty')
+
+  /** Which cells of each row carry an error — the header text the server quotes, mapped onto the visible columns. */
+  const errorCells = useMemo(() => {
+    const out = new Map<number, Set<string>>()
+    for (const row of preview?.rows ?? []) {
+      const keys = new Set<string>()
+      for (const rowError of row.errors) {
+        const key = columnKeyFor('accounts', rowError.column, [])
+        if (key) keys.add(key)
+      }
+      out.set(row.row, keys)
+    }
+    return out
+  }, [preview?.rows])
+
+  /**
+   * What a cell of an update row will hold afterwards: the sheet's value for a cell the row changes, the STORED
+   * value for one it leaves alone. The server's `values` fills an omitted yes/no cell with its default, so reading
+   * it raw would show "WhatsApp backup: No" on an account that stays flagged — exactly the flag that matters here.
+   */
+  const accountValue = (account: ImportMatchedAccount, key: string): unknown => {
+    switch (key) {
+      case 'kind': return account.kind
+      case 'identifier': return account.identifier
+      case 'email': return account.email
+      case 'subcategory': return account.subcategory
+      case 'isWhatsAppBackup': return account.isWhatsAppBackup
+      case 'isActive': return account.isActive
+      default: return undefined
+    }
+  }
+
+  const cellText = (row: ImportPreviewRow, key: string): string => {
+    const changes = row.action === 'update' && row.fields ? new Set(row.fields) : null
+    const value = row.account && changes && !changes.has(key) ? accountValue(row.account, key) : row.values[key]
+    if (key === 'kind') return kindLabel(value)
+    if (key === 'isWhatsAppBackup') return yesNo(value)
+    if (key === 'isActive') return yesNo(value)
+    return value === null || value === undefined || value === '' ? t('preview.empty') : String(value)
+  }
+
+  /** The Message cell: every error, then the skip reason, then the cells an update would change. */
+  const rowMessages = (row: ImportPreviewRow): { tone: string; text: string }[] => {
+    const out = row.errors.map((rowError) => ({
+      tone: 'font-medium text-red-700 dark:text-red-300',
+      text: rowError.column ? `${rowError.column}: ${errorText(rowError, t)}` : errorText(rowError, t),
+    }))
+    if (row.action === 'skipped' && row.reason) {
+      out.push({ tone: 'text-amber-700 dark:text-amber-300', text: row.reason })
+    }
+    if (row.action === 'update' && row.fields?.length) {
+      const names = row.fields.map((field) => t(ACCOUNT_FIELD_LABEL[field] ?? 'preview.otherErrors', { defaultValue: field }))
+      out.push({
+        tone: 'text-sky-700 dark:text-sky-300',
+        text: t('accounts.changes', { fields: names.join(t('accounts.separator')) }),
+      })
+    }
+    return out
+  }
+
+  const resultStats = applied
+    ? ([
+      { key: 'result.created', value: applied.result.created, tone: 'text-emerald-700 dark:text-emerald-300' },
+      { key: 'result.updated', value: applied.result.updated, tone: 'text-sky-700 dark:text-sky-300' },
+      { key: 'accounts.resultSkipped', value: applied.result.skipped.length, tone: 'text-amber-700 dark:text-amber-300' },
+      { key: 'result.errors', value: applied.result.errors.length, tone: 'text-red-700 dark:text-red-300' },
+    ] as { key: string; value: number; tone: string }[])
+    : []
+
+  return (
+    <>
+      {/* ── 1. Template ─────────────────────────────────────────────────── */}
+      <section className="card">
+        <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+            <Download className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-slate-900">{t('template.title')}</h2>
+            <p className="mt-0.5 text-sm text-slate-500">{t('template.subtitle')}</p>
+          </div>
+        </header>
+
+        <div className="space-y-4 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={downloadTemplate} loading={busyDownload} disabled={busyDownload || busyPreview || busyApply}>
+              <Download className="h-4 w-4" /> {t('template.download')}
+            </Button>
+            {busyDownload && (
+              <span className="flex items-center gap-2 text-xs text-slate-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('template.downloading')}
+              </span>
+            )}
+            {!busyDownload && templateFile && (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {t('template.downloaded', { name: templateFile.filename, size: fmtBytes(templateFile.size) })}
+              </span>
+            )}
+          </div>
+
+          {templateError && (
+            <p className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {templateError}
+            </p>
+          )}
+
+          <div className="rounded-lg border border-slate-200 p-3">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('template.columnsTitle')}</p>
+            <ul className="list-disc space-y-1 ps-5 text-sm text-slate-600">
+              {BASE_COLUMN_KEYS.accounts.map((key) => (
+                <li key={key}>{t(`${TEMPLATE_TEXT_NS.accounts}.${key}`)}</li>
+              ))}
+            </ul>
+
+            <p className="mt-3 flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {t('template.readmeHintAccounts')}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* ── 2. The result, or the upload + preview of the file ───────────── */}
+      {applied ? (
+        <section className="card">
+          <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-slate-900">{t('result.title')}</h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                {t('result.subtitle', { name: applied.name, date: fmtDate(applied.at, true) })}
+              </p>
+            </div>
+          </header>
+
+          <div className="space-y-4 px-5 py-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {resultStats.map((stat) => (
+                <div key={stat.key} className="rounded-lg border border-slate-200 px-3 py-2">
+                  <p className={cn('text-lg font-semibold', stat.tone)} dir="ltr">{fmtNum(stat.value)}</p>
+                  <p className="text-xs text-slate-500">{t(stat.key)}</p>
+                </div>
+              ))}
+            </div>
+
+            {applied.result.errors.length === 0 && applied.result.skipped.length === 0 ? (
+              <p className="flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300">
+                <CheckCircle2 className="h-4 w-4" /> {t('result.allGood')}
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {applied.result.errors.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('result.errorsTitle')}</p>
+                    <TableWrap>
+                      <thead className="bg-slate-50">
+                        <tr>
+                          <th className="th">{t('preview.row')}</th>
+                          <th className="th">{t('result.column')}</th>
+                          <th className="th">{t('result.message')}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 bg-white">
+                        {applied.result.errors.map((rowError) => (
+                          <tr key={rowError.row}>
+                            <td className="td text-xs font-semibold text-slate-500" dir="ltr">{fmtNum(rowError.row)}</td>
+                            <td className="td text-sm text-slate-800">
+                              {rowError.errors.map((rowErrorEntry, i) => <div key={`${rowErrorEntry.column}:${i}`} dir="auto">{rowErrorEntry.column}</div>)}
+                            </td>
+                            <td className="td text-xs text-red-700 dark:text-red-300">
+                              {rowError.errors.map((rowErrorEntry, i) => (
+                                <div key={`${rowErrorEntry.column}:${rowErrorEntry.message}:${i}`}>{errorText(rowErrorEntry, t)}</div>
+                              ))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </TableWrap>
+                  </div>
+                )}
+
+                {applied.result.skipped.length > 0 && (
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('accounts.skippedTitle')}</p>
+                    <ul className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200">
+                      {applied.result.skipped.map((row) => (
+                        <li key={row.row} className="flex gap-2">
+                          <span className="shrink-0 font-semibold" dir="ltr">{fmtNum(row.row)}</span>
+                          <span className="min-w-0" dir="auto">{row.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <p className="text-xs leading-relaxed text-slate-500">{t('accounts.resultHint')}</p>
+
+            <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3">
+              <Button variant="secondary" onClick={reset} disabled={busyApply}>
+                <RefreshCw className="h-4 w-4" /> {t('result.again')}
+              </Button>
+              <Link to="/accounts" className="text-sm font-medium text-brand-700 hover:underline">
+                {t('result.viewList', { type: t('result.accounts') })}
+              </Link>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="card">
+          <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+              <FileUp className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-slate-900">{t('upload.title')}</h2>
+              <p className="mt-0.5 text-sm text-slate-500">{t('upload.subtitle')}</p>
+            </div>
+          </header>
+
+          <div className="px-5 py-4">
+            <Field label={t('upload.file')} hint={t('upload.fileHint')} error={fileError ?? undefined}>
+              <FileDrop
+                inputRef={fileInput}
+                file={file}
+                onPick={chooseFile}
+                onRefuse={(refused) => { chooseFile(null); setFileError(t('upload.notXlsx', { name: refused.name })) }}
+                disabled={busyPreview || busyApply}
+              />
+            </Field>
+
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <Button onClick={() => void runPreview()} loading={busyPreview} disabled={busyPreview || busyApply || !file}>
+                <FileSpreadsheet className="h-4 w-4" /> {t('upload.check')}
+              </Button>
+              {busyPreview && (
+                <span className="flex items-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('upload.checking')}
+                </span>
+              )}
+            </div>
+
+            {error && (
+              <p className="mt-3 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
+              </p>
+            )}
+          </div>
+
+          {preview && (
+            <div className="border-t border-slate-200 px-5 py-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={preview.summary.errors > 0 ? 'amber' : 'green'}>{t('tabs.accounts')}</Badge>
+                <span className="text-xs text-slate-500" dir="ltr">
+                  {preview.fileName} · {fmtBytes(preview.sizeBytes)}
+                </span>
+              </div>
+
+              <div className="mt-2">
+                <CountsLine summary={preview.summary} skipKey="accounts.willSkip" />
+              </div>
+
+              <IgnoredColumns unknown={preview.columns.unknown} />
+
+              <div className="mt-3">
+                {preview.rows.length === 0 ? (
+                  <p className="text-sm text-slate-600">{t('preview.noRows')}</p>
+                ) : (
+                  <TableWrap>
+                    <thead className="bg-slate-50">
+                      <tr>
+                        <th className="th whitespace-nowrap">{t('preview.row')}</th>
+                        {ACCOUNT_PREVIEW_COLUMNS.map((key) => (
+                          <th key={key} className="th whitespace-nowrap">{t(`columns.accounts.${key}`)}</th>
+                        ))}
+                        <th className="th whitespace-nowrap">{t('accounts.columns.status')}</th>
+                        <th className="th whitespace-nowrap">{t('accounts.columns.message')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 bg-white">
+                      {preview.rows.map((row) => {
+                        const cells = errorCells.get(row.row) ?? new Set<string>()
+                        const messages = rowMessages(row)
+                        return (
+                          <tr key={row.row}>
+                            <td className="td text-xs font-semibold text-slate-500" dir="ltr">{fmtNum(row.row)}</td>
+                            {ACCOUNT_PREVIEW_COLUMNS.map((key) => {
+                              const text = cellText(row, key)
+                              const empty = text === t('preview.empty')
+                              return (
+                                <td key={key} className={cn('td align-top', cells.has(key) && 'bg-red-50 dark:bg-red-500/15')}>
+                                  {key === 'kind' && !empty ? (
+                                    <Badge tone="slate">{text}</Badge>
+                                  ) : (
+                                    <span
+                                      className={cn('block max-w-[16rem] truncate', empty ? 'text-slate-400' : 'text-slate-800')}
+                                      title={text}
+                                      dir="auto"
+                                    >
+                                      {text}
+                                    </span>
+                                  )}
+                                </td>
+                              )
+                            })}
+                            <td className="td align-top">
+                              <Badge tone={ACTION_TONE[row.action]}>{t(`preview.${row.action}`)}</Badge>
+                              {row.action === 'update' && row.account && (
+                                <span className="mt-0.5 block text-[11px] text-slate-400" dir="ltr">{row.account.identifier}</span>
+                              )}
+                              {row.action === 'update' && row.matchedBy && (
+                                <span className="mt-0.5 block text-[11px] text-slate-400">
+                                  {t('preview.matchedBy', { by: t(`preview.by.${row.matchedBy}`) })}
+                                </span>
+                              )}
+                            </td>
+                            <td className="td align-top">
+                              <div className="space-y-0.5">
+                                {messages.length === 0
+                                  ? <span className="text-xs text-slate-300">{t('preview.empty')}</span>
+                                  : messages.map((message, i) => (
+                                    <span key={i} className={cn('block max-w-[20rem] text-xs leading-snug', message.tone)} dir="auto">
+                                      {message.text}
+                                    </span>
+                                  ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </TableWrap>
+                )}
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-4">
+                <Button
+                  onClick={() => setConfirming(true)}
+                  disabled={busyPreview || busyApply || blocked || willWrite === 0}
+                >
+                  <FileUp className="h-4 w-4" /> {t('accounts.apply', { count: willWrite })}
+                </Button>
+                {blocked ? (
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-300">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    {t('accounts.applyBlocked', { count: errorRows })}
+                  </p>
+                ) : willWrite === 0 ? (
+                  <p className="text-xs text-slate-500">{t('accounts.nothingToImport')}</p>
+                ) : (
+                  <p className="text-xs text-slate-500">{t('accounts.applyHint')}</p>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ── 3. The confirm step: the counts, in words, before anything is written ── */}
+      {confirming && preview && (
+        <Dialog
+          title={t('accounts.confirmTitle')}
+          subtitle={<span dir="ltr">{preview.fileName}</span>}
+          onClose={() => { if (!busyApply) setConfirming(false) }}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setConfirming(false)} disabled={busyApply}>
+                {t('preview.confirmNo')}
+              </Button>
+              <Button onClick={() => void runApply()} loading={busyApply} disabled={busyApply}>
+                {t('preview.confirmYes')}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm font-medium text-slate-800 dark:text-slate-100" dir="auto">{confirmSentence}</p>
+          <p className="mt-3 text-xs leading-relaxed text-slate-500">{t('accounts.confirmNote')}</p>
+          {busyApply && (
+            <p className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('accounts.importing')}
+            </p>
+          )}
+        </Dialog>
+      )}
+    </>
+  )
+}
+
 /* ───────────────────── Phase 26 FE-26A: the approved proposal → DRAFT handovers ───────────────────── */
 
 /** The chip a preview line carries: ready (will be created), warning (created, read the note), error (blocks). */
@@ -1625,13 +2174,13 @@ function HandoverImportSection() {
 export default function ImportPage() {
   const { t } = useTranslation(['import', 'common'])
   const user = useAuthStore((s) => s.user)
-  /** The assets / employees sheets are the server's `adminOnly` import; handovers are ADMIN / MANAGER. */
+  /** The assets / employees sheets are the server's `adminOnly` import; accounts and handovers are ADMIN / MANAGER. */
   const canImportRecords = isAdmin(user)
-  const canImportHandovers = hasCapability(user?.role, 'reports:export')
+  const canImportShared = hasCapability(user?.role, 'reports:export')
   /** A manager lands on the one tab they may use; the sheets they may not write are not even rendered. */
   const [tab, setTab] = useState<ImportTab>(canImportRecords ? 'assets' : 'handovers')
 
-  if (!canImportRecords && !canImportHandovers) {
+  if (!canImportRecords && !canImportShared) {
     return (
       <>
         <PageHeader title={t('title')} subtitle={t('subtitle')} />
@@ -1653,7 +2202,9 @@ export default function ImportPage() {
         { id: 'employees' as const, label: t('tabs.employees') },
       ]
       : []),
-    ...(canImportHandovers ? [{ id: 'handovers' as const, label: t('tabs.handovers') }] : []),
+    // Phase 27: the credentials sheet — ADMIN / MANAGER, the same capability the endpoint checks.
+    ...(canImportShared ? [{ id: 'accounts' as const, label: t('tabs.accounts') }] : []),
+    ...(canImportShared ? [{ id: 'handovers' as const, label: t('tabs.handovers') }] : []),
   ]
   /** Whatever the role can see, the open tab is one of them (a role change mid-session must not blank it). */
   const activeTab: ImportTab = tabs.some((entry) => entry.id === tab) ? tab : tabs[0].id
@@ -1662,14 +2213,18 @@ export default function ImportPage() {
     <>
       <PageHeader
         title={t('title')}
-        subtitle={canImportRecords ? t('subtitle') : t('subtitleHandovers')}
+        /* The handover tab has its own promise ("nothing is handed over until you activate a draft"); the sheets
+           share the generic one, which since Phase 27 also covers the accounts tab a manager may use. */
+        subtitle={activeTab === 'handovers' ? t('subtitleHandovers') : t('subtitle')}
       />
       <Tabs<ImportTab> tabs={tabs} value={activeTab} onChange={setTab} />
       {/* The key resets the whole section (file, preview, result) when the sheet changes. */}
       <div className="space-y-6">
         {activeTab === 'handovers'
           ? <HandoverImportSection key="handovers" />
-          : <ImportSection key={activeTab} type={activeTab} />}
+          : activeTab === 'accounts'
+            ? <AccountsImportSection key="accounts" />
+            : <ImportSection key={activeTab} type={activeTab} />}
       </div>
     </>
   )

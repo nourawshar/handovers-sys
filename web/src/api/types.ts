@@ -951,8 +951,11 @@ export interface BackupApplyResult {
 
 /* ---------- Phase 14 FE-X: Excel import (assets / employees) ---------- */
 
-/** The two sheets this phase imports. Assets need a category; employees do not. */
-export type ImportType = 'assets' | 'employees'
+/**
+ * The three record sheets the Excel importer reads (Phase 27 adds `accounts`). `assets` and `employees` are the
+ * server's ADMIN-only import; `accounts` is ADMIN / MANAGER.
+ */
+export type ImportType = 'assets' | 'employees' | 'accounts'
 
 /**
  * The headers the server recognised in row 1, and the ones it did not. Phase 24 §1: an unknown header comes
@@ -1011,9 +1014,24 @@ export interface ImportMatchedAsset {
 }
 
 /**
+ * Phase 27 — the stored account an `accounts` update row matched (`kind` + `identifier`, the table's unique key).
+ * Deliberately carries NO password: the API never returns it, and the preview has no column for one.
+ */
+export interface ImportMatchedAccount {
+  id: string
+  kind: string
+  identifier: string
+  email: string | null
+  subcategory: string | null
+  isWhatsAppBackup: boolean
+  isActive: boolean
+}
+
+/**
  * One preview row. `values` holds the parsed record (assets: name/serialNumber/imei/condition/quantity/
  * room/notes + `customFields` keyed by field key; employees: fullName/department/room/phoneContact/
- * internalEmail/status/notes) — only the fields that passed validation are present.
+ * internalEmail/status/notes; accounts: kind/identifier/email/subcategory/isWhatsAppBackup/isActive/notes —
+ * NEVER a password, the API does not return one) — only the fields that passed validation are present.
  */
 export interface ImportPreviewRow {
   row: number
@@ -1028,9 +1046,12 @@ export interface ImportPreviewRow {
   reason?: string
   /** `update` only: the asset this row matched, how, which cells change, and whether it comes out of the archive. */
   asset?: ImportMatchedAsset
+  /** Phase 27 — `update` only on an accounts row: the stored account it matched (no password). */
+  account?: ImportMatchedAccount
   /** `name` is the opt-in Phase 24 §4 pass: one asset of the category with the same name AND room. */
-  matchedBy?: 'code' | 'serialNumber' | 'imei' | 'name'
+  matchedBy?: 'code' | 'serialNumber' | 'imei' | 'name' | 'kind+identifier'
   restore?: boolean
+  /** The names of the cells this row would change — `password` is only ever a NAME here, never a value. */
   fields?: string[]
 }
 
