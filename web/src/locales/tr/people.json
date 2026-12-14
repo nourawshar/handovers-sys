@@ -248,6 +248,8 @@
       "password": "Şifre",
       "passwordHintEdit": "Mevcut şifreyi korumak için boş bırakın.",
       "passwordPlaceholderNew": "••••••••",
+      "waBackup": "WhatsApp yedekleme hesabı",
+      "waBackupHint": "WhatsApp sohbet yedeklerini bu posta kutusuna yazıyorsa işaretleyin. Telefon tesliminde yedek Gmail olarak listelenir ve bir telefon kullanırken dolu görünür.",
       "passwordPlaceholderEdit": "Korumak için boş bırakın",
       "active": "Aktif",
       "notes": "Notlar",

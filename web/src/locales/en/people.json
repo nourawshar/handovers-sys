@@ -248,6 +248,8 @@
       "password": "Password",
       "passwordHintEdit": "Leave blank to keep the current password.",
       "passwordPlaceholderNew": "••••••••",
+      "waBackup": "WhatsApp backup account",
+      "waBackupHint": "Tick this if WhatsApp writes its chat backups into this mailbox. It then appears in the phone handover as a backup Gmail, and shows as taken while a phone uses it.",
       "passwordPlaceholderEdit": "Leave blank to keep",
       "active": "Active",
       "notes": "Notes",

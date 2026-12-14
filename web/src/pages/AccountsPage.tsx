@@ -141,6 +141,7 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
   const [email, setEmail] = useState(account?.email ?? '')
   const [password, setPassword] = useState('')
   const [isActive, setIsActive] = useState(account?.isActive ?? true)
+  const [isWhatsAppBackup, setIsWhatsAppBackup] = useState(account?.isWhatsAppBackup ?? false)
   const [notes, setNotes] = useState(account?.notes ?? '')
   const [err, setErr] = useState<string | null>(null)
 
@@ -156,6 +157,7 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
       email: email.trim() || null,
       notes: notes.trim() || null,
       ...(password ? { password } : {}),
+      ...(kind === 'GMAIL' ? { isWhatsAppBackup } : {}),
       ...(isEdit ? { isActive } : {}),
     }
     save.mutate(payload, {
@@ -202,6 +204,22 @@ function AccountFormModal({ account, onClose, onCreated }: { account: Account | 
           >
             <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={isEdit ? t('accounts.form.passwordPlaceholderEdit') : t('accounts.form.passwordPlaceholderNew')} dir="ltr" />
           </Field>
+          {kind === 'GMAIL' && (
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 text-sm font-medium text-slate-800 dark:border-slate-700 dark:text-slate-200">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-600"
+                checked={isWhatsAppBackup}
+                onChange={(e) => setIsWhatsAppBackup(e.target.checked)}
+              />
+              <span>
+                {t('accounts.form.waBackup')}
+                <span className="mt-0.5 block text-xs font-normal text-slate-500 dark:text-slate-400">
+                  {t('accounts.form.waBackupHint')}
+                </span>
+              </span>
+            </label>
+          )}
           {isEdit && (
             <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
               <input type="checkbox" className="h-4 w-4 rounded border-slate-300 text-brand-600" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
