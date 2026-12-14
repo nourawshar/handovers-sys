@@ -6,7 +6,6 @@
   "backToAssignments": "Zimmetler",
   "backToAssignment": "Zimmete dön",
   "backToReturnRecord": "İade kaydına dön",
-
   "list": {
     "searchPlaceholder": "Ad, çalışma adı, SIM, IMEI, model, kod…",
     "type": "Tür",
@@ -64,7 +63,6 @@
     "notSelectable": "Yalnızca aktif zimmetler iade edilebilir",
     "notSelectableAria": "{{code}} seçilemez — {{status}}"
   },
-
   "bulk": {
     "selected_one": "{{count}} seçili",
     "selected_other": "{{count}} seçili",
@@ -91,7 +89,6 @@
     "reasonNotFound": "bulunamadı",
     "refresh": "Listeyi yenile"
   },
-
   "status": {
     "DRAFT": "Taslak",
     "ACTIVE": "Aktif",
@@ -104,7 +101,6 @@
     "ON_LEAVE": "İzinde",
     "LEFT": "Ayrıldı"
   },
-
   "condition": {
     "NEW": "Yeni",
     "GOOD": "İyi",
@@ -113,7 +109,6 @@
     "DAMAGED": "Hasarlı",
     "DISPOSED": "Elden çıkarıldı"
   },
-
   "type": {
     "PHONE": "Telefon",
     "LAPTOP": "Dizüstü bilgisayar",
@@ -126,7 +121,6 @@
     "KEYBOARDS": "Klavye",
     "HEADPHONES": "Kulaklık"
   },
-
   "role": {
     "PRIMARY": "Ana cihaz",
     "BUNDLED": "Aksesuar",
@@ -137,7 +131,6 @@
     "SIM1": "SIM 1",
     "SIM2": "SIM 2"
   },
-
   "event": {
     "ASSIGNED": "Teslim edildi",
     "RETURNED": "İade edildi",
@@ -146,30 +139,25 @@
     "DISCREPANCY": "Farklılık",
     "NOTE": "Not"
   },
-
   "severity": {
     "CRITICAL": "Kritik",
     "WARNING": "Uyarı",
     "INFO": "Bilgi"
   },
-
   "waVariant": {
     "BUSINESS": "İş",
     "NORMAL": "Normal"
   },
-
   "photoType": {
     "FRONT": "Ön",
     "BACK": "Arka",
     "CONDITION": "Durum"
   },
-
   "unreturnedKind": {
     "ASSET": "Demirbaş",
     "ACCOUNT": "Hesap",
     "LOST": "Kayıp"
   },
-
   "field": {
     "workIdentity": "Çalışma kimliği",
     "workIdentityName": "Çalışma kimliği adı",
@@ -217,7 +205,6 @@
     "chatCountNormal": "Sohbet sayısı (normal)",
     "chatCountArchived": "Sohbet sayısı (arşiv)"
   },
-
   "items": {
     "title": "Kalemler ({{count}})",
     "photosCount_one": "{{count}} fotoğraf",
@@ -235,7 +222,6 @@
     "atReturn": "İadede",
     "photoAlt": "{{type}} fotoğrafı"
   },
-
   "detail": {
     "fallbackTitle": "Zimmet",
     "notReturnedBadge_one": "{{count}} kalem iade edilmedi",
@@ -257,7 +243,6 @@
     "information": "Bilgiler",
     "returnRecord": "İade kaydı"
   },
-
   "wizard": {
     "title": "Demirbaş zimmetle",
     "subtitle": "Dizüstü bilgisayar, yazıcı, SIM kart, bilgisayar veya başka bir demirbaş teslim edin",
@@ -325,7 +310,6 @@
     "errNoRoom": "Personel kaydında oda yok — “Değiştir”e tıklayıp oda seçin",
     "errRoomSeat": "Çağrı merkezi kimliği için bir oda seçin"
   },
-
   "identity": {
     "pickFirst": "Önce bir personel seçin — departman ve oda personel kaydından doldurulur.",
     "departmentLabel": "Departman:",
@@ -345,7 +329,6 @@
     "roomOptional": "İsteğe bağlı",
     "noRoomsLoaded": "Oda yüklenmedi — çağrı merkezi kimlikleri oda gerektirir; “Değiştir” ile seçin."
   },
-
   "error": {
     "employee": "Bir personel seçin",
     "department": "Bir departman seçin",
@@ -362,7 +345,6 @@
     "simRequired": "Bu WhatsApp hesabı için SIM kartı seçin (veya WhatsApp bilgilerini temizleyin)",
     "waEqualsSim": "WhatsApp numarası SIM 1 numarasıyla aynı olmalı"
   },
-
   "phone": {
     "title": "Telefon zimmetle",
     "subtitle": "SIM kartları, hesapları ve şarj aletleriyle yedi adımlı telefon teslimi",
@@ -406,6 +388,8 @@
     "backupEmailPlaceholder": "— yedek Gmail seçin —",
     "backupAccountNone": "Yedek hesap yok",
     "backupAccountManual": "Başka bir adres yaz…",
+    "backupAccountSearch": "Hesap aramak için yazın…",
+    "backupAccountNotFound": "Eşleşen yedekleme hesabı yok. Yalnızca etkin, boşta ve “WhatsApp yedekleme hesabı” olarak işaretlenmiş Gmail hesapları listelenir — Hesaplar sayfasında o hesabı işaretleyin.",
     "backupAccountManualAria": "Yedek Gmail adresi",
     "accountSearch": "Hesap filtrelemek için yazın…",
     "accountPlaceholder": "— yok —",
@@ -428,7 +412,6 @@
     "noSimWhatsapp": "SIM / WhatsApp yok",
     "chatsValue": "normal {{normal}} · arşiv {{archived}}"
   },
-
   "back": {
     "title": "İade / teslim alma",
     "handover": "Teslim",
@@ -472,7 +455,6 @@
     "severity": "Önem",
     "backupSizeValue": "{{total}} GB'nin {{used}} GB'ı"
   },
-
   "record": {
     "title": "İade kaydı",
     "returnBadge": "İade",
@@ -522,12 +504,10 @@
     "itemFallback": "Kalem",
     "photoAlt": "{{heading}} {{type}} fotoğrafı"
   },
-
   "label": {
     "loading": "Zimmet yükleniyor…",
     "stickerHint": "50 × 25 mm etiket · her sayfada bir"
   },
-
   "receipt": {
     "printPdf": "Yazdır / PDF olarak kaydet"
   }

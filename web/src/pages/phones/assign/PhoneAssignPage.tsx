@@ -257,10 +257,12 @@ export const backupAccountOptions = (accounts?: Account[] | null): { value: stri
 const ACCEPT = 'image/jpeg,image/png,image/webp'
 const MAX_MB = 5
 
-export function WaFields({ wa, onChange, required, title, backupAccounts = [], error }: {
+export function WaFields({ wa, onChange, required, title, backupAccounts = [], onBackupSearch, error }: {
   wa: WaState; onChange: (w: WaState) => void; required: boolean; title: string
   /** `availableForBackup=1` accounts — value = Account id, label = its address. */
   backupAccounts?: { value: string; label: string }[]
+  /** Typed text goes to GET /accounts so an address past the first page is still findable. */
+  onBackupSearch?: (q: string) => void
   /** The server's own message for this field (e.g. a 409 naming the assignment that took the account). */
   error?: string
 }) {
@@ -272,19 +274,29 @@ export function WaFields({ wa, onChange, required, title, backupAccounts = [], e
       <legend className="px-1 text-sm font-semibold text-slate-900">{title}</legend>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label={t('field.backupGmail')} hint={t('phone.backupGmailHint')} required={required} error={error}>
-          <Select
+          {/*
+            Why a SearchableSelect and not a <select>: the list is only accounts that are GMAIL + active +
+            flagged as a WhatsApp backup + free. An address that is missing here is usually missing for one
+            of those four reasons, and a native select can't say which — it just doesn't list it. The empty
+            state now names the reason instead of leaving the owner hunting.
+          */}
+          <SearchableSelect
+            options={[
+              { value: '', label: t('phone.backupAccountNone') },
+              ...backupAccounts,
+              { value: MANUAL_BACKUP, label: t('phone.backupAccountManual') },
+            ]}
             value={wa.backupAccount}
-            onChange={(e) => {
-              const v = e.target.value
+            onChange={(v) => {
               // A tracked account clears the typed address (the server mirrors the account's own email into the
               // text column); "Type another address…" clears the link and reveals the box below.
               set({ backupAccount: v, backupEmail: v === MANUAL_BACKUP ? wa.backupEmail : '' })
             }}
-          >
-            <option value="">{t('phone.backupAccountNone')}</option>
-            {backupAccounts.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
-            <option value={MANUAL_BACKUP}>{t('phone.backupAccountManual')}</option>
-          </Select>
+            placeholder={t('phone.backupAccountSearch')}
+            selectPlaceholder={t('phone.backupAccountNone')}
+            notFound={t('phone.backupAccountNotFound')}
+            onSearch={onBackupSearch}
+          />
           {manual && (
             <Input
               className="mt-2"
@@ -522,7 +534,8 @@ export default function PhoneAssignPage() {
    * Phase 27 / FE-27 — ONE request: GMAIL + active + flagged as a backup + not held by any handover
    * (`availableForBackup=1`, BE-27). A text-only handover still works with an untracked address.
    */
-  const gmailBackups = useAccounts({ availableForBackup: 1, pageSize: 100 })
+  const [backupQuery, setBackupQuery] = useState('')
+  const gmailBackups = useAccounts({ availableForBackup: 1, q: backupQuery || undefined, pageSize: 100 })
 
   /* C6 — only accounts that are not bound to another ACTIVE assignment may be picked. Used ones are
      hidden (not shown disabled): the picker shows the identifier and nothing else. */
@@ -703,7 +716,7 @@ export default function PhoneAssignPage() {
             </Field>
             <p className="text-xs text-slate-500">{t('phone.waOptional')}</p>
             {errors['wa1.phoneNumber'] && <p className="text-xs text-red-600 dark:text-red-400">{errors['wa1.phoneNumber']}</p>}
-            <WaFields title={t('phone.waTitleMain')} wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupAccounts={backupAccounts} error={errors['wa1.backupAccount'] ?? errors['wa1.backupEmail']} />
+            <WaFields title={t('phone.waTitleMain')} wa={draft.wa1} onChange={(wa1) => setDraft({ ...draft, wa1 })} required={false} backupAccounts={backupAccounts} onBackupSearch={setBackupQuery} error={errors['wa1.backupAccount'] ?? errors['wa1.backupEmail']} />
             </>)}
           </div>
         )}
@@ -736,7 +749,7 @@ export default function PhoneAssignPage() {
                     <p className="mt-1 text-xs text-slate-500">{t('phone.sim2Number')} <span className="font-mono font-semibold text-slate-800" dir="ltr">{draft.sim2Number}</span></p>
                   )}
                 </Field>
-                <WaFields title={t('phone.waTitleSecondary')} wa={draft.wa2} onChange={(wa2) => setDraft({ ...draft, wa2 })} required={false} backupAccounts={backupAccounts} error={errors['wa2.backupAccount'] ?? errors['wa2.backupEmail']} />
+                <WaFields title={t('phone.waTitleSecondary')} wa={draft.wa2} onChange={(wa2) => setDraft({ ...draft, wa2 })} required={false} backupAccounts={backupAccounts} onBackupSearch={setBackupQuery} error={errors['wa2.backupAccount'] ?? errors['wa2.backupEmail']} />
               </div>
             )}
           </div>

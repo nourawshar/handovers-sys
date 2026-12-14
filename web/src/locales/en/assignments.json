@@ -6,7 +6,6 @@
   "backToAssignments": "Assignments",
   "backToAssignment": "Back to assignment",
   "backToReturnRecord": "Back to return record",
-
   "list": {
     "searchPlaceholder": "Name, work name, SIM, IMEI, model, code…",
     "type": "Type",
@@ -64,7 +63,6 @@
     "notSelectable": "Only active handovers can be returned",
     "notSelectableAria": "{{code}} cannot be selected — {{status}}"
   },
-
   "bulk": {
     "selected_one": "{{count}} selected",
     "selected_other": "{{count}} selected",
@@ -91,7 +89,6 @@
     "reasonNotFound": "not found",
     "refresh": "Refresh the list"
   },
-
   "status": {
     "DRAFT": "Draft",
     "ACTIVE": "Active",
@@ -104,7 +101,6 @@
     "ON_LEAVE": "On leave",
     "LEFT": "Left"
   },
-
   "condition": {
     "NEW": "New",
     "GOOD": "Good",
@@ -113,7 +109,6 @@
     "DAMAGED": "Damaged",
     "DISPOSED": "Disposed"
   },
-
   "type": {
     "PHONE": "Phone",
     "LAPTOP": "Laptop",
@@ -126,7 +121,6 @@
     "KEYBOARDS": "Keyboard",
     "HEADPHONES": "Headphones"
   },
-
   "role": {
     "PRIMARY": "Main device",
     "BUNDLED": "Accessory",
@@ -137,7 +131,6 @@
     "SIM1": "SIM 1",
     "SIM2": "SIM 2"
   },
-
   "event": {
     "ASSIGNED": "Assigned",
     "RETURNED": "Returned",
@@ -146,30 +139,25 @@
     "DISCREPANCY": "Discrepancy",
     "NOTE": "Note"
   },
-
   "severity": {
     "CRITICAL": "Critical",
     "WARNING": "Warning",
     "INFO": "Info"
   },
-
   "waVariant": {
     "BUSINESS": "Business",
     "NORMAL": "Normal"
   },
-
   "photoType": {
     "FRONT": "Front",
     "BACK": "Back",
     "CONDITION": "Condition"
   },
-
   "unreturnedKind": {
     "ASSET": "Asset",
     "ACCOUNT": "Account",
     "LOST": "Lost"
   },
-
   "field": {
     "workIdentity": "Work identity",
     "workIdentityName": "Work identity name",
@@ -217,7 +205,6 @@
     "chatCountNormal": "Chat count (normal)",
     "chatCountArchived": "Chat count (archived)"
   },
-
   "items": {
     "title": "Items ({{count}})",
     "photosCount_one": "{{count}} photo",
@@ -235,7 +222,6 @@
     "atReturn": "At return",
     "photoAlt": "{{type}} photo"
   },
-
   "detail": {
     "fallbackTitle": "Assignment",
     "notReturnedBadge_one": "{{count}} item not returned",
@@ -257,7 +243,6 @@
     "information": "Information",
     "returnRecord": "Return record"
   },
-
   "wizard": {
     "title": "Assign an asset",
     "subtitle": "Hand over a laptop, printer, SIM card, computer or any other asset",
@@ -325,7 +310,6 @@
     "errNoRoom": "No room on the employee record — click “Change” and pick a room",
     "errRoomSeat": "Select a room for the call-center identity"
   },
-
   "identity": {
     "pickFirst": "Pick an employee first — their department and room are filled in from the employee record.",
     "departmentLabel": "Department:",
@@ -345,7 +329,6 @@
     "roomOptional": "Optional",
     "noRoomsLoaded": "No rooms loaded — call-center identities need a room; use “Change” to pick one."
   },
-
   "error": {
     "employee": "Select an employee",
     "department": "Select a department",
@@ -362,7 +345,6 @@
     "simRequired": "Select the SIM card for this WhatsApp account (or clear the WhatsApp details)",
     "waEqualsSim": "The WhatsApp number must equal the SIM 1 number"
   },
-
   "phone": {
     "title": "Assign a phone",
     "subtitle": "Seven-step handover for a phone with its SIM cards, accounts and chargers",
@@ -406,6 +388,8 @@
     "backupEmailPlaceholder": "— select backup Gmail —",
     "backupAccountNone": "No backup account",
     "backupAccountManual": "Type another address…",
+    "backupAccountSearch": "Type to filter accounts…",
+    "backupAccountNotFound": "No backup account matches. Only Gmail accounts that are active, free and ticked as “WhatsApp backup” are listed — open Accounts and tick that box on the one you need.",
     "backupAccountManualAria": "Backup Gmail address",
     "accountSearch": "Type to filter accounts…",
     "accountPlaceholder": "— none —",
@@ -428,7 +412,6 @@
     "noSimWhatsapp": "No SIM / WhatsApp",
     "chatsValue": "normal {{normal}} · archived {{archived}}"
   },
-
   "back": {
     "title": "Return / handback",
     "handover": "Handover",
@@ -472,7 +455,6 @@
     "severity": "Severity",
     "backupSizeValue": "{{used}} GB of {{total}} GB"
   },
-
   "record": {
     "title": "Return record",
     "returnBadge": "Return",
@@ -522,12 +504,10 @@
     "itemFallback": "Item",
     "photoAlt": "{{heading}} {{type}} photo"
   },
-
   "label": {
     "loading": "Loading assignment…",
     "stickerHint": "50 × 25 mm sticker · one per sheet"
   },
-
   "receipt": {
     "printPdf": "Print / Save as PDF"
   }

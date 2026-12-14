@@ -6,7 +6,6 @@
   "backToAssignments": "العهد",
   "backToAssignment": "العودة إلى العهدة",
   "backToReturnRecord": "العودة إلى سجل الإرجاع",
-
   "list": {
     "searchPlaceholder": "الاسم، اسم العمل، SIM، IMEI، الطراز، الرمز…",
     "type": "النوع",
@@ -76,7 +75,6 @@
     "notSelectable": "لا يمكن إرجاع إلا العهد النشطة",
     "notSelectableAria": "لا يمكن تحديد {{code}} — {{status}}"
   },
-
   "bulk": {
     "selected_zero": "لا شيء محدَّد",
     "selected_one": "عنصر واحد محدَّد",
@@ -131,7 +129,6 @@
     "reasonNotFound": "غير موجود",
     "refresh": "تحديث القائمة"
   },
-
   "status": {
     "DRAFT": "مسودة",
     "ACTIVE": "نشط",
@@ -144,7 +141,6 @@
     "ON_LEAVE": "في إجازة",
     "LEFT": "غادر"
   },
-
   "condition": {
     "NEW": "جديد",
     "GOOD": "جيد",
@@ -153,7 +149,6 @@
     "DAMAGED": "تالف",
     "DISPOSED": "مستبعد"
   },
-
   "type": {
     "PHONE": "هاتف",
     "LAPTOP": "حاسوب محمول",
@@ -166,7 +161,6 @@
     "KEYBOARDS": "لوحة مفاتيح",
     "HEADPHONES": "سماعات"
   },
-
   "role": {
     "PRIMARY": "الجهاز الرئيسي",
     "BUNDLED": "ملحق",
@@ -177,7 +171,6 @@
     "SIM1": "SIM 1",
     "SIM2": "SIM 2"
   },
-
   "event": {
     "ASSIGNED": "تسليم",
     "RETURNED": "إرجاع",
@@ -186,30 +179,25 @@
     "DISCREPANCY": "اختلاف",
     "NOTE": "ملاحظة"
   },
-
   "severity": {
     "CRITICAL": "حرج",
     "WARNING": "تحذير",
     "INFO": "معلومات"
   },
-
   "waVariant": {
     "BUSINESS": "أعمال",
     "NORMAL": "عادي"
   },
-
   "photoType": {
     "FRONT": "أمامي",
     "BACK": "خلفي",
     "CONDITION": "الحالة"
   },
-
   "unreturnedKind": {
     "ASSET": "أصل",
     "ACCOUNT": "حساب",
     "LOST": "مفقود"
   },
-
   "field": {
     "workIdentity": "هوية العمل",
     "workIdentityName": "اسم هوية العمل",
@@ -257,7 +245,6 @@
     "chatCountNormal": "عدد المحادثات (العادية)",
     "chatCountArchived": "عدد المحادثات (المؤرشفة)"
   },
-
   "items": {
     "title": "العناصر ({{count}})",
     "photosCount_zero": "لا صور",
@@ -279,7 +266,6 @@
     "atReturn": "عند الإرجاع",
     "photoAlt": "صورة {{type}}"
   },
-
   "detail": {
     "fallbackTitle": "عهدة",
     "notReturnedBadge_zero": "لا عناصر غير مُعادة",
@@ -309,7 +295,6 @@
     "information": "المعلومات",
     "returnRecord": "سجل الإرجاع"
   },
-
   "wizard": {
     "title": "تسليم أصل",
     "subtitle": "سلّم حاسوبًا محمولًا أو طابعة أو شريحة SIM أو حاسوبًا أو أي أصل آخر",
@@ -377,7 +362,6 @@
     "errNoRoom": "لا توجد غرفة في سجل الموظف — اضغط «تغيير» واختر غرفة",
     "errRoomSeat": "اختر غرفة لهوية مركز الاتصال"
   },
-
   "identity": {
     "pickFirst": "اختر موظفًا أولًا — يُملأ القسم والغرفة من سجل الموظف.",
     "departmentLabel": "القسم:",
@@ -397,7 +381,6 @@
     "roomOptional": "اختياري",
     "noRoomsLoaded": "لم تُحمَّل الغرف — هويات مركز الاتصال تحتاج غرفة؛ استخدم «تغيير» لاختيارها."
   },
-
   "error": {
     "employee": "اختر موظفًا",
     "department": "اختر قسمًا",
@@ -414,7 +397,6 @@
     "simRequired": "اختر شريحة SIM لهذا الحساب (أو امسح بيانات WhatsApp)",
     "waEqualsSim": "يجب أن يطابق رقم WhatsApp رقم SIM 1"
   },
-
   "phone": {
     "title": "تسليم هاتف",
     "subtitle": "تسليم من سبع خطوات لهاتف مع شرائح SIM والحسابات والشواحن",
@@ -458,6 +440,8 @@
     "backupEmailPlaceholder": "— اختر Gmail احتياطيًا —",
     "backupAccountNone": "لا يوجد حساب احتياطي",
     "backupAccountManual": "اكتب عنوانًا آخر…",
+    "backupAccountSearch": "اكتب للبحث في الحسابات…",
+    "backupAccountNotFound": "لا يوجد حساب احتياطي مطابق. تُعرض فقط حسابات Gmail النشطة وغير المستخدمة والمحددة كـ«نسخ احتياطي لواتساب» — فعّل هذا الخيار من صفحة الحسابات.",
     "backupAccountManualAria": "عنوان Gmail الاحتياطي",
     "accountSearch": "اكتب لتصفية الحسابات…",
     "accountPlaceholder": "— لا شيء —",
@@ -480,7 +464,6 @@
     "noSimWhatsapp": "بلا SIM / WhatsApp",
     "chatsValue": "عادية {{normal}} · مؤرشفة {{archived}}"
   },
-
   "back": {
     "title": "الإرجاع / استلام الجهاز",
     "handover": "التسليم",
@@ -532,7 +515,6 @@
     "severity": "الخطورة",
     "backupSizeValue": "{{used}} GB من {{total}} GB"
   },
-
   "record": {
     "title": "سجل الإرجاع",
     "returnBadge": "إرجاع",
@@ -594,12 +576,10 @@
     "itemFallback": "عنصر",
     "photoAlt": "صورة {{heading}} {{type}}"
   },
-
   "label": {
     "loading": "جارٍ تحميل العهدة…",
     "stickerHint": "ملصق 50 × 25 مم · ملصق واحد لكل ورقة"
   },
-
   "receipt": {
     "printPdf": "طباعة / حفظ بصيغة PDF"
   }
