@@ -190,6 +190,23 @@ const ERROR_MESSAGES = Object.freeze({
   importEmployeeDuplicateInFile: 'This employee ({name}) already appears on row {row}',
   importEmployeeExists: 'An employee with this name already exists in {department}',
 
+  /* ───────────── Excel import — accounts (Phase 27, BE-27 import) ───────────── */
+  // The `accounts` sheet: Kind + Identifier is the DB's unique key, the password is required on create only and is
+  // never echoed back — the preview reports field names, never a value.
+  importAccountKindRequired: 'Kind is required',
+  importAccountKindInvalid: 'Kind must be one of: {options}',
+  importAccountIdentifierRequired: 'Identifier is required',
+  importAccountIdentifierTooLong: 'Identifier must be at most 200 characters',
+  importAccountIdentifierEmail: 'A GMAIL account needs an e-mail address as its identifier',
+  importAccountEmailInvalid: 'Email is not a valid e-mail address',
+  importAccountPasswordRequired: 'A new account needs its password',
+  importAccountPasswordTooLong: 'Password must be at most 500 characters',
+  importAccountSubcategoryTooLong: 'Subcategory must be at most 100 characters',
+  importYesNoInvalid: 'Must be yes or no',
+  importBackupNotGmail: 'WhatsApp backup is only for a GMAIL account',
+  importAccountDuplicateInFile: 'This account ({identifier}) already appears on row {row}',
+  importAccountUnchanged: 'nothing to change — the account already matches this row',
+
   /* ───────────── Excel import — a row that cannot be matched (Phase 24 §4) ───────────── */
   // Warnings, not errors: the row is still imported (the asset must not be lost), but the preview says what a
   // second import of the same sheet will do. They travel on the row's `warnings` channel, keyed like the errors.

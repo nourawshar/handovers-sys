@@ -2,13 +2,16 @@
 /**
  * Phase 14 — card BE-X: Excel templates + import (docs/PHASE_14_BACKUP_IMPORT.md §C).
  * Phase 24 — card BE-24B: the import is an upsert (docs/PHASE_24_IMPORT_COLUMNS.md §2).
+ * Phase 27 — the `accounts` sheet (Kind / Identifier / … / Password) joins assets and employees.
  *
- *   GET  /import/template?type=assets|employees&categoryId=&lang=en|tr|ar   → .xlsx download
+ *   GET  /import/template?type=assets|employees|accounts&categoryId=&lang=en|tr|ar   → .xlsx download
  *   POST /import/preview   multipart: file, type, categoryId?, matchExisting?, restoreArchived?, matchByName?
  *                                                                          → per-row create/update/error/skipped
  *   POST /import/apply     multipart: (same fields)                         → { created, updated, restored, skipped, errors, warnings }
  *
- * All four are ADMIN only: an import writes whole records (the spec header of Phase 14).
+ * Assets and employees are ADMIN only: an import writes whole records (the spec header of Phase 14). The accounts
+ * sheet is open to MANAGER too — credentials are the one area the owner lets a manager bulk-edit (Phase 21's bulk
+ * account actions have the same ADMIN / MANAGER rule).
  */
 const express = require('express');
 const multer = require('multer');
@@ -22,8 +25,18 @@ const svc = require('../services/import.service');
 
 const router = express.Router();
 
-/** Nothing here is role-scoped: importing is an administrative action (Phase 14 header: ADMIN only). */
-const adminOnly = (req, res, next) => (req.user?.role === 'ADMIN' ? next() : next(forbidden()));
+/** Which role may import which sheet. Anything unlisted falls back to ADMIN — the phase-14 rule. */
+const IMPORT_ROLES = { accounts: ['ADMIN', 'MANAGER'] };
+
+/**
+ * Role guard, type-aware. The type lives in the query for the template and in the multipart body for preview/apply
+ * (so this middleware runs AFTER the upload there — `authenticate` already ran globally).
+ */
+const mayImport = (req, res, next) => {
+  const type = req.validQuery?.type ?? req.query?.type ?? req.body?.type;
+  const roles = IMPORT_ROLES[type] ?? ['ADMIN'];
+  return roles.includes(req.user?.role) ? next() : next(forbidden());
+};
 
 const XLSX_MIME = [
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -62,13 +75,13 @@ const restoreArchived = z.preprocess(flag, z.boolean());
 const matchByName = z.preprocess(flag, z.boolean());
 
 const templateQuery = z.object({
-  type: z.enum(['assets', 'employees']),
+  type: z.enum(['assets', 'employees', 'accounts']),
   categoryId: optionalUuid,
   lang: z.enum(svc.LANGS).default('en'),
 });
 
 const uploadBody = z.object({
-  type: z.enum(['assets', 'employees']),
+  type: z.enum(['assets', 'employees', 'accounts']),
   categoryId: optionalUuid,
   matchExisting,
   restoreArchived,
@@ -77,8 +90,8 @@ const uploadBody = z.object({
 
 router.get(
   '/template',
-  adminOnly,
   validate({ query: templateQuery }),
+  mayImport,
   asyncHandler(async (req, res) => {
     const { type, categoryId, lang } = req.validQuery;
     const { buffer, filename } = await svc.buildTemplate({ type, categoryId, lang });
@@ -91,9 +104,9 @@ router.get(
 
 router.post(
   '/preview',
-  adminOnly,
   uploadXlsx.single('file'),
   validate({ body: uploadBody }),
+  mayImport,
   asyncHandler(async (req, res) => {
     if (!req.file) throw keyed.badRequest(K.importNoWorkbook);
     const data = await svc.preview({
@@ -110,9 +123,9 @@ router.post(
 
 router.post(
   '/apply',
-  adminOnly,
   uploadXlsx.single('file'),
   validate({ body: uploadBody }),
+  mayImport,
   asyncHandler(async (req, res) => {
     if (!req.file) throw keyed.badRequest(K.importNoWorkbook);
     const result = await svc.apply({
@@ -124,7 +137,10 @@ router.post(
       matchByName: req.body.matchByName,
       actor: { id: req.user?.id ?? null, ip: req.ip },
     });
-    await audit(req, 'import.apply', 'Import', null, {
+    // The accounts sheet has its own audit action (`accounts.import`) so a credentials import is findable apart
+    // from an inventory import; the counts are the same ones the response carries. Never a password.
+    const accountsSheet = req.body.type === 'accounts';
+    await audit(req, accountsSheet ? 'accounts.import' : 'import.apply', accountsSheet ? 'Account' : 'Import', null, {
       type: req.body.type,
       categoryId: req.body.categoryId ?? null,
       fileName: req.file.originalname,

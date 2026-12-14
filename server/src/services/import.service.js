@@ -37,17 +37,28 @@
  * category with the same normalised name AND the same room is the row's target (`matchedBy: 'name'`); two or more
  * candidates are never guessed (the row stays a create and says "several assets share this name"). A row that HAS a
  * key never reaches that pass — the key always wins.
+ *
+ * Phase 27 (accounts sheet): the third type, `accounts`, mirrors the employees path. Kind + Identifier is the
+ * database's unique key, so the sheet is an upsert on that pair: an existing account is UPDATED with the cells the
+ * row fills in (an empty Password cell keeps the stored password) or SKIPPED when nothing differs — it is never
+ * duplicated. A new account needs its password (a row without one is an error). The Password cell is plain text in
+ * the file and is encrypted with utils/crypto `encrypt` on the way in; the plaintext never enters the preview, the
+ * response, the audit row or a log — the update plan names the changed fields ('password'), never a value. This path
+ * touches credentials only: `assetId` and `currentAssignmentId` are never written by an import.
  */
 const ExcelJS = require('exceljs');
 const prisma = require('../db');
 const { badRequest, keyed, fieldError } = require('../utils/errors');
 const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
+const { encrypt, decrypt } = require('../utils/crypto');
 const assetSvc = require('./asset.service');
 
 const LANGS = ['en', 'tr', 'ar'];
 const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'POOR', 'DAMAGED', 'DISPOSED'];
 /** The DB enum is ACTIVE / ON_LEAVE / LEFT; `INACTIVE` is accepted as an alias of LEFT (the old template wording). */
 const EMPLOYEE_STATUSES = ['ACTIVE', 'ON_LEAVE', 'LEFT'];
+/** The Account.kind enum, in the order the accounts screen lists it. */
+const ACCOUNT_KINDS = ['GMAIL', 'WHATSAPP', 'BITRIX', 'OTHER'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** An optional user-supplied asset code: letters, digits, dot, dash, underscore. */
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,49}$/;
@@ -285,16 +296,128 @@ const EMPLOYEE_COLUMNS = [
   },
 ];
 
+/**
+ * The `accounts` sheet (Phase 27). Kind + Identifier is the database's unique key (`@@unique([kind, identifier])`),
+ * so these two are the row's identity and the only columns the parser refuses to work without. Password is marked
+ * required because the COLUMN must be in the sheet (a new account cannot be created without one), while a single
+ * row may leave the cell empty — that means "keep the stored password" on an update (BE-27).
+ *
+ * `whatsappBackup` / `active` are yes/no cells: `normalizeBoolean()` accepts yes/no, true/false, 1/0, evet/hayır,
+ * نعم/لا, so a workbook written in any of the three languages previews. `whatsappBackup` only means anything for a
+ * GMAIL account; saying yes on another kind is a row error, not a silent `false`.
+ */
+const ACCOUNT_COLUMNS = [
+  {
+    key: 'kind',
+    required: true,
+    labels: { en: 'Kind', tr: 'Tür', ar: 'النوع' },
+    aliases: ['Type', 'Account kind', 'Account type', 'Tip', 'Hesap türü', 'Hesap tipi', 'نوع الحساب'],
+  },
+  {
+    key: 'identifier',
+    required: true,
+    max: 200,
+    labels: { en: 'Identifier', tr: 'Tanımlayıcı', ar: 'المعرّف' },
+    aliases: [
+      'Login',
+      'Username',
+      'User name',
+      'Account',
+      'Address',
+      'Number',
+      'Hesap',
+      'Kullanıcı adı',
+      'Kullanici adi',
+      'Giriş',
+      'Giris',
+      'اسم المستخدم',
+      'الحساب',
+    ],
+  },
+  {
+    key: 'email',
+    max: 200,
+    labels: { en: 'Email', tr: 'E-posta', ar: 'البريد الإلكتروني' },
+    aliases: ['E-mail', 'Mail', 'Eposta', 'E-posta adresi', 'البريد', 'البريد الالكتروني'],
+  },
+  {
+    key: 'password',
+    required: true,
+    max: 500,
+    labels: { en: 'Password', tr: 'Şifre', ar: 'كلمة المرور' },
+    aliases: ['Pass', 'Parola', 'Şifre', 'Sifre', 'كلمة السر', 'الرمز السري'],
+  },
+  {
+    key: 'subcategory',
+    max: 100,
+    labels: { en: 'Subcategory', tr: 'Alt kategori', ar: 'الفئة الفرعية' },
+    aliases: ['Sub category', 'Sub-category', 'Alt kategori', 'Alt tür', 'Alt tur', 'الفئة الفرعية'],
+  },
+  {
+    key: 'whatsappBackup',
+    labels: { en: 'WhatsApp backup', tr: 'WhatsApp yedeği', ar: 'نسخة واتساب احتياطية' },
+    aliases: [
+      'WhatsApp backup account',
+      'Whatsapp yedek',
+      'WhatsApp yedek hesabı',
+      'WhatsApp yedegi',
+      'WhatsApp',
+      'نسخة احتياطية واتساب',
+      'واتساب احتياطي',
+    ],
+  },
+  {
+    key: 'active',
+    labels: { en: 'Active', tr: 'Aktif', ar: 'نشط' },
+    aliases: ['Is active', 'Etkin', 'Aktif mi', 'نشط', 'فعال'],
+  },
+  {
+    key: 'notes',
+    max: 5000,
+    labels: { en: 'Notes', tr: 'Notlar', ar: 'ملاحظات' },
+    aliases: [
+      'Note',
+      'Not',
+      'Notu',
+      'Notlar',
+      'Remark',
+      'Remarks',
+      'Comment',
+      'Comments',
+      'Açıklama',
+      'Aciklama',
+      'ملاحظة',
+      'ملاحظات',
+      'تعليق',
+    ],
+  },
+];
+
+/** The worksheet each type is filled in. Everything else keeps the phase-14 name `Data`. */
+const dataSheetName = (type) => (type === 'accounts' ? 'Accounts' : 'Data');
+
 /** Human-readable text used by the readme sheet and the Data sheet example row. */
 const TEXT = {
   en: {
-    title: { assets: 'Excel import — assets', employees: 'Excel import — employees' },
+    title: {
+      assets: 'Excel import — assets',
+      employees: 'Excel import — employees',
+      accounts: 'Excel import — accounts',
+    },
     categoryLine: (c) => `Category: ${c.name} (code prefix ${c.codePrefix}).`,
     genericNote:
       'This template was generated WITHOUT a category, so it holds the base columns only. The custom columns depend on the category — choose the category and download the template again to get them.',
     bullets: [
       'Fill the "Data" sheet. Row 1 is the header — keep the header texts as they are. Row 2 is a grey example: delete it or type over it.',
       'Every row is CREATED or UPDATED. An asset whose code, serial number or IMEI is already in the system is refreshed with the values in this sheet — never duplicated. Leave a cell empty to keep what is stored; nothing is ever deleted.',
+      'Columns are matched by their header text, so the order does not matter. Unknown headers are reported in the preview.',
+      'Required columns are marked with *. The "lists" sheet holds the allowed values.',
+      'Preview the file first: the server shows every row as create, update, skipped or error before anything is written.',
+    ],
+    accountsBullets: [
+      'Fill the "Accounts" sheet. Row 1 is the header — keep the header texts as they are. Row 2 is a grey example: delete it or type over it.',
+      'Every row is CREATED or UPDATED. An account whose Kind + Identifier already exists is refreshed with the values in this sheet — never duplicated. Leave a cell empty to keep what is stored; an empty Password on an existing account keeps the current password.',
+      'The Password column is plain text in this file — keep the file private. The password is encrypted when it is imported and is never shown in the preview, in a response or in a log.',
       'Columns are matched by their header text, so the order does not matter. Unknown headers are reported in the preview.',
       'Required columns are marked with *. The "lists" sheet holds the allowed values.',
       'Preview the file first: the server shows every row as create, update, skipped or error before anything is written.',
@@ -311,6 +434,8 @@ const TEXT = {
     exampleNote: 'Grey example row — delete it or type over it',
     conditionList: 'Condition',
     statusList: 'Status',
+    kindList: 'Kind',
+    yesNoList: 'Yes / No',
     assetColumns: {
       name: 'The asset name, e.g. Samsung Galaxy A12. Up to 200 characters.',
       serialNumber: 'The manufacturer serial number, when the item has one. Up to 100 characters.',
@@ -330,15 +455,40 @@ const TEXT = {
       status: `Allowed: ${EMPLOYEE_STATUSES.join(', ')}. Leave empty for ACTIVE. INACTIVE is accepted and saved as LEFT.`,
       notes: 'Free text, up to 5000 characters.',
     },
+    accountColumns: {
+      kind: `Allowed: ${ACCOUNT_KINDS.join(', ')}. A GMAIL account needs an address as its identifier, a WHATSAPP account a number, a BITRIX / OTHER account its login.`,
+      identifier:
+        'The address for a GMAIL account, the number for WHATSAPP, the login for BITRIX / OTHER. Up to 200 characters. Kind + identifier identify the account: an existing pair is updated, never duplicated.',
+      email: 'Optional. A GMAIL account defaults to its identifier (which must then be an address).',
+      password:
+        'Plain text in this file, encrypted when imported and never shown again. Required for a new account; leave it empty on an existing account to keep the current password.',
+      subcategory: 'Free text, up to 100 characters.',
+      whatsappBackup:
+        'yes / no. Only a GMAIL account can be a WhatsApp backup — "yes" on any other kind is an error. Leave empty for no.',
+      active: 'yes / no. Leave empty for yes.',
+      notes: 'Free text, up to 5000 characters.',
+    },
   },
   tr: {
-    title: { assets: 'Excel içe aktarma — demirbaşlar', employees: 'Excel içe aktarma — personel' },
+    title: {
+      assets: 'Excel içe aktarma — demirbaşlar',
+      employees: 'Excel içe aktarma — personel',
+      accounts: 'Excel içe aktarma — hesaplar',
+    },
     categoryLine: (c) => `Kategori: ${c.name} (kod öneki ${c.codePrefix}).`,
     genericNote:
       'Bu şablon bir kategori SEÇİLMEDEN oluşturuldu, bu yüzden yalnızca temel sütunları içerir. Özel sütunlar kategoriye bağlıdır — kategoriyi seçip şablonu yeniden indirin.',
     bullets: [
       'Data sayfasını doldurun. 1. satır başlıktır — başlık metinlerini olduğu gibi bırakın. 2. satır gri bir örnektir: silin veya üzerine yazın.',
       'Her satır OLUŞTURULUR veya GÜNCELLENİR. Kodu, seri numarası veya IMEI sistemde zaten varsa demirbaş bu sayfadaki değerlerle yenilenir — asla çoğaltılmaz. Bir hücreyi boş bırakırsanız kayıtlı değer korunur; hiçbir şey silinmez.',
+      'Sütunlar başlık metnine göre eşleştirilir; sıraları önemli değildir. Tanınmayan başlıklar önizlemede raporlanır.',
+      'Zorunlu sütunlar * ile işaretlidir. "lists" sayfası izin verilen değerleri içerir.',
+      'Önce önizleyin: sunucu her satırı oluşturulacak, güncellenecek, atlanacak veya hatalı olarak gösterir; hiçbir şey yazılmadan önce.',
+    ],
+    accountsBullets: [
+      '"Accounts" sayfasını doldurun. 1. satır başlıktır — başlık metinlerini olduğu gibi bırakın. 2. satır gri bir örnektir: silin veya üzerine yazın.',
+      'Her satır OLUŞTURULUR veya GÜNCELLENİR. Tür + Tanımlayıcı sistemde zaten varsa hesap bu sayfadaki değerlerle yenilenir — asla çoğaltılmaz. Bir hücreyi boş bırakırsanız kayıtlı değer korunur; mevcut bir hesapta boş Şifre, mevcut şifreyi korur.',
+      'Şifre sütunu bu dosyada düz metindir — dosyayı gizli tutun. Şifre içe aktarılırken şifrelenir ve önizlemede, yanıtta veya günlükte asla gösterilmez.',
       'Sütunlar başlık metnine göre eşleştirilir; sıraları önemli değildir. Tanınmayan başlıklar önizlemede raporlanır.',
       'Zorunlu sütunlar * ile işaretlidir. "lists" sayfası izin verilen değerleri içerir.',
       'Önce önizleyin: sunucu her satırı oluşturulacak, güncellenecek, atlanacak veya hatalı olarak gösterir; hiçbir şey yazılmadan önce.',
@@ -355,6 +505,8 @@ const TEXT = {
     exampleNote: 'Gri örnek satır — silin veya üzerine yazın',
     conditionList: 'Kondisyon',
     statusList: 'Durum',
+    kindList: 'Tür',
+    yesNoList: 'Evet / Hayır',
     assetColumns: {
       name: 'Demirbaşın adı, örn. Samsung Galaxy A12. En fazla 200 karakter.',
       serialNumber: 'Varsa üretici seri numarası. En fazla 100 karakter.',
@@ -374,15 +526,40 @@ const TEXT = {
       status: `İzin verilenler: ${EMPLOYEE_STATUSES.join(', ')}. Boş bırakılırsa ACTIVE. INACTIVE kabul edilir ve LEFT olarak kaydedilir.`,
       notes: 'Serbest metin, en fazla 5000 karakter.',
     },
+    accountColumns: {
+      kind: `İzin verilenler: ${ACCOUNT_KINDS.join(', ')}. GMAIL hesabının tanımlayıcısı bir adres, WHATSAPP hesabınınki bir numara, BITRIX / OTHER hesabınınki giriş bilgisidir.`,
+      identifier:
+        'GMAIL için adres, WHATSAPP için numara, BITRIX / OTHER için giriş bilgisi. En fazla 200 karakter. Tür + Tanımlayıcı hesabı tanımlar: var olan çift güncellenir, asla çoğaltılmaz.',
+      email: 'İsteğe bağlı. GMAIL hesabında boş bırakılırsa tanımlayıcı kullanılır (o zaman tanımlayıcı bir adres olmalıdır).',
+      password:
+        'Bu dosyada düz metin; içe aktarılırken şifrelenir ve bir daha gösterilmez. Yeni hesap için zorunlu; mevcut hesapta boş bırakılırsa mevcut şifre korunur.',
+      subcategory: 'Serbest metin, en fazla 100 karakter.',
+      whatsappBackup:
+        'evet / hayır. Yalnızca GMAIL hesabı WhatsApp yedeği olabilir — diğer türlerde "evet" hatadır. Boş bırakılırsa hayır.',
+      active: 'evet / hayır. Boş bırakılırsa evet.',
+      notes: 'Serbest metin, en fazla 5000 karakter.',
+    },
   },
   ar: {
-    title: { assets: 'استيراد Excel — الأصول', employees: 'استيراد Excel — الموظفون' },
+    title: {
+      assets: 'استيراد Excel — الأصول',
+      employees: 'استيراد Excel — الموظفون',
+      accounts: 'استيراد Excel — الحسابات',
+    },
     categoryLine: (c) => `الفئة: ${c.name} (بادئة الرمز ${c.codePrefix}).`,
     genericNote:
       'أُنشئ هذا القالب دون اختيار فئة، لذا يحوي الأعمدة الأساسية فقط. الأعمدة المخصصة تعتمد على الفئة — اختر الفئة ونزّل القالب مرة أخرى.',
     bullets: [
       'املأ ورقة "Data". الصف الأول هو العناوين — اترك نصوصها كما هي. الصف الثاني مثال رمادي: احذفه أو اكتب فوقه.',
       'كل صف يُنشأ أو يُحدَّث. الأصل الذي يوجد رمزه أو رقمه التسلسلي أو IMEI في النظام يُحدَّث بالقيم في هذه الورقة — ولا يُكرَّر أبدًا. اترك الخلية فارغة للإبقاء على القيمة المحفوظة؛ لا يُحذف أي شيء.',
+      'تُطابَق الأعمدة بنص العنوان، لذا ترتيبها غير مهم. العناوين غير المعروفة تُبلَّغ في المعاينة.',
+      'الأعمدة الإلزامية معلَّمة بـ *. ورقة "lists" تحوي القيم المسموحة.',
+      'اعرض الملف أولًا: يعرض الخادم كل صف كإنشاء أو تحديث أو تخطٍّ أو خطأ قبل كتابة أي شيء.',
+    ],
+    accountsBullets: [
+      'املأ ورقة "Accounts". الصف الأول هو العناوين — اترك نصوصها كما هي. الصف الثاني مثال رمادي: احذفه أو اكتب فوقه.',
+      'كل صف يُنشأ أو يُحدَّث. الحساب الذي يوجد نوعه ومعرّفه في النظام يُحدَّث بالقيم في هذه الورقة — ولا يُكرَّر أبدًا. اترك الخلية فارغة للإبقاء على القيمة المحفوظة؛ وكلمة مرور فارغة في حساب موجود تُبقي الكلمة الحالية.',
+      'عمود كلمة المرور نص صريح في هذا الملف — احتفظ بالملف سرًا. تُشفَّر كلمة المرور عند الاستيراد ولا تظهر أبدًا في المعاينة أو الاستجابة أو السجل.',
       'تُطابَق الأعمدة بنص العنوان، لذا ترتيبها غير مهم. العناوين غير المعروفة تُبلَّغ في المعاينة.',
       'الأعمدة الإلزامية معلَّمة بـ *. ورقة "lists" تحوي القيم المسموحة.',
       'اعرض الملف أولًا: يعرض الخادم كل صف كإنشاء أو تحديث أو تخطٍّ أو خطأ قبل كتابة أي شيء.',
@@ -399,6 +576,8 @@ const TEXT = {
     exampleNote: 'صف مثال رمادي — احذفه أو اكتب فوقه',
     conditionList: 'الحالة الفنية',
     statusList: 'الحالة',
+    kindList: 'النوع',
+    yesNoList: 'نعم / لا',
     assetColumns: {
       name: 'اسم الأصل، مثال: Samsung Galaxy A12. بحد أقصى 200 حرف.',
       serialNumber: 'الرقم التسلسلي للشركة المصنّعة إن وُجد. بحد أقصى 100 حرف.',
@@ -416,6 +595,19 @@ const TEXT = {
       phoneContact: 'رقم الهاتف. بحد أقصى 50 حرفًا.',
       internalEmail: 'البريد الإلكتروني الداخلي (يجب أن يكون عنوانًا صالحًا).',
       status: `القيم المسموحة: ${EMPLOYEE_STATUSES.join(', ')}. اتركه فارغًا لـ ACTIVE. تُقبل INACTIVE وتُحفظ LEFT.`,
+      notes: 'نص حر، بحد أقصى 5000 حرف.',
+    },
+    accountColumns: {
+      kind: `القيم المسموحة: ${ACCOUNT_KINDS.join(', ')}. حساب GMAIL معرّفه عنوان بريد، وحساب WHATSAPP معرّفه رقم، وحساب BITRIX / OTHER معرّفه اسم الدخول.`,
+      identifier:
+        'العنوان لحساب GMAIL، والرقم لحساب WHATSAPP، واسم الدخول لحساب BITRIX / OTHER. بحد أقصى 200 حرف. النوع + المعرّف يحددان الحساب: الزوج الموجود يُحدَّث ولا يُكرَّر أبدًا.',
+      email: 'اختياري. في حساب GMAIL يُستخدم المعرّف افتراضيًا (ويجب حينها أن يكون عنوانًا).',
+      password:
+        'نص صريح في هذا الملف، يُشفَّر عند الاستيراد ولا يظهر مرة أخرى. إلزامي لحساب جديد؛ واتركه فارغًا في حساب موجود للإبقاء على كلمة المرور الحالية.',
+      subcategory: 'نص حر، بحد أقصى 100 حرف.',
+      whatsappBackup:
+        'نعم / لا. حساب GMAIL فقط يمكن أن يكون نسخة واتساب احتياطية — و"نعم" على أي نوع آخر خطأ. اتركه فارغًا لـ لا.',
+      active: 'نعم / لا. اتركه فارغًا لنعم.',
       notes: 'نص حر، بحد أقصى 5000 حرف.',
     },
   },
@@ -497,7 +689,8 @@ const headerText = (col) => `${col.label}${col.required ? '*' : ''}`;
  * column list), so `buildTemplate` never asks for them.
  */
 function columnsFor({ type, fields = [], lang = 'en', forTemplate, phone }) {
-  const base = (type === 'assets' ? ASSET_COLUMNS : EMPLOYEE_COLUMNS).filter((c) => !forTemplate || c.inTemplate !== false);
+  const table = type === 'assets' ? ASSET_COLUMNS : type === 'accounts' ? ACCOUNT_COLUMNS : EMPLOYEE_COLUMNS;
+  const base = table.filter((c) => !forTemplate || c.inTemplate !== false);
   const cols = base.map((c) => ({
     key: c.key,
     kind: 'base',
@@ -646,13 +839,27 @@ function exampleValue(col, t) {
       return 'name@clinic.local';
     case 'status':
       return 'ACTIVE';
+    case 'kind':
+      return 'GMAIL';
+    case 'identifier':
+      return 'example.backup@gmail.com';
+    case 'email':
+      return 'example.backup@gmail.com';
+    case 'password':
+      return 'Example-Pass-1';
+    case 'subcategory':
+      return 'GMail for WhatsApp backup';
+    case 'whatsappBackup':
+      return 'yes';
+    case 'active':
+      return 'yes';
     default:
       return '';
   }
 }
 
 function buildDataSheet(wb, cols, { type, t }) {
-  const ws = wb.addWorksheet('Data');
+  const ws = wb.addWorksheet(dataSheetName(type));
   const header = ws.getRow(1);
   cols.forEach((col, i) => {
     const cell = header.getCell(i + 1);
@@ -700,7 +907,14 @@ function buildListsSheet(wb, { type, t, fields }) {
   };
 
   if (type === 'assets') ranges.set('condition', addList(t.conditionList, CONDITIONS));
-  else ranges.set('status', addList(t.statusList, EMPLOYEE_STATUSES));
+  else if (type === 'employees') ranges.set('status', addList(t.statusList, EMPLOYEE_STATUSES));
+  else {
+    ranges.set('kind', addList(t.kindList, ACCOUNT_KINDS));
+    // One list feeds both yes/no columns (WhatsApp backup and Active): the allowed values are identical.
+    const yesNo = addList(t.yesNoList, ['yes', 'no']);
+    ranges.set('whatsappBackup', yesNo);
+    ranges.set('active', yesNo);
+  }
 
   if (type === 'assets')
     for (const f of fields) {
@@ -733,7 +947,10 @@ function buildReadmeSheet(wb, { type, t, cols, extra = [], generic, category }) 
   if (category) line(t.categoryLine(category), { bold: true });
   if (generic) line(t.genericNote, { bold: true });
   r += 1;
-  for (const b of t.bullets) line(`• ${b}`);
+  // The accounts sheet is named `Accounts` and carries a password column, so its bullets are their own (the others
+  // talk about the `Data` sheet and the asset upsert).
+  const bullets = type === 'accounts' && t.accountsBullets ? t.accountsBullets : t.bullets;
+  for (const b of bullets) line(`• ${b}`);
 
   r += 1;
   line(t.columnsTitle, { bold: true });
@@ -747,7 +964,8 @@ function buildReadmeSheet(wb, { type, t, cols, extra = [], generic, category }) 
   });
   r += 1;
 
-  const notes = type === 'assets' ? t.assetColumns : t.employeeColumns;
+  const notes =
+    type === 'assets' ? t.assetColumns : type === 'accounts' ? t.accountColumns : t.employeeColumns;
   // `extra` documents columns that are accepted but not printed (the optional asset Code): the readme still
   // explains them, so a user who adds the column knows the rule.
   for (const col of [...cols, ...extra]) {
@@ -812,19 +1030,28 @@ async function buildTemplate({ type, categoryId, lang = 'en' }) {
     });
   };
   if (type === 'assets') dv('condition', t.conditionList);
-  else dv('status', t.statusList);
+  else if (type === 'employees') dv('status', t.statusList);
+  else {
+    dv('kind', t.kindList);
+    dv('whatsappBackup', t.yesNoList);
+    dv('active', t.yesNoList);
+  }
   if (type === 'assets') for (const f of fields) if (ranges.has(`cf:${f.id}`)) dv(`cf:${f.id}`, f.label);
 
   const buffer = Buffer.from(await wb.xlsx.writeBuffer());
   const categoryPart = defs ? `-${defs.category.codePrefix.replace(/[^A-Za-z0-9._-]/g, '')}` : '';
   const filename =
-    type === 'employees' ? 'handovers-employees-template.xlsx' : `handovers-assets${categoryPart}-template.xlsx`;
+    type === 'employees'
+      ? 'handovers-employees-template.xlsx'
+      : type === 'accounts'
+        ? 'handovers-accounts-template.xlsx'
+        : `handovers-assets${categoryPart}-template.xlsx`;
   return { buffer, filename, headers: cols.map(headerText) };
 }
 
 /* ───────────────────────────── reading a filled sheet ───────────────────────────── */
 
-async function loadSheet(buffer) {
+async function loadSheet(buffer, type) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer.readUInt32BE(0) !== XLSX_MAGIC)
     throw keyed.badRequest(K.importNotXlsx);
   const wb = new ExcelJS.Workbook();
@@ -833,7 +1060,8 @@ async function loadSheet(buffer) {
   } catch {
     throw keyed.badRequest(K.importUnreadable);
   }
-  const sheet = wb.getWorksheet('Data') ?? wb.worksheets[0];
+  // The accounts template is filled in its own `Accounts` sheet; a renamed sheet still imports (first worksheet).
+  const sheet = wb.getWorksheet(dataSheetName(type)) ?? wb.getWorksheet('Data') ?? wb.worksheets[0];
   if (!sheet) throw keyed.badRequest(K.importNoWorksheet);
   return sheet;
 }
@@ -881,6 +1109,27 @@ function mapHeaders(sheet, cols) {
 async function loadContext({ type, categoryId }) {
   const rooms = await prisma.room.findMany({ select: { id: true, code: true } });
   const ctx = { roomByCode: new Map(rooms.map((r) => [norm(r.code), r])) };
+  if (type === 'accounts') {
+    // Kind + Identifier is the DB's unique key (`@@unique([kind, identifier])`): the sheet is matched on exactly
+    // that pair. `passwordEnc` is read only to answer "does this row really change anything?" — it is compared
+    // server-side and never leaves this context (the preview exposes field NAMES, never a value).
+    const accounts = await prisma.account.findMany({
+      select: {
+        id: true,
+        kind: true,
+        identifier: true,
+        email: true,
+        subcategory: true,
+        isWhatsAppBackup: true,
+        isActive: true,
+        notes: true,
+        passwordEnc: true,
+      },
+    });
+    ctx.accountByKey = new Map(accounts.map((a) => [`${a.kind}|${norm(a.identifier)}`, a]));
+    ctx.fileAccountKeys = new Map(); // "kind|identifier" → row number, to catch duplicates inside the file
+    return ctx;
+  }
   if (type === 'employees') {
     const [departments, employees] = await Promise.all([
       prisma.departmentTeam.findMany({ select: { id: true, name: true } }),
@@ -1305,6 +1554,176 @@ function validateEmployeeRow(cells, ctx, rowNumber) {
 }
 
 /**
+ * One account row (Phase 27). Kind + Identifier is the database's unique key, so that pair decides the action:
+ *
+ * @returns {{ values: object, errors: object[], skip: object|null, match: object|null,
+ *   plan: { data: object, fields: string[] }|null, filled: object, password: string|null }}
+ *   `values`    the parsed record — NEVER carries the password (only the boolean flags and the text columns);
+ *   `password`  the plaintext password of this row, kept apart on purpose: the preview never serialises it and the
+ *               apply encrypts it. Empty on an update means "keep the stored password";
+ *   `match`     the existing account this row updates (kind + identifier, case-insensitive on the identifier);
+ *   `plan`      the Prisma `data` of an update — only the cells the row fills that actually differ, plus
+ *               `passwordEnc` when the sheet's password is not the stored one. `fields` names them for the preview;
+ *   `skip`      the row repeats an account of this same file, or the file changes nothing at all.
+ */
+function validateAccountRow(cells, ctx, rowNumber) {
+  const errors = [];
+  const values = {};
+  const filled = {};
+  let password = null;
+  let skip = null;
+  let match = null;
+  let plan = null;
+  const text = (key) => cells.get(key)?.text ?? '';
+  const err = (column, key, params) =>
+    errors.push({ column: ctx.header(column), message: errorText(key, params), key, params: params ?? {} });
+
+  const kind = text('kind').toUpperCase();
+  if (!kind) err('kind', K.importAccountKindRequired);
+  else if (!ACCOUNT_KINDS.includes(kind)) err('kind', K.importAccountKindInvalid, { options: ACCOUNT_KINDS.join(', ') });
+  else values.kind = kind;
+
+  const identifier = text('identifier');
+  if (!identifier) err('identifier', K.importAccountIdentifierRequired);
+  else if (identifier.length > 200) err('identifier', K.importAccountIdentifierTooLong);
+  else values.identifier = identifier;
+
+  const passwordText = text('password');
+  if (passwordText.length > 500) err('password', K.importAccountPasswordTooLong);
+  else if (passwordText) {
+    password = passwordText; // plaintext; stays on this row object and is encrypted by the apply — never in values
+    filled.password = true;
+  }
+
+  // Kind + Identifier is the database's unique key: the pair is what a row updates, never a second row.
+  if (values.kind && values.identifier) {
+    const key = `${values.kind}|${norm(values.identifier)}`;
+    match = ctx.accountByKey.get(key) ?? null;
+    if (ctx.fileAccountKeys.has(key))
+      skip = {
+        column: 'identifier',
+        reason: errorText(K.importAccountDuplicateInFile, {
+          identifier: values.identifier,
+          row: ctx.fileAccountKeys.get(key),
+        }),
+      };
+    else ctx.fileAccountKeys.set(key, rowNumber);
+  }
+  // A new account cannot exist without a password; on an existing one an empty cell keeps the stored password.
+  if (!match && !passwordText) err('password', K.importAccountPasswordRequired);
+
+  // Email — optional; a GMAIL row defaults to its identifier, which must then be an address. On an update an empty
+  // cell keeps the stored email: an import never blanks a column the sheet does not mention.
+  const emailText = text('email');
+  if (emailText) {
+    if (emailText.length > 200 || !EMAIL_RE.test(emailText)) err('email', K.importAccountEmailInvalid);
+    else {
+      values.email = emailText;
+      filled.email = true;
+    }
+  } else if (values.kind === 'GMAIL') {
+    values.email = values.identifier ?? null;
+    if (!match) {
+      filled.email = true; // the create's default
+      if (values.identifier && !EMAIL_RE.test(values.identifier)) err('identifier', K.importAccountIdentifierEmail);
+    }
+  } else values.email = null;
+
+  // WhatsApp backup — yes / no, only meaningful for a GMAIL account; a non-GMAIL row that says yes is an error.
+  const backupText = text('whatsappBackup');
+  if (backupText) {
+    const yes = normalizeBoolean(backupText);
+    if (yes !== 'true' && yes !== 'false') err('whatsappBackup', K.importYesNoInvalid);
+    else if (yes === 'true' && values.kind && values.kind !== 'GMAIL') err('whatsappBackup', K.importBackupNotGmail);
+    else {
+      values.isWhatsAppBackup = yes === 'true';
+      filled.whatsappBackup = true;
+    }
+  } else values.isWhatsAppBackup = false;
+
+  // Active — yes / no, default yes (an empty cell on an update keeps the stored flag).
+  const activeText = text('active');
+  if (activeText) {
+    const yes = normalizeBoolean(activeText);
+    if (yes !== 'true' && yes !== 'false') err('active', K.importYesNoInvalid);
+    else {
+      values.isActive = yes === 'true';
+      filled.active = true;
+    }
+  } else values.isActive = true;
+
+  const subcategory = text('subcategory');
+  if (subcategory.length > 100) err('subcategory', K.importAccountSubcategoryTooLong);
+  else {
+    values.subcategory = subcategory || null;
+    filled.subcategory = subcategory !== '';
+  }
+
+  const notes = text('notes');
+  if (notes.length > 5000) err('notes', K.importNotesTooLong);
+  else {
+    values.notes = notes || null;
+    filled.notes = notes !== '';
+  }
+
+  // The UPDATE plan (mirrors the asset `updatePlan`): only the cells this row fills, and only when they differ.
+  // The password is compared by decrypting the stored one — a second import of the same sheet must be a `skip`,
+  // not a pointless re-encryption. The plaintext is never part of `values`, `plan.fields` names it 'password'.
+  if (match) {
+    const data = {};
+    const fields = [];
+    const differs = (a, b) => (a ?? null) !== (b ?? null);
+    if (filled.email && differs(values.email, match.email)) {
+      data.email = values.email;
+      fields.push('email');
+    }
+    if (filled.subcategory && differs(values.subcategory, match.subcategory)) {
+      data.subcategory = values.subcategory;
+      fields.push('subcategory');
+    }
+    if (filled.whatsappBackup && values.isWhatsAppBackup !== match.isWhatsAppBackup) {
+      data.isWhatsAppBackup = values.isWhatsAppBackup;
+      fields.push('isWhatsAppBackup');
+    }
+    if (filled.active && values.isActive !== match.isActive) {
+      data.isActive = values.isActive;
+      fields.push('isActive');
+    }
+    if (filled.notes && differs(values.notes, match.notes)) {
+      data.notes = values.notes;
+      fields.push('notes');
+    }
+    if (password) {
+      let same = false;
+      try {
+        same = decrypt(match.passwordEnc) === password;
+      } catch {
+        same = false; // an unreadable stored payload is a change, not a refusal
+      }
+      if (!same) {
+        data.passwordEnc = encrypt(password);
+        fields.push('password');
+      }
+    }
+    if (fields.length) plan = { data, fields };
+    else if (!skip && !errors.length) skip = { column: 'password', reason: errorText(K.importAccountUnchanged) };
+  }
+
+  return { values, errors, skip, match, plan, filled, password };
+}
+
+/** What the preview shows of the matched account: no `passwordEnc`, no assignment/link internals. */
+const accountSummary = (a) => ({
+  id: a.id,
+  kind: a.kind,
+  identifier: a.identifier,
+  email: a.email,
+  subcategory: a.subcategory,
+  isWhatsAppBackup: a.isWhatsAppBackup,
+  isActive: a.isActive,
+});
+
+/**
  * The UPDATE side of a matched row (Phase 24 §2): the Prisma `data` and the custom-field entries. Shared by the
  * preview (which reports `fields`) and the apply (which writes them).
  *
@@ -1356,9 +1775,13 @@ function publicRow(r) {
   if (r.noKey) out.noKey = true;
   if (r.action === 'skipped') out.reason = r.reason;
   if (r.action === 'update') {
-    out.asset = r.asset;
+    // An accounts row carries `account`, an assets row `asset` — and never any part of the update plan's password.
+    if (r.account) out.account = r.account;
+    else {
+      out.asset = r.asset;
+      out.restore = r.restore;
+    }
     out.matchedBy = r.matchedBy;
-    out.restore = r.restore;
     out.fields = r.fields;
   }
   return out;
@@ -1373,7 +1796,7 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
     matchByName: matchByName === true || matchByName === 'true',
   };
   const ctx = await loadContext({ type, categoryId });
-  const sheet = await loadSheet(buffer);
+  const sheet = await loadSheet(buffer, type);
   const cols = columnsFor({ type, fields: ctx.fields ?? [], lang: 'en', forTemplate: false, phone: ctx.isPhone });
   const { byCol, headerByKey, matched, unknown } = mapHeaders(sheet, cols);
   ctx.header = (key) => headerByKey.get(key) ?? key;
@@ -1390,8 +1813,13 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
       cells.set(key, { raw: cellRaw(cell), text });
     }
     if (!hasValue) continue; // fully empty row (styled but unused) — not a record
-    const parsed = type === 'assets' ? validateAssetRow(cells, ctx, r, opts) : validateEmployeeRow(cells, ctx, r);
+    let parsed;
+    if (type === 'assets') parsed = validateAssetRow(cells, ctx, r, opts);
+    else if (type === 'accounts') parsed = validateAccountRow(cells, ctx, r);
+    else parsed = validateEmployeeRow(cells, ctx, r);
     const entry = { row: r, values: parsed.values, errors: parsed.errors };
+    // The plaintext password rides on the internal row only: the apply encrypts it, `publicRow` never emits it.
+    if (parsed.password) entry.password = parsed.password;
     if (parsed.warnings?.length) entry.warnings = parsed.warnings;
     if (parsed.errors.length) entry.action = 'error'; // an invalid cell outranks "skipped": it needs fixing
     else if (parsed.skip) {
@@ -1399,19 +1827,26 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
       entry.reason = parsed.skip.reason;
     } else if (parsed.match) {
       entry.action = 'update';
-      const plan = updatePlan(ctx, parsed);
       entry.match = parsed.match;
-      entry.matchedBy = parsed.matchedBy;
-      entry.restore = parsed.restore;
-      entry.asset = {
-        id: parsed.match.id,
-        code: parsed.match.code,
-        name: parsed.match.name,
-        status: parsed.match.status,
-        condition: parsed.match.condition,
-      };
-      entry.plan = plan;
-      entry.fields = plan.fields;
+      // Assets report how the row was found (code / serial / imei / name); an accounts row is found by its key.
+      entry.matchedBy = type === 'accounts' ? 'kind+identifier' : parsed.matchedBy;
+      if (type === 'accounts') {
+        entry.account = accountSummary(parsed.match);
+        entry.plan = parsed.plan;
+        entry.fields = parsed.plan.fields;
+      } else {
+        const plan = updatePlan(ctx, parsed);
+        entry.restore = parsed.restore;
+        entry.asset = {
+          id: parsed.match.id,
+          code: parsed.match.code,
+          name: parsed.match.name,
+          status: parsed.match.status,
+          condition: parsed.match.condition,
+        };
+        entry.plan = plan;
+        entry.fields = plan.fields;
+      }
     } else {
       entry.action = 'create';
       // Phase 24 §4: a row with no key is still imported, but the row says what a second import will do. The warning
@@ -1439,6 +1874,10 @@ async function analyze({ type, categoryId, buffer, matchExisting, restoreArchive
  * A row may also carry `warnings` — sheet values it cannot store but that never block it (a phone column with no
  * IMEI, a no-key row): the row is still a create/update, the warning explains what was left out or what the next
  * import will do. `noKey: true` marks a row that has no match key.
+ *
+ * An accounts row (`type: 'accounts'`) carries `account` instead of `asset` on an update (id, kind, identifier,
+ * email, subcategory, isWhatsAppBackup, isActive) and `fields` naming what the row would change — `password` is a
+ * name in that list, never a value. A row that changes nothing is `skipped` with its reason.
  *
  * @param {{ type: string, categoryId?: string, buffer: Buffer, matchExisting?: 'update'|'reject',
  *   restoreArchived?: boolean, matchByName?: boolean }} opts
@@ -1525,6 +1964,31 @@ async function updateAssetRow(tx, ctx, r, actor) {
 }
 
 /**
+ * The accounts half of an apply (Phase 27): create the credential, or refresh the matched one with the plan's
+ * `data`. The password is encrypted here — the plaintext only ever lived on the preview row — and the row never
+ * touches `assetId` or `currentAssignmentId`: importing an account creates/updates a credential, nothing else.
+ */
+async function createAccountRow(tx, r) {
+  return tx.account.create({
+    data: {
+      kind: r.values.kind,
+      identifier: r.values.identifier,
+      email: r.values.email ?? null,
+      subcategory: r.values.subcategory ?? null,
+      passwordEnc: encrypt(r.password),
+      isWhatsAppBackup: r.values.kind === 'GMAIL' && r.values.isWhatsAppBackup === true,
+      isActive: r.values.isActive !== false,
+      notes: r.values.notes ?? null,
+    },
+    select: { id: true },
+  });
+}
+
+async function updateAccountRow(tx, r) {
+  return tx.account.update({ where: { id: r.match.id }, data: r.plan.data, select: { id: true } });
+}
+
+/**
  * POST /import/apply — write the valid rows in one transaction (the whole file, never per row half-way: an
  * unexpected database error rolls the import back and leaves the inventory as it was).
  *
@@ -1532,7 +1996,8 @@ async function updateAssetRow(tx, ctx, r, actor) {
  * plus the opt-in name + room pass for rows that carry no key). `restored` is the part of `updated` that came back
  * from DISPOSED to AVAILABLE. Every changed asset gets its own `import.update` audit row (its `matchedBy` says how
  * it was found, `name` included); the route adds the summary row. Employees are create-only — skipped rows are the
- * ones that repeat an earlier row of the same file.
+ * ones that repeat an earlier row of the same file. Accounts are an upsert on (kind, identifier): the update plan
+ * was built by the preview, so both agree; skipped rows repeat an earlier row of the file or change nothing.
  *
  * @returns {{ created: number, updated: number, restored: number,
  *   errors: Array<{row:number, errors:Array}>, skipped: Array<{row:number, reason:string}>,
@@ -1553,6 +2018,7 @@ async function apply({ type, categoryId, buffer, matchExisting, restoreArchived,
       async (tx) => {
         for (const r of creates) {
           if (type === 'assets') await createAssetRow(tx, ctx, r.values);
+          else if (type === 'accounts') await createAccountRow(tx, r);
           else
             await tx.employee.create({
               data: {
@@ -1566,7 +2032,10 @@ async function apply({ type, categoryId, buffer, matchExisting, restoreArchived,
               },
             });
         }
-        for (const r of updates) await updateAssetRow(tx, ctx, r, actor);
+        for (const r of updates) {
+          if (type === 'accounts') await updateAccountRow(tx, r);
+          else await updateAssetRow(tx, ctx, r, actor);
+        }
       },
       { timeout: 60000, maxWait: 15000 },
     );
