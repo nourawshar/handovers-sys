@@ -442,6 +442,7 @@
     "backupAccountManual": "اكتب عنوانًا آخر…",
     "backupAccountSearch": "اكتب للبحث في الحسابات…",
     "backupAccountNotFound": "لا يوجد حساب احتياطي مطابق. تُعرض فقط حسابات Gmail النشطة وغير المستخدمة والمحددة كـ«نسخ احتياطي لواتساب» — فعّل هذا الخيار من صفحة الحسابات.",
+    "backupAccountSelected": "المحدد",
     "backupAccountManualAria": "عنوان Gmail الاحتياطي",
     "accountSearch": "اكتب لتصفية الحسابات…",
     "accountPlaceholder": "— لا شيء —",

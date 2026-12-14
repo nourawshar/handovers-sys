@@ -390,6 +390,7 @@
     "backupAccountManual": "Type another address…",
     "backupAccountSearch": "Type to filter accounts…",
     "backupAccountNotFound": "No backup account matches. Only Gmail accounts that are active, free and ticked as “WhatsApp backup” are listed — open Accounts and tick that box on the one you need.",
+    "backupAccountSelected": "Selected",
     "backupAccountManualAria": "Backup Gmail address",
     "accountSearch": "Type to filter accounts…",
     "accountPlaceholder": "— none —",

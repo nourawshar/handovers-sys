@@ -390,6 +390,7 @@
     "backupAccountManual": "Başka bir adres yaz…",
     "backupAccountSearch": "Hesap aramak için yazın…",
     "backupAccountNotFound": "Eşleşen yedekleme hesabı yok. Yalnızca etkin, boşta ve “WhatsApp yedekleme hesabı” olarak işaretlenmiş Gmail hesapları listelenir — Hesaplar sayfasında o hesabı işaretleyin.",
+    "backupAccountSelected": "Seçilen",
     "backupAccountManualAria": "Yedek Gmail adresi",
     "accountSearch": "Hesap filtrelemek için yazın…",
     "accountPlaceholder": "— yok —",

@@ -288,15 +288,22 @@ export function WaFields({ wa, onChange, required, title, backupAccounts = [], o
             ]}
             value={wa.backupAccount}
             onChange={(v) => {
-              // A tracked account clears the typed address (the server mirrors the account's own email into the
-              // text column); "Type another address…" clears the link and reveals the box below.
-              set({ backupAccount: v, backupEmail: v === MANUAL_BACKUP ? wa.backupEmail : '' })
+              // A tracked account keeps its own address in the draft so the field can always NAME what is
+              // selected, even if the option list is momentarily refetching. The payload ignores it for a
+              // linked account (the server mirrors the account's real email), it is display state only.
+              const label = v === MANUAL_BACKUP ? wa.backupEmail : (backupAccounts.find((a) => a.value === v)?.label ?? '')
+              set({ backupAccount: v, backupEmail: label })
             }}
             placeholder={t('phone.backupAccountSearch')}
             selectPlaceholder={t('phone.backupAccountNone')}
             notFound={t('phone.backupAccountNotFound')}
             onSearch={onBackupSearch}
           />
+          {!manual && wa.backupAccount && wa.backupEmail && (
+            <p className="mt-1 text-xs text-slate-500">
+              {t('phone.backupAccountSelected')}: <span className="font-mono font-semibold text-slate-800" dir="ltr">{wa.backupEmail}</span>
+            </p>
+          )}
           {manual && (
             <Input
               className="mt-2"
