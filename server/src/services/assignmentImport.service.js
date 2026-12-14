@@ -23,6 +23,21 @@
  * Draft semantics are the app's own (`assignment.service.createDraft`): status DRAFT, no assignedAt, the
  * primary asset reserved through an active AssignmentItem, and the asset itself left AVAILABLE and
  * unheld. Activation stays a deliberate, separate action.
+ *
+ * ── The seat (work identity) rules this import enforces ──────────────────────────────────────────────
+ * A handover is recorded under a SEAT, and a seat is never borrowed (Phase 26 follow-up):
+ *
+ *   - a PHONE line is looked up by its Work name; a seat a live (DRAFT or ACTIVE) handover gives to a
+ *     DIFFERENT employee is refused with `seatBelongsToAnotherEmployee`, and a PHONE line with no Work
+ *     name is refused with `workNameRequired` (the receipt prints the seat). A seat that does not exist
+ *     yet is created for the line's own employee — their room and department — in the apply transaction;
+ *   - a non-PHONE line keeps a seat only when its employee is in the Call Center department and that seat
+ *     already exists (and is not someone else's); otherwise it carries `workIdentityId: null`. A laptop
+ *     is not handed over "as a seat".
+ *
+ * The schema has no WorkIdentity→Employee column, so "belongs to" is judged by the only ownership
+ * evidence it keeps: a live assignment on the seat, plus the claims of the earlier lines of this same
+ * file. The seat name is never treated as a hint that any seat of that name will do.
  */
 
 const ExcelJS = require('exceljs');
@@ -228,7 +243,7 @@ function readRows(sheet, columns) {
  * accessories — one query each, no per-row round trips).
  */
 async function loadContext() {
-  const [assets, activeItems, employees, departments, rooms] = await Promise.all([
+  const [assets, activeItems, employees, departments, rooms, seats, liveSeatUses] = await Promise.all([
     prisma.asset.findMany({
       select: {
         id: true,
@@ -243,10 +258,30 @@ async function loadContext() {
     // The partial unique index allows ONE active item per asset, so every asset has at most one holder.
     prisma.assignmentItem.findMany({ where: { isActive: true }, select: { assetId: true, assignment: { select: { assignmentCode: true, status: true } } } }),
     prisma.employee.findMany({
-      select: { id: true, fullName: true, departmentTeamId: true, departmentTeam: { select: { name: true } }, room: { select: { code: true } } },
+      select: {
+        id: true,
+        fullName: true,
+        departmentTeamId: true,
+        departmentTeam: { select: { name: true, type: true } },
+        room: { select: { id: true, code: true } },
+      },
     }),
     prisma.departmentTeam.findMany({ select: { id: true, name: true } }),
     prisma.room.findMany({ select: { id: true, code: true } }),
+    // Every seat once — a line is matched to one by name (and its room), never through a per-row query.
+    prisma.workIdentity.findMany({ select: { id: true, name: true, roomId: true, departmentTeamId: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }] }),
+    // The only ownership evidence the schema keeps: who a seat is handed to right now. A live handover
+    // (DRAFT reserves, ACTIVE holds) means the seat is that employee's — it is never lent to a second one.
+    prisma.assignment.findMany({
+      where: { workIdentityId: { not: null }, status: { in: ['DRAFT', 'ACTIVE'] } },
+      select: {
+        workIdentityId: true,
+        employeeId: true,
+        assignmentCode: true,
+        status: true,
+        employee: { select: { fullName: true } },
+      },
+    }),
   ]);
 
   const ctx = {
@@ -256,6 +291,14 @@ async function loadContext() {
     employeesById: new Map(employees.map((e) => [e.id, e])),
     departmentByName: new Map(departments.map((d) => [foldName(d.name), d])),
     roomByCode: new Map(rooms.map((r) => [foldName(r.code), r])),
+    /** folded seat name → the seats that carry it (the same name may sit in more than one room). */
+    seatsByName: new Map(),
+    /** seat id → the live handover that gives the seat to an employee ({ employeeId, employeeName, assignmentCode }). */
+    seatHolders: new Map(),
+    /** seat key (`id:<seatId>` / `new:<folded name>`) → the line of THIS file that claimed it first. */
+    seatClaims: new Map(),
+    /** folded seat name → a seat this file will create in the apply transaction (created once, never twice). */
+    newSeats: new Map(),
     /** code → line, filled while the rows are validated: one file may not list an asset twice. */
     codesSeen: new Map(),
   };
@@ -264,6 +307,23 @@ async function loadContext() {
     const list = ctx.employeesByName.get(key);
     if (list) list.push(e);
     else ctx.employeesByName.set(key, [e]);
+  }
+  for (const seat of seats) {
+    const key = foldName(seat.name);
+    const list = ctx.seatsByName.get(key);
+    if (list) list.push(seat);
+    else ctx.seatsByName.set(key, [seat]);
+  }
+  for (const use of liveSeatUses) {
+    // One seat, one live handover in practice; an ACTIVE handover outranks a DRAFT if both ever exist.
+    const held = ctx.seatHolders.get(use.workIdentityId);
+    if (held && !(held.status === 'DRAFT' && use.status === 'ACTIVE')) continue;
+    ctx.seatHolders.set(use.workIdentityId, {
+      employeeId: use.employeeId,
+      employeeName: use.employee?.fullName ?? null,
+      assignmentCode: use.assignmentCode ?? null,
+      status: use.status,
+    });
   }
   return ctx;
 }
@@ -337,6 +397,109 @@ function readCondition(value, entry) {
   return 'GOOD';
 }
 
+/* ───────────────────────────── the seat (work identity) ───────────────────────────── */
+
+/**
+ * Among the seats that carry one name, the one the line means: the row's own room first, then a seat with
+ * no room yet, then the first (deterministic — the list comes from one ordered query).
+ */
+function pickSeat(seats, roomId) {
+  if (!seats.length) return null;
+  if (roomId) {
+    const inRoom = seats.find((s) => s.roomId === roomId);
+    if (inRoom) return inRoom;
+  }
+  return seats.find((s) => !s.roomId) ?? seats[0];
+}
+
+/** The department a seat created for this line is filed under: the line's Department when the file knows
+ *  it, else the employee's own (the phone wizard's rule). */
+function seatDepartmentId(ctx, entry, employee) {
+  const byName = ctx.departmentByName.get(foldName(entry.department));
+  return byName?.id ?? employee?.departmentTeamId ?? null;
+}
+
+/**
+ * Give the line the seat it may carry — or refuse it. Nothing is written here; a brand-new seat is PLANNED
+ * and created in the apply transaction, so a refused file leaves no seat behind either.
+ *
+ * The card's two rules (see the header):
+ *   - `phone` (Kind=PHONE): the Work name is the seat, and it is required — an empty one is
+ *     `workNameRequired`. The seat is looked up by name; one that a live handover (or an earlier line of
+ *     this file) gives to a DIFFERENT employee is `seatBelongsToAnotherEmployee`, never reused. A seat
+ *     that does not exist is created for this line's own employee (room + department).
+ *   - anything else: a seat is kept only for a Call Center employee whose seat already exists and is not
+ *     someone else's. The line never creates a seat; otherwise it carries none at all.
+ *
+ * `entry.seat` is `{ id, name }` for an existing seat, `{ id: null, name, planned: true }` for one this file
+ * will create, or null. Callers write `workIdentityId` from it.
+ */
+function assignSeat(entry, ctx, phone) {
+  entry.seat = null;
+  const employee = entry.employeeId ? ctx.employeesById.get(entry.employeeId) : null;
+  if (!employee) return; // the row already carries "employee not found" — there is no seat to decide
+
+  if (!phone && employee.departmentTeam?.type !== 'CALLCENTER') {
+    // Rule 2: a non-Call-Center ASSET line carries no work identity, whatever its Work name says.
+    return;
+  }
+
+  const name = norm(entry.workName);
+  if (!name) {
+    if (phone) {
+      entry.errors.push({
+        code: 'workNameRequired',
+        message: 'a PHONE row must name its seat in Work name — the handover receipt prints it',
+      });
+    }
+    return;
+  }
+
+  const roomId = ctx.roomByCode.get(foldName(entry.room))?.id ?? employee.room?.id ?? null;
+  const seat = pickSeat(ctx.seatsByName.get(foldName(name)) ?? [], roomId);
+  const key = seat ? `id:${seat.id}` : `new:${foldName(name)}`;
+  const held = seat ? ctx.seatHolders.get(seat.id) ?? null : null;
+  const claimed = held ?? ctx.seatClaims.get(key) ?? null;
+
+  if (claimed && claimed.employeeId !== entry.employeeId) {
+    if (phone) {
+      entry.errors.push({
+        code: 'seatBelongsToAnotherEmployee',
+        message: `the seat "${name}" belongs to another employee (${claimed.employeeName ?? 'unknown'}) — a work identity is never borrowed`,
+      });
+    }
+    return; // an ASSET line carries no seat rather than someone else's
+  }
+
+  if (seat) {
+    entry.seat = { id: seat.id, name: seat.name };
+    // A line that already fails does not claim anything — a broken row must not block a colleague's line.
+    if (!entry.errors.length) ctx.seatClaims.set(key, { employeeId: entry.employeeId, employeeName: entry.employeeName, line: entry.line });
+    return;
+  }
+
+  if (!phone) {
+    // An ASSET line never creates a seat — it may ride one this same file is creating for ITS employee
+    // (the phone line above it), never one that does not exist.
+    const planned = ctx.newSeats.get(foldName(name));
+    if (planned && planned.employeeId === entry.employeeId) entry.seat = { id: null, name, planned: true };
+    return;
+  }
+
+  // A new seat, created in the apply transaction for this line's own employee — never shared.
+  const plan = ctx.newSeats.get(foldName(name)) ?? {
+    name,
+    roomId,
+    departmentTeamId: seatDepartmentId(ctx, entry, employee),
+    employeeId: entry.employeeId,
+    employeeName: entry.employeeName,
+    line: entry.line,
+  };
+  ctx.newSeats.set(foldName(name), plan);
+  if (!entry.errors.length) ctx.seatClaims.set(key, plan);
+  entry.seat = { id: null, name, planned: true };
+}
+
 /* ───────────────────────────── per-line validation ───────────────────────────── */
 
 /**
@@ -362,6 +525,8 @@ function validateProposalRow({ line, cells }, ctx) {
     room: norm(cells.room) || null,
     condition: null,
     notes: norm(cells.notes) || null,
+    /** the work identity the line may carry: { id, name } | { id:null, name, planned } | null (see assignSeat) */
+    seat: null,
     status: 'ready',
     errors,
     warnings,
@@ -408,6 +573,9 @@ function validateProposalRow({ line, cells }, ctx) {
     entry.employeeName = person.fullName;
   }
 
+  // ── the seat: a PHONE handover always has one and never borrows it (see assignSeat)
+  assignSeat(entry, ctx, entry.kind === 'PHONE');
+
   entry.condition = readCondition(cells.condition, entry);
   entry.status = errors.length ? 'error' : warnings.length ? 'warning' : 'ready';
   return entry;
@@ -439,6 +607,8 @@ function validateAccessoryRow({ line, cells }, ctx) {
     attachedToPhone: null,
     becomesOwnRow: false,
     notes: norm(cells.notes) || null,
+    /** the work identity the line may carry once it is known whether it becomes its own handover (assignSeat) */
+    seat: null,
     status: 'ready',
     errors,
     warnings,
@@ -485,7 +655,7 @@ function validateAccessoryRow({ line, cells }, ctx) {
  *     accessory becomes its own ASSET handover; a dangling `Attach to` is a WARNING, exactly as the card
  *     says, because the accessory itself is fine.
  */
-function wireAccessories(rows, accessories) {
+function wireAccessories(rows, accessories, ctx) {
   for (const acc of accessories) {
     const target = acc.attachTo ? rows.find((r) => r.assetCode && fold(r.assetCode) === fold(acc.attachTo)) : null;
     const usable = target && target.kind === 'PHONE' && target.status !== 'error' && !target.errors.length;
@@ -521,6 +691,13 @@ function wireAccessories(rows, accessories) {
       }
       if (!acc.employeeId) acc.errors.push({ code: 'employeeNotFound', message: 'employee not found' });
     }
+    // Its own handover follows the line's kind: a phone accessory that became its own PHONE handover needs its
+    // seat like any phone; anything else carries a seat only for a Call Center employee's existing seat. An
+    // accessory that rides along as an item of a phone's draft carries none.
+    if (acc.becomesOwnRow) {
+      const asset = acc.assetCode ? ctx.assetByCode.get(fold(acc.assetCode)) : null;
+      assignSeat(acc, ctx, Boolean(asset && isPhoneAsset(asset)));
+    }
     acc.status = acc.errors.length ? 'error' : acc.warnings.length ? 'warning' : 'ready';
   }
 }
@@ -553,7 +730,7 @@ async function analyze(buffer) {
   const accessorySheet = findSheet(wb, ACCESSORIES_SHEET);
   const accessorySheetRows = accessorySheet ? readRows(accessorySheet, ACCESSORY_COLUMNS) : { rows: [], matched: [], ignored: [] };
   const accessories = accessorySheetRows.rows.map((r) => validateAccessoryRow(r, ctx));
-  wireAccessories(rows, accessories);
+  wireAccessories(rows, accessories, ctx);
 
   const all = [...rows, ...accessories];
   const summary = {
@@ -590,55 +767,35 @@ async function preview(buffer) {
 /* ───────────────────────────── apply ───────────────────────────── */
 
 /**
- * The WorkIdentity a line's Work name stands for: the phone wizard's own seat rule (name + room, upserted
- * on the fly), resolved once per work name per run so one import never creates two seats for one person.
+ * The id of the seat a line's draft is recorded under. An existing seat was already resolved by validation;
+ * a seat PLANNED there is created here — inside the apply transaction, once per seat (two lines of one file
+ * may name the same new seat), so a refused import leaves no seat behind either.
  *
- * An existing seat is reused when its name matches; when the seat has no room and the line knows the room,
- * the room is filled in once (a seat created by an earlier computer line has no room yet, and the phone
- * line of the same person names it). If the same name exists only in another room, that seat is reused
- * when the line has no room of its own, otherwise a seat in the line's room is created.
+ * @param {Map<object, string>} cache planned seat → created seat id
+ * @returns {Promise<string|null>}
  */
-async function resolveSeat(tx, cache, { workName, departmentTeamId, roomId }) {
-  const name = norm(workName);
-  if (!name) return null;
-  const key = foldName(name);
-  const cached = cache.get(key);
-  if (cached) {
-    if (!cached.roomId && roomId) {
-      const filled = await tx.workIdentity.update({ where: { id: cached.id }, data: { roomId }, select: { id: true, name: true, roomId: true, departmentTeamId: true } });
-      cache.set(key, filled);
-      return filled;
-    }
-    return cached;
-  }
+async function ensureSeat(tx, ctx, entry, cache) {
+  if (!entry.seat) return null;
+  if (entry.seat.id) return entry.seat.id;
 
-  const seats = await tx.workIdentity.findMany({
-    where: { name: { equals: name, mode: 'insensitive' } },
-    select: { id: true, name: true, roomId: true, departmentTeamId: true },
-  });
-  let seat =
-    seats.find((s) => s.roomId === (roomId ?? null) && s.departmentTeamId === (departmentTeamId ?? null)) ??
-    seats.find((s) => s.roomId === (roomId ?? null)) ??
-    seats.find((s) => !s.roomId) ??
-    (roomId ? null : seats[0] ?? null);
-
-  if (!seat) {
+  const plan = ctx.newSeats.get(foldName(entry.seat.name));
+  if (!plan) return null;
+  if (cache.has(plan)) return cache.get(plan);
+  let seat;
+  try {
     seat = await tx.workIdentity.create({
-      data: { name, roomId: roomId ?? null, departmentTeamId: departmentTeamId ?? null, isActive: true },
-      select: { id: true, name: true, roomId: true, departmentTeamId: true },
+      data: { name: plan.name, roomId: plan.roomId ?? null, departmentTeamId: plan.departmentTeamId ?? null, isActive: true },
+      select: { id: true },
     });
-  } else if (!seat.roomId && roomId) {
-    seat = await tx.workIdentity.update({ where: { id: seat.id }, data: { roomId }, select: { id: true, name: true, roomId: true, departmentTeamId: true } });
+  } catch (e) {
+    // The same seat was created between validation and this write (a concurrent import): reuse it, never
+    // fail the whole file on a duplicate the file itself did not cause. Any other error is real.
+    if (e.code !== 'P2002') throw e;
+    seat = await tx.workIdentity.findFirst({ where: { name: plan.name, roomId: plan.roomId ?? null }, select: { id: true } });
+    if (!seat) throw e;
   }
-  cache.set(key, seat);
-  return seat;
-}
-
-/** The department a seat belongs to: the line's Department when it exists, else the employee's own. */
-function seatPlace(ctx, entry) {
-  const dept = ctx.departmentByName.get(foldName(entry.department)) ?? (entry.employeeId ? ctx.employeesById.get(entry.employeeId)?.departmentTeam : null);
-  const room = ctx.roomByCode.get(foldName(entry.room)) ?? null;
-  return { departmentTeamId: dept?.id ?? null, roomId: room?.id ?? null };
+  cache.set(plan, seat.id);
+  return seat.id;
 }
 
 /**
@@ -647,14 +804,14 @@ function seatPlace(ctx, entry) {
  * before it can ever be activated and with the attached accessories as BUNDLED items.
  * Nothing here touches the assets themselves: a draft reserves, it does not hold.
  */
-async function createDraft(tx, { entry, employeeId, seat, items, type, now, userId }) {
+async function createDraft(tx, { entry, employeeId, workIdentityId, items, type, now, userId }) {
   const code = await svc.nextAssignmentCode(tx);
   const assignment = await tx.assignment.create({
     data: {
       assignmentCode: code,
       type,
       employeeId,
-      workIdentityId: seat?.id ?? null,
+      workIdentityId: workIdentityId ?? null,
       assetId: entry.assetId,
       status: 'DRAFT',
       expectedReturnAt: null,
@@ -716,8 +873,7 @@ async function applyProposal(buffer, userId) {
       const created = [];
 
       for (const entry of data.rows) {
-        const place = seatPlace(ctx, entry);
-        const seat = await resolveSeat(tx, seatCache, { workName: entry.workName, ...place });
+        const workIdentityId = await ensureSeat(tx, ctx, entry, seatCache);
         const isPhone = entry.kind === 'PHONE';
         const attached = isPhone ? data.accessories.filter((a) => a.attachedToPhone && fold(a.attachedToPhone) === fold(entry.assetCode)) : [];
         const items = [
@@ -727,7 +883,7 @@ async function applyProposal(buffer, userId) {
         const assignment = await createDraft(tx, {
           entry,
           employeeId: entry.employeeId,
-          seat,
+          workIdentityId,
           items,
           type: isPhone ? 'PHONE' : typeForCategory(ctx.assetByCode.get(fold(entry.assetCode))),
           now,
@@ -743,6 +899,8 @@ async function applyProposal(buffer, userId) {
           employeeId: entry.employeeId,
           employeeName: entry.employeeName,
           assetCode: entry.assetCode,
+          workIdentityId: assignment.workIdentityId ?? null,
+          workIdentity: entry.seat?.name ?? null,
           items: items.length,
           accessories: attached.map((a) => a.assetCode),
         });
@@ -751,13 +909,12 @@ async function applyProposal(buffer, userId) {
       for (const entry of ownRowAccessories) {
         const asset = ctx.assetByCode.get(fold(entry.assetCode));
         const isPhone = asset ? isPhoneAsset(asset) : false;
-        const place = seatPlace(ctx, entry);
-        const seat = await resolveSeat(tx, seatCache, { workName: entry.workName, ...place });
+        const workIdentityId = await ensureSeat(tx, ctx, entry, seatCache);
         const items = [{ assetId: entry.assetId, role: 'PRIMARY', conditionAtHandover: entry.condition }];
         const assignment = await createDraft(tx, {
           entry,
           employeeId: entry.employeeId,
-          seat,
+          workIdentityId,
           items,
           type: isPhone ? 'PHONE' : typeForCategory(asset),
           now,
@@ -773,6 +930,8 @@ async function applyProposal(buffer, userId) {
           employeeId: entry.employeeId,
           employeeName: entry.employeeName,
           assetCode: entry.assetCode,
+          workIdentityId: assignment.workIdentityId ?? null,
+          workIdentity: entry.seat?.name ?? null,
           items: 1,
           accessories: [],
         });

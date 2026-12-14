@@ -158,6 +158,12 @@ let cableCat;
 let employee;
 /** Employees the work-name fallback resolves to. */
 let workEmployee;
+/** A hospital (non-Call-Center) employee: a laptop in their hands carries no seat. */
+let hospitalEmployee;
+/** A seat handed to `workEmployee` RIGHT NOW (a live handover) — never borrowable. */
+let heldSeat;
+/** A seat nobody holds: a Call Center ASSET row may keep it. */
+let freeSeat;
 /** The assignment code that holds the "already handed over" fixture. */
 let heldAssignmentCode;
 const fx = {}; // code → asset, filled in before()
@@ -229,6 +235,16 @@ before(async () => {
   fx.cable = await makeAsset(`${MARK}-CABLE`, cableCat.id);
   fx.allGood = await makeAsset(`${MARK}-ALLGOOD`, laptopsCat.id);
   fx.fallback = await makeAsset(`${MARK}-FALLBACK`, laptopsCat.id);
+  // Seat-rule fixtures.
+  fx.noSeatPhone = await makeAsset(`${MARK}-PHONE-NOSEAT`, phonesCat.id);
+  fx.newSeatPhone = await makeAsset(`${MARK}-PHONE-NEWSEAT`, phonesCat.id);
+  fx.borrowPhone = await makeAsset(`${MARK}-PHONE-BORROW`, phonesCat.id);
+  fx.hospitalLaptop = await makeAsset(`${MARK}-HOSPITAL-LAPTOP`, laptopsCat.id);
+  fx.ccLaptop = await makeAsset(`${MARK}-CC-LAPTOP`, laptopsCat.id);
+  fx.accPhone = await makeAsset(`${MARK}-ACC-PHONE`, phonesCat.id);
+  fx.accAttached = await makeAsset(`${MARK}-ACC-ATTACHED`, cableCat.id);
+  fx.accOrphan = await makeAsset(`${MARK}-ACC-ORPHAN`, cableCat.id);
+  fx.seatHeld = await makeAsset(`${MARK}-SEAT-HELD`, laptopsCat.id);
 
   // The held laptop really is held: an ordinary ACTIVE generic handover for it.
   const heldFor = await prisma.employee.findFirst({ where: { fullName: 'Sofia Petrova' } });
@@ -237,6 +253,31 @@ before(async () => {
   });
   assert.equal(held.status, 201, `seed the held asset: ${JSON.stringify(held.body)}`);
   heldAssignmentCode = held.body.data.assignmentCode;
+
+  // Two seats: one `workEmployee` holds right now (a live handover), one nobody holds.
+  heldSeat = await prisma.workIdentity.create({
+    data: { name: `${MARK} HELD SEAT`, roomId: roomTR1.id, departmentTeamId: deptCallCenter.id },
+  });
+  freeSeat = await prisma.workIdentity.create({
+    data: { name: `${MARK} FREE SEAT`, roomId: roomTR1.id, departmentTeamId: deptCallCenter.id },
+  });
+  const seatHeld = await admin.req('POST', '/assignments/generic', {
+    body: {
+      type: 'LAPTOP',
+      employeeId: workEmployee.id,
+      assetId: fx.seatHeld.id,
+      workIdentity: { name: heldSeat.name, roomId: roomTR1.id, departmentTeamId: deptCallCenter.id },
+    },
+  });
+  assert.equal(seatHeld.status, 201, `seed the held seat: ${JSON.stringify(seatHeld.body)}`);
+  assert.equal(seatHeld.body.data.workIdentity.id, heldSeat.id, 'the seat is live on workEmployee');
+
+  // A hospital employee: their handovers belong to no seat.
+  const hospitalDept = await prisma.departmentTeam.findFirst({ where: { type: 'HOSPITAL' } });
+  assert.ok(hospitalDept, 'a hospital department exists in the seed');
+  hospitalEmployee = await prisma.employee.create({
+    data: { fullName: `P26A Hospital ${RUN}`, departmentTeamId: hospitalDept.id, roomId: roomTR1.id },
+  });
 });
 
 after(async () => {
@@ -348,7 +389,7 @@ test('preview: a code listed twice in one file is "listed twice in this file"', 
 test('preview: kind vs the asset category — "kind says PHONE but the asset is a Computer" and "phone rows must use Kind=PHONE"', async () => {
   const wb = await workbook({
     proposal: [
-      approvedRow({ kind: 'PHONE', code: fx.computerAsPhone.code, employee: employee.fullName }),
+      approvedRow({ kind: 'PHONE', code: fx.computerAsPhone.code, employee: employee.fullName, workName: `Seat ${RUN}`, room: 'TR1' }),
       approvedRow({ kind: 'ASSET', code: fx.phoneAsAsset.code, employee: employee.fullName }),
     ],
   });
@@ -363,7 +404,7 @@ test('preview: kind vs the asset category — "kind says PHONE but the asset is 
 
 test('preview: an accessory whose "Attach to" is not a phone in this file is a WARNING and becomes its own ASSET row', async () => {
   const wb = await workbook({
-    proposal: [approvedRow({ kind: 'PHONE', code: fx.phone.code, employee: employee.fullName, room: 'TR1' })],
+    proposal: [approvedRow({ kind: 'PHONE', code: fx.phone.code, employee: employee.fullName, workName: `Seat ${RUN}`, room: 'TR1' })],
     accessories: [accessoryRow({ code: fx.cable.code, employee: employee.fullName, attachTo: `${MARK}-NOT-IN-FILE` })],
   });
   const r = await preview(admin, wb);
@@ -375,6 +416,41 @@ test('preview: an accessory whose "Attach to" is not a phone in this file is a W
   assert.match(warningOf(cable), /not a phone handover in this file — the accessory becomes its own ASSET handover/);
   assert.equal(r.body.data.summary.warning, 1);
   assert.equal(r.body.data.summary.error, 0, 'a dangling attach never blocks the file');
+});
+
+/* ───────────────────── 2b. the seat: a phone always has one, and never borrows it ───────────────────── */
+
+test('preview: a PHONE row with no Work name is an error — the receipt prints the seat', async () => {
+  const wb = await workbook({
+    proposal: [approvedRow({ kind: 'PHONE', code: fx.noSeatPhone.code, employee: employee.fullName, room: 'TR1' })],
+  });
+  const r = await preview(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [row] = r.body.data.rows;
+  assert.equal(row.status, 'error', 'a phone handover without its seat is incomplete');
+  assert.equal(row.errors[0].code, 'workNameRequired');
+  assert.match(errorOf(row), /must name its seat in Work name/);
+});
+
+test('preview: a PHONE row whose Work name is another employee\'s seat is an error — a work identity is never borrowed', async () => {
+  const wb = await workbook({
+    proposal: [
+      approvedRow({ kind: 'PHONE', code: fx.borrowPhone.code, employee: employee.fullName, workName: heldSeat.name, room: 'TR1' }),
+      // The same Work name on an ASSET line is no borrow: that line carries no seat at all.
+      approvedRow({ kind: 'ASSET', code: fx.ccLaptop.code, employee: employee.fullName, workName: heldSeat.name, room: 'TR1' }),
+    ],
+  });
+  const r = await preview(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [phoneLine, assetLine] = r.body.data.rows;
+  assert.equal(phoneLine.status, 'error');
+  assert.equal(phoneLine.errors[0].code, 'seatBelongsToAnotherEmployee');
+  assert.equal(
+    errorOf(phoneLine),
+    `the seat "${heldSeat.name}" belongs to another employee (${workEmployee.fullName}) — a work identity is never borrowed`,
+  );
+  assert.equal(assetLine.status, 'ready', 'an ASSET line carries no seat rather than another employee\'s');
+  assert.equal(r.body.data.summary.error, 1, 'only the phone line blocks the file');
 });
 
 /* ───────────────────────────── 3. apply ───────────────────────────── */
@@ -402,6 +478,8 @@ test('apply: creates DRAFTs only (assets stay AVAILABLE), the phone draft carrie
   const phoneDraft = d.drafts.find((x) => x.kind === 'PHONE');
   const laptopDraft = d.drafts.find((x) => x.kind === 'ASSET');
   assert.equal(phoneDraft.type, 'PHONE');
+  assert.equal(phoneDraft.workIdentity, `Seat ${RUN}`, 'the phone draft is recorded under its seat');
+  assert.equal(laptopDraft.workIdentity, `Seat ${RUN}`, 'the same employee\'s ASSET line rides the seat this file creates for them');
   assert.deepEqual(phoneDraft.accessories.sort(), [fx.sim1.code, fx.sim2.code].sort());
   assert.equal(phoneDraft.items, 3, 'PRIMARY + the two accessories');
   assert.equal(laptopDraft.type, 'LAPTOP');
@@ -475,6 +553,86 @@ test('apply: a dangling accessory attach creates the accessory as its own ASSET 
   const detail = await admin.req('GET', `/assignments/${draft.assignmentId}`);
   assert.equal(detail.body.data.status, 'DRAFT');
   assert.equal(detail.body.data.notes, `Imported ${new Date().toISOString().slice(0, 10)} from assignment proposal, line 2`);
+});
+
+test('apply: a PHONE row for an employee with no seat yet creates it for them (the row\'s room and department)', async () => {
+  const seatName = `${MARK} NEW SEAT`;
+  const wb = await workbook({
+    proposal: [
+      approvedRow({ kind: 'PHONE', code: fx.newSeatPhone.code, employee: employee.fullName, workName: seatName, department: 'Call Center', room: 'TR1' }),
+    ],
+  });
+  const r = await apply(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [draft] = r.body.data.drafts;
+  assert.equal(draft.kind, 'PHONE');
+  assert.equal(draft.workIdentity, seatName, 'the response names the seat that was created');
+
+  const seat = await prisma.workIdentity.findFirst({ where: { name: seatName } });
+  assert.ok(seat, 'the seat exists now');
+  assert.equal(seat.roomId, roomTR1.id, 'the seat is created in the row\'s room');
+  assert.equal(seat.departmentTeamId, deptCallCenter.id, 'the seat is filed under the row\'s department');
+  assert.equal(draft.workIdentityId, seat.id);
+  const assignment = await prisma.assignment.findUnique({ where: { id: draft.assignmentId }, select: { workIdentityId: true } });
+  assert.equal(assignment.workIdentityId, seat.id, 'the draft is recorded under that seat');
+});
+
+test('apply: a non-Call-Center ASSET row carries no work identity, a Call Center one keeps the seat it already has', async () => {
+  const wb = await workbook({
+    proposal: [
+      approvedRow({ kind: 'ASSET', code: fx.hospitalLaptop.code, employee: hospitalEmployee.fullName, workName: freeSeat.name, department: 'Muhasebe', room: 'TR1' }),
+      approvedRow({ kind: 'ASSET', code: fx.ccLaptop.code, employee: employee.fullName, workName: freeSeat.name, department: 'Call Center', room: 'TR1' }),
+    ],
+  });
+  const r = await apply(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const hospital = r.body.data.drafts.find((d) => d.assetCode === fx.hospitalLaptop.code);
+  const callCenter = r.body.data.drafts.find((d) => d.assetCode === fx.ccLaptop.code);
+
+  assert.equal(hospital.workIdentity, null, 'a hospital laptop is not handed over "as a seat"');
+  assert.equal(hospital.workIdentityId, null);
+  const hospitalRow = await prisma.assignment.findUnique({ where: { id: hospital.assignmentId }, select: { workIdentityId: true } });
+  assert.equal(hospitalRow.workIdentityId, null, 'the hospital handover is written with no seat');
+
+  assert.equal(callCenter.workIdentity, freeSeat.name, 'a Call Center employee keeps the seat that already exists');
+  assert.equal(callCenter.workIdentityId, freeSeat.id);
+});
+
+test('apply: one accessory rides with the phone, the orphan becomes its own ASSET draft', async () => {
+  const wb = await workbook({
+    proposal: [approvedRow({ kind: 'PHONE', code: fx.accPhone.code, employee: employee.fullName, workName: `${MARK} ACC SEAT`, room: 'TR1' })],
+    accessories: [
+      accessoryRow({ code: fx.accAttached.code, employee: employee.fullName, attachTo: fx.accPhone.code }),
+      accessoryRow({ code: fx.accOrphan.code, employee: employee.fullName, attachTo: `${MARK}-NOT-IN-FILE` }),
+    ],
+  });
+
+  const p = await preview(admin, wb);
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  const [attached, orphan] = p.body.data.accessories;
+  assert.equal(attached.status, 'ready');
+  assert.equal(attached.attachedToPhone, fx.accPhone.code);
+  assert.equal(attached.becomesOwnRow, false);
+  assert.equal(orphan.status, 'warning');
+  assert.equal(orphan.becomesOwnRow, true, 'the dangling accessory becomes its own ASSET handover');
+  assert.match(warningOf(orphan), /becomes its own ASSET handover/);
+
+  const r = await apply(admin, wb);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const phoneDraft = r.body.data.drafts.find((d) => d.kind === 'PHONE');
+  const orphanDraft = r.body.data.drafts.find((d) => d.assetCode === fx.accOrphan.code);
+  assert.equal(phoneDraft.items, 2, 'PRIMARY + the one accessory that attaches');
+  assert.deepEqual(phoneDraft.accessories, [fx.accAttached.code]);
+  assert.ok(orphanDraft, 'the orphan is a draft of its own');
+  assert.equal(orphanDraft.kind, 'ASSET');
+  assert.equal(orphanDraft.sheet, 'Accessories');
+  assert.equal(orphanDraft.items, 1);
+  const detail = await admin.req('GET', `/assignments/${orphanDraft.assignmentId}`);
+  assert.equal(detail.status, 200, JSON.stringify(detail.body));
+  assert.equal(detail.body.data.status, 'DRAFT');
+  const attachedDetail = await admin.req('GET', `/assignments/${phoneDraft.assignmentId}`);
+  const attachedCodes = (attachedDetail.body.data.items ?? []).map((i) => i.asset.code).sort();
+  assert.deepEqual(attachedCodes, [fx.accAttached.code, fx.accPhone.code].sort(), 'the attached accessory is an item, not a handover');
 });
 
 test('apply: re-running the same file while its drafts still exist refuses with "already in a draft"', async () => {
