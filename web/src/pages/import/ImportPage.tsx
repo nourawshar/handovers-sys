@@ -1,20 +1,24 @@
 import { useMemo, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
-  AlertTriangle, Check, CheckCircle2, Copy, Download, FileSpreadsheet, FileUp, Info, Loader2, RefreshCw, ShieldAlert,
+  AlertTriangle, Check, CheckCircle2, ClipboardList, Copy, Download, FileSpreadsheet, FileUp, Info, Loader2, RefreshCw, ShieldAlert, UploadCloud,
 } from 'lucide-react'
 import {
-  useCategories, useCategoryFields, useImportApply, useImportPreview, useImportTemplateDownload,
+  useCategories, useCategoryFields, useHandoverImportApply, useHandoverImportPreview, useImportApply, useImportPreview,
+  useImportTemplateDownload,
 } from '@/api/hooks'
 import type {
-  CategoryField, ImportApplyResult, ImportPreview, ImportPreviewRow, ImportPreviewSummary, ImportRowAction,
-  ImportRowError, ImportType, ImportUnknownColumn,
+  CategoryField, HandoverImportApplyResult, HandoverImportIssue, HandoverImportPreview, HandoverImportRow, HandoverImportStatus,
+  ImportApplyResult, ImportPreview, ImportPreviewRow, ImportPreviewSummary, ImportRowAction, ImportRowError,
+  ImportType, ImportUnknownColumn,
 } from '@/api/types'
 import { ApiError, errorText, fieldErrorText } from '@/api/client'
+import { hasCapability, isAdmin } from '@/lib/permissions'
 import { useAuthStore } from '@/store/auth'
 import { cn, fmtDate, fmtNum } from '@/lib/utils'
-import { Badge, Button, Field, PageHeader, Select, TableWrap, Tabs } from '@/components/ui'
+import { Badge, Button, Dialog, Field, PageHeader, Select, TableWrap, Tabs } from '@/components/ui'
 
 /**
  * Phase 14 FE-X — Settings → Import from Excel.
@@ -38,6 +42,12 @@ import { Badge, Button, Field, PageHeader, Select, TableWrap, Tabs } from '@/com
  *  - the chosen file lives in component state, so an error never clears the picker (check it again);
  *  - every string comes from `t()` (namespace `import`, en/tr/ar).
  */
+
+/**
+ * The page's tabs: the two record sheets (ADMIN only, the server's `adminOnly` import) and, since
+ * Phase 26 FE-26A, the handovers import (ADMIN / MANAGER, `reports:export`).
+ */
+type ImportTab = ImportType | 'handovers'
 
 /** Base columns per sheet: the internal key doubles as the display order. */
 const BASE_COLUMN_KEYS: Record<ImportType, readonly string[]> = {
@@ -120,6 +130,88 @@ function fmtBytes(bytes: number): string {
   const kb = bytes / 1024
   if (kb < 1024) return `${fmtNum(Math.round(kb * 10) / 10)} KB`
   return `${fmtNum(Math.round((kb / 1024) * 10) / 10)} MB`
+}
+
+/**
+ * The one file picker both tabs share (Phase 26 FE-26A: the handovers tab reuses it instead of growing a
+ * second, subtly different one): a hidden input, a button, and a drop zone. A dropped or picked file that
+ * is not an .xlsx is refused by name here — uploading it would only get the server's own refusal back.
+ * The picker never holds the chosen file itself; the section does, so a failed check never loses it.
+ */
+function FileDrop({
+  inputRef, file, onPick, onRefuse, disabled,
+}: {
+  inputRef: RefObject<HTMLInputElement>
+  file: File | null
+  onPick: (file: File) => void
+  onRefuse: (file: File) => void
+  disabled?: boolean
+}) {
+  const { t } = useTranslation(['import'])
+  const [over, setOver] = useState(false)
+
+  const take = (list: FileList | null) => {
+    const chosen = list?.[0] ?? null
+    if (!chosen) return
+    if (!/\.xlsx$/i.test(chosen.name)) { onRefuse(chosen); return }
+    onPick(chosen)
+  }
+
+  return (
+    <div
+      onDragOver={(e) => { e.preventDefault(); if (!disabled) setOver(true) }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(false)
+        if (!disabled) take(e.dataTransfer?.files ?? null)
+      }}
+      className={cn(
+        'rounded-lg border border-dashed px-3 py-3 transition-colors',
+        over
+          ? 'border-brand-500 bg-brand-50/70 dark:border-brand-400 dark:bg-brand-500/10'
+          : 'border-slate-300 dark:border-slate-600',
+      )}
+    >
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        className="sr-only"
+        onChange={(e) => {
+          take(e.target.files)
+          // Re-picking the SAME file after a fix must fire onChange again; the section keeps the File.
+          e.target.value = ''
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          onClick={() => inputRef.current?.click()}
+          disabled={disabled}
+        >
+          <FileSpreadsheet className="h-4 w-4" /> {file ? t('upload.changeFile') : t('upload.chooseFile')}
+        </Button>
+        <span className="text-xs text-slate-500">
+          {file
+            ? <><span dir="ltr" className="font-medium text-slate-800">{file.name}</span> · {fmtBytes(file.size)}</>
+            : t('upload.noFile')}
+        </span>
+      </div>
+      <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-400">
+        <UploadCloud className="h-3.5 w-3.5 shrink-0" /> {t('upload.dropHint')}
+      </p>
+    </div>
+  )
+}
+
+/** The server's refusal as one sentence the owner can act on (field errors win over the message). */
+function describeApiError(err: unknown, t: (key: string, opts?: Record<string, unknown>) => string, fallback: string): string {
+  if (err instanceof ApiError) {
+    if (err.hasFieldErrors) return err.fieldInfos.map((f) => fieldErrorText(f, t)).join(' · ')
+    return errorText(err, t)
+  }
+  return err ? errorText(err, t) : fallback
 }
 
 /** Which displayed column an error belongs to, or `null` when the sheet named a header we do not show. */
@@ -516,13 +608,7 @@ function ImportSection({ type }: { type: ImportType }) {
   const selectedCategory = categoryOptions.find((c) => c.id === categoryId) ?? null
   const fields = isAssets ? previewFields.data ?? [] : []
 
-  const describe = (err: unknown, fallback: string): string => {
-    if (err instanceof ApiError) {
-      if (err.hasFieldErrors) return err.fieldInfos.map((f) => fieldErrorText(f, t)).join(' · ')
-      return errorText(err, t)
-    }
-    return err ? errorText(err, t) : fallback
-  }
+  const describe = (err: unknown, fallback: string): string => describeApiError(err, t, fallback)
 
   const downloadTemplate = async () => {
     setTemplateError(null)
@@ -986,27 +1072,13 @@ function ImportSection({ type }: { type: ImportType }) {
           <>
             <div className="px-5 py-4">
               <Field label={t('upload.file')} hint={t('upload.fileHint')} error={fileError ?? undefined}>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  className="sr-only"
-                  onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
+                <FileDrop
+                  inputRef={fileInput}
+                  file={file}
+                  onPick={chooseFile}
+                  onRefuse={(refused) => { chooseFile(null); setFileError(t('upload.notXlsx', { name: refused.name })) }}
+                  disabled={busyPreview || busyApply}
                 />
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    onClick={() => fileInput.current?.click()}
-                    disabled={busyPreview || busyApply}
-                  >
-                    <FileSpreadsheet className="h-4 w-4" /> {file ? t('upload.changeFile') : t('upload.chooseFile')}
-                  </Button>
-                  <span className="text-xs text-slate-500">
-                    {file
-                      ? <><span dir="ltr" className="font-medium text-slate-800">{file.name}</span> · {fmtBytes(file.size)}</>
-                      : t('upload.noFile')}
-                  </span>
-                </div>
               </Field>
             </div>
 
@@ -1129,12 +1201,439 @@ function ImportSection({ type }: { type: ImportType }) {
   )
 }
 
+/* ───────────────────── Phase 26 FE-26A: the approved proposal → DRAFT handovers ───────────────────── */
+
+/** The chip a preview line carries: ready (will be created), warning (created, read the note), error (blocks). */
+const HANDOVER_STATUS_TONE: Record<HandoverImportStatus, 'green' | 'amber' | 'red'> = {
+  ready: 'green',
+  warning: 'amber',
+  error: 'red',
+}
+
+/** Errors first, then warnings, then ready — the row that blocks the import must never need hunting for. */
+const HANDOVER_STATUS_RANK: Record<HandoverImportStatus, number> = { error: 0, warning: 1, ready: 2 }
+
+/**
+ * The value the server's English sentence carries for a code (`already in a draft (A-2026-0012)`), pulled
+ * out so the translated sentence can name it too. A code with nothing dynamic in it returns nothing, and
+ * a sentence that does not parse (the server changed its wording) simply shows as it came.
+ */
+function handoverIssueParams(issue: HandoverImportIssue): Record<string, string> {
+  const quoted = [...issue.message.matchAll(/"([^"]*)"/g)].map((m) => m[1])
+  const parenthesized = issue.message.match(/\(([^)]+)\)\s*$/)
+  switch (issue.code) {
+    case 'kindInvalid':
+      return { value: quoted[0] ?? '' }
+    case 'alreadyInDraft':
+    case 'alreadyHandedOver':
+      return { code: parenthesized?.[1] ?? '' }
+    case 'assetNotAvailable':
+      return { status: issue.message.match(/status\s+([A-Z_]+)/)?.[1] ?? '' }
+    case 'kindNotPhone':
+      return { category: issue.message.match(/asset is an?\s+(.+)$/)?.[1] ?? '' }
+    case 'conditionUnknown':
+      return { value: quoted[0] ?? '', conditions: issue.message.match(/\(([^)]+)\)/)?.[1] ?? '' }
+    case 'attachEmployeeDiffers':
+      return { employee: quoted[0] ?? '', phoneEmployee: quoted[1] ?? '' }
+    case 'attachTargetMissing':
+      return { code: issue.message.match(/attaches to\s+([^,]+)/)?.[1]?.trim() ?? '' }
+    case 'seatBelongsToAnotherEmployee':
+      return { seat: quoted[0] ?? '', employee: issue.message.match(/\(([^)]+)\)/)?.[1] ?? '' }
+    default:
+      return {}
+  }
+}
+
+/**
+ * Phase 26 FE-26A — Settings → Import from Excel → Handovers.
+ *
+ * The approved proposal workbook (`Proposal` + `Accessories` sheets) becomes DRAFT handovers. The screen
+ * keeps the promise the endpoint makes:
+ *  - the preview writes NOTHING: every line of both sheets is listed with the server's own verdict, and
+ *    the counts above the table are the file's whole content (`total = ready + warning + error`);
+ *  - an error line sorts first and blocks the whole apply — the button is disabled and says how many rows
+ *    to fix, exactly like the server (all-or-nothing), so the owner never learns after the fact;
+ *  - the apply asks first, in words that name the count, and says the drafts hold no asset yet;
+ *  - the result names what was created and links to the DRAFT-filtered handover list, because activating
+ *    is the next, deliberate step;
+ *  - RBAC: the tab is rendered for ADMIN / MANAGER only (`reports:export`), the same capability the API
+ *    guards the two endpoints with.
+ */
+function HandoverImportSection() {
+  const { t } = useTranslation(['import', 'common'])
+  const previewMutation = useHandoverImportPreview()
+  const applyMutation = useHandoverImportApply()
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<HandoverImportPreview | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [applied, setApplied] = useState<{ result: HandoverImportApplyResult; name: string; at: string } | null>(null)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const busyPreview = previewMutation.isPending
+  const busyApply = applyMutation.isPending
+
+  /** A new file invalidates everything on screen: the old plan, the old result and the confirm step. */
+  const chooseFile = (picked: File | null) => {
+    setFile(picked)
+    setFileError(null)
+    setError(null)
+    setPreview(null)
+    setApplied(null)
+    setConfirming(false)
+    if (fileInput.current) fileInput.current.value = ''
+  }
+
+  const refuseFile = (refused: File) => {
+    chooseFile(null)
+    setFileError(t('upload.notXlsx', { name: refused.name }))
+  }
+
+  /** The locale's sentence for the server's stable code, with the value its English message carried. */
+  const issueLabel = (issue: HandoverImportIssue, group: 'errors' | 'warnings'): string =>
+    t(`handovers.${group}.${issue.code}`, { ...handoverIssueParams(issue), defaultValue: '' }) || issue.message
+
+  const runPreview = async () => {
+    setError(null)
+    setFileError(null)
+    if (!file) { setFileError(t('upload.errorNoFile')); return }
+    try {
+      const next = await previewMutation.mutateAsync({ file })
+      setPreview(next)
+      setApplied(null)
+      setConfirming(false)
+    } catch (err) {
+      // The file stays chosen: the owner fixes the sheet and presses "Check the proposal" again.
+      setPreview(null)
+      setError(describeApiError(err, t, t('preview.failed')))
+    }
+  }
+
+  const runApply = async () => {
+    if (!file) return
+    setError(null)
+    try {
+      const result = await applyMutation.mutateAsync({ file })
+      setApplied({ result, name: file.name, at: new Date().toISOString() })
+      setPreview(null)
+      setConfirming(false)
+    } catch (err) {
+      setConfirming(false)
+      setError(describeApiError(err, t, t('handovers.applyFailed')))
+    }
+  }
+
+  /** Errors first; inside a group the sheet order and the line number — the number the note quotes. */
+  const previewRows = useMemo(() => {
+    if (!preview) return [] as HandoverImportRow[]
+    return [...preview.rows, ...preview.accessories].sort((a, b) => {
+      const byStatus = HANDOVER_STATUS_RANK[a.status] - HANDOVER_STATUS_RANK[b.status]
+      if (byStatus !== 0) return byStatus
+      if (a.sheet !== b.sheet) return a.sheet === 'Proposal' ? -1 : 1
+      return a.line - b.line
+    })
+  }, [preview])
+
+  const errorRows = preview?.summary.error ?? 0
+  /** What the apply would create: every Proposal line, plus accessories no phone of this file holds. */
+  const plannedCount = preview ? preview.rows.length + preview.accessories.filter((a) => !a.attachedToPhone).length : 0
+  const plannedPhones = preview?.summary.phone ?? 0
+  const plannedAssets = Math.max(plannedCount - plannedPhones, 0)
+  const blocked = errorRows > 0
+  const ignoredColumns = preview
+    ? [...preview.columns.proposal.ignored, ...preview.columns.accessories.ignored]
+    : []
+
+  const reset = () => chooseFile(null)
+
+  return (
+    <>
+      {/* ── 1. The proposal file ─────────────────────────────────────────── */}
+      <section className="card">
+        <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+            <ClipboardList className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-slate-900">{t('handovers.title')}</h2>
+            <p className="mt-0.5 text-sm text-slate-500">{t('handovers.subtitle')}</p>
+          </div>
+        </header>
+
+        <div className="px-5 py-4">
+          <Field label={t('handovers.file')} hint={t('handovers.fileHint')} error={fileError ?? undefined}>
+            <FileDrop
+              inputRef={fileInput}
+              file={file}
+              onPick={chooseFile}
+              onRefuse={refuseFile}
+              disabled={busyPreview || busyApply}
+            />
+          </Field>
+
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Button
+              onClick={() => void runPreview()}
+              loading={busyPreview}
+              disabled={busyPreview || busyApply || !file}
+            >
+              <FileSpreadsheet className="h-4 w-4" /> {t('handovers.check')}
+            </Button>
+            {busyPreview && (
+              <span className="flex items-center gap-2 text-xs text-slate-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('handovers.checking')}
+              </span>
+            )}
+          </div>
+
+          {error && (
+            <p className="mt-3 flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-500/15 dark:text-red-300">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}
+            </p>
+          )}
+        </div>
+      </section>
+
+      {/* ── 2. The result, or the preview of the whole file ──────────────── */}
+      {applied ? (
+        <section className="card">
+          <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+              <CheckCircle2 className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-slate-900">{t('handovers.resultTitle')}</h2>
+              <p className="mt-0.5 text-sm text-slate-500">
+                {t('handovers.resultSubtitle', { name: applied.name, date: fmtDate(applied.at, true) })}
+              </p>
+            </div>
+          </header>
+
+          <div className="space-y-4 px-5 py-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {([
+                { key: 'created', value: applied.result.created, tone: 'text-emerald-700 dark:text-emerald-300' },
+                { key: 'phones', value: applied.result.phoneDrafts, tone: 'text-sky-700 dark:text-sky-300' },
+                { key: 'assets', value: applied.result.assetDrafts, tone: 'text-violet-700 dark:text-violet-300' },
+                { key: 'attached', value: applied.result.accessoriesAttached, tone: 'text-slate-700 dark:text-slate-200' },
+              ] as const).map((stat) => (
+                <div key={stat.key} className="rounded-lg border border-slate-200 px-3 py-2">
+                  <p className={cn('text-lg font-semibold', stat.tone)} dir="ltr">{fmtNum(stat.value)}</p>
+                  <p className="text-xs text-slate-500">{t(`handovers.stats.${stat.key}`, { count: stat.value })}</p>
+                </div>
+              ))}
+            </div>
+
+            <p className="text-sm text-slate-700 dark:text-slate-200">
+              {t('handovers.resultLine', { count: applied.result.created })}
+            </p>
+            <p className="text-xs leading-relaxed text-slate-500">{t('handovers.resultHint')}</p>
+
+            <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3">
+              <Button variant="secondary" onClick={reset}>
+                <RefreshCw className="h-4 w-4" /> {t('handovers.again')}
+              </Button>
+              <Link to="/assignments?status=DRAFT" className="text-sm font-medium text-brand-700 hover:underline">
+                {t('handovers.openDrafts')}
+              </Link>
+            </div>
+          </div>
+        </section>
+      ) : preview && (
+        <section className="card">
+          <header className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-5 py-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700">
+                <Info className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-slate-900">{t('handovers.previewTitle')}</h2>
+                <p className="mt-0.5 text-sm text-slate-500">{t('handovers.previewHint')}</p>
+              </div>
+            </div>
+            <span className="text-xs text-slate-500" dir="ltr">
+              {preview.fileName} · {fmtBytes(preview.sizeBytes)}
+            </span>
+          </header>
+
+          <div className="px-5 py-4">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              {([
+                { text: t('handovers.summaryRows', { count: preview.summary.total }), tone: 'text-slate-700 dark:text-slate-200' },
+                { text: t('handovers.summaryReady', { count: preview.summary.ready }), tone: 'text-emerald-700 dark:text-emerald-300' },
+                { text: t('handovers.summaryErrors', { count: preview.summary.error }), tone: preview.summary.error > 0 ? 'text-red-700 dark:text-red-300' : 'text-slate-500' },
+                { text: t('handovers.summaryWarnings', { count: preview.summary.warning }), tone: preview.summary.warning > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500' },
+              ] as const).map((part, i) => (
+                <span key={part.text} className="flex items-center gap-2">
+                  {i > 0 && <span aria-hidden className="text-slate-300 dark:text-slate-600">·</span>}
+                  <span className={cn('font-medium', part.tone)}>{part.text}</span>
+                </span>
+              ))}
+            </p>
+
+            <p className="mt-1 text-xs text-slate-500">
+              {t('handovers.summaryDetail', {
+                phones: preview.summary.phone,
+                assets: preview.summary.asset,
+                attached: preview.summary.attached,
+              })}
+            </p>
+
+            {ignoredColumns.length > 0 && (
+              <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                <span className="font-semibold">{t('handovers.ignoredColumnsTitle')}</span>{' '}
+                <span dir="auto">{ignoredColumns.join(', ')}</span>
+              </p>
+            )}
+
+            <div className="mt-3">
+              {previewRows.length === 0 ? (
+                <p className="text-sm text-slate-600">{t('handovers.noRows')}</p>
+              ) : (
+                <TableWrap>
+                  <thead className="bg-slate-50">
+                    <tr>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.row')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.kind')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.assetCode')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.employee')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.department')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.room')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.status')}</th>
+                      <th className="th whitespace-nowrap">{t('handovers.columns.message')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {previewRows.map((row) => (
+                      <tr key={`${row.sheet}:${row.line}`} className={cn(row.status === 'error' && 'bg-red-50/50 dark:bg-red-500/10')}>
+                        <td className="td align-top text-xs">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200" dir="ltr">{fmtNum(row.line)}</span>
+                          <span className="block text-[11px] text-slate-400" dir="ltr">{row.sheet}</span>
+                        </td>
+                        <td className="td align-top">
+                          {row.kind
+                            ? <Badge tone="slate">{t(`handovers.kinds.${row.kind}`)}</Badge>
+                            : <Badge tone="slate">{t('handovers.kinds.ACCESSORY')}</Badge>}
+                        </td>
+                        <td className="td align-top text-sm font-medium text-slate-800 dark:text-slate-100" dir="ltr">
+                          {row.assetCode ?? t('handovers.empty')}
+                        </td>
+                        <td className="td align-top text-sm text-slate-700 dark:text-slate-200">
+                          <span className="block max-w-[14rem] truncate" dir="auto" title={row.employeeName ?? row.employee ?? ''}>
+                            {row.employeeName ?? row.employee ?? t('handovers.empty')}
+                          </span>
+                        </td>
+                        <td className="td align-top text-sm text-slate-600 dark:text-slate-300">
+                          <span className="block max-w-[12rem] truncate" dir="auto">{row.department ?? t('handovers.empty')}</span>
+                        </td>
+                        <td className="td align-top text-sm text-slate-600 dark:text-slate-300" dir="ltr">
+                          {row.room ?? t('handovers.empty')}
+                        </td>
+                        <td className="td align-top">
+                          <Badge tone={HANDOVER_STATUS_TONE[row.status]}>{t(`handovers.statuses.${row.status}`)}</Badge>
+                        </td>
+                        <td className="td align-top">
+                          <div className="space-y-0.5">
+                            {row.errors.map((issue, i) => (
+                              <span key={`error-${i}`} className="flex max-w-[20rem] items-start gap-1 text-xs font-medium leading-snug text-red-700 dark:text-red-300">
+                                <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+                                <span dir="auto">{issueLabel(issue, 'errors')}</span>
+                              </span>
+                            ))}
+                            {row.warnings.map((issue, i) => (
+                              <span key={`warning-${i}`} className="flex max-w-[20rem] items-start gap-1 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+                                <AlertTriangle className="mt-px h-3 w-3 shrink-0" />
+                                <span dir="auto">{issueLabel(issue, 'warnings')}</span>
+                              </span>
+                            ))}
+                            {row.attachedToPhone && (
+                              <span className="block text-[11px] text-slate-500" dir="auto">
+                                {t('handovers.attachedTo', { code: row.attachedToPhone })}
+                              </span>
+                            )}
+                            {row.errors.length === 0 && row.warnings.length === 0 && !row.attachedToPhone && (
+                              <span className="text-xs text-slate-300">{t('handovers.empty')}</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-4">
+              <Button
+                onClick={() => setConfirming(true)}
+                disabled={busyPreview || busyApply || blocked || plannedCount === 0}
+              >
+                <ClipboardList className="h-4 w-4" /> {t('handovers.apply', { count: plannedCount })}
+              </Button>
+              {blocked ? (
+                <p className="flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {t('handovers.applyBlocked', { count: errorRows })}
+                </p>
+              ) : plannedCount === 0 ? (
+                <p className="text-xs text-slate-500">{t('handovers.nothingToImport')}</p>
+              ) : (
+                <p className="text-xs text-slate-500">{t('handovers.applyHint')}</p>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ── 3. The confirm step: the count, in words, before anything is written ── */}
+      {confirming && preview && (
+        <Dialog
+          title={t('handovers.confirmTitle')}
+          subtitle={<span dir="ltr">{preview.fileName}</span>}
+          onClose={() => { if (!busyApply) setConfirming(false) }}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setConfirming(false)} disabled={busyApply}>
+                {t('handovers.confirmNo')}
+              </Button>
+              <Button onClick={() => void runApply()} loading={busyApply} disabled={busyApply}>
+                {t('handovers.confirmYes')}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-700 dark:text-slate-200">
+            {t('handovers.confirmBody', { count: plannedCount })}
+          </p>
+          <ul className="mt-3 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+            {plannedPhones > 0 && <li>• {t('handovers.confirmPhones', { count: plannedPhones })}</li>}
+            {plannedAssets > 0 && <li>• {t('handovers.confirmAssets', { count: plannedAssets })}</li>}
+            {preview.summary.attached > 0 && <li>• {t('handovers.confirmAttached', { count: preview.summary.attached })}</li>}
+          </ul>
+          <p className="mt-3 text-xs leading-relaxed text-slate-500">{t('handovers.confirmNote')}</p>
+          {busyApply && (
+            <p className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('handovers.creating')}
+            </p>
+          )}
+        </Dialog>
+      )}
+    </>
+  )
+}
+
 export default function ImportPage() {
   const { t } = useTranslation(['import', 'common'])
   const user = useAuthStore((s) => s.user)
-  const [tab, setTab] = useState<ImportType>('assets')
+  /** The assets / employees sheets are the server's `adminOnly` import; handovers are ADMIN / MANAGER. */
+  const canImportRecords = isAdmin(user)
+  const canImportHandovers = hasCapability(user?.role, 'reports:export')
+  /** A manager lands on the one tab they may use; the sheets they may not write are not even rendered. */
+  const [tab, setTab] = useState<ImportTab>(canImportRecords ? 'assets' : 'handovers')
 
-  if (user?.role !== 'ADMIN') {
+  if (!canImportRecords && !canImportHandovers) {
     return (
       <>
         <PageHeader title={t('title')} subtitle={t('subtitle')} />
@@ -1149,20 +1648,30 @@ export default function ImportPage() {
     )
   }
 
+  const tabs: { id: ImportTab; label: string }[] = [
+    ...(canImportRecords
+      ? [
+        { id: 'assets' as const, label: t('tabs.assets') },
+        { id: 'employees' as const, label: t('tabs.employees') },
+      ]
+      : []),
+    ...(canImportHandovers ? [{ id: 'handovers' as const, label: t('tabs.handovers') }] : []),
+  ]
+  /** Whatever the role can see, the open tab is one of them (a role change mid-session must not blank it). */
+  const activeTab: ImportTab = tabs.some((entry) => entry.id === tab) ? tab : tabs[0].id
+
   return (
     <>
-      <PageHeader title={t('title')} subtitle={t('subtitle')} />
-      <Tabs<ImportType>
-        tabs={[
-          { id: 'assets', label: t('tabs.assets') },
-          { id: 'employees', label: t('tabs.employees') },
-        ]}
-        value={tab}
-        onChange={setTab}
+      <PageHeader
+        title={t('title')}
+        subtitle={canImportRecords ? t('subtitle') : t('subtitleHandovers')}
       />
+      <Tabs<ImportTab> tabs={tabs} value={activeTab} onChange={setTab} />
       {/* The key resets the whole section (file, preview, result) when the sheet changes. */}
       <div className="space-y-6">
-        <ImportSection key={tab} type={tab} />
+        {activeTab === 'handovers'
+          ? <HandoverImportSection key="handovers" />
+          : <ImportSection key={activeTab} type={activeTab} />}
       </div>
     </>
   )

@@ -6,7 +6,7 @@ import {
   ClipboardList, ScanBarcode, ScrollText, Search, Trash2, Users, UserCog, X, type LucideIcon,
 } from 'lucide-react'
 import { useAuthStore, useUiStore } from '@/store/auth'
-import { can, ROLE_LABEL, type RouteKey } from '@/lib/permissions'
+import { can, hasCapability, ROLE_LABEL, type Capability, type RouteKey } from '@/lib/permissions'
 import { signOut, useResetCacheOnLogout } from '@/features/auth/auth'
 import { cn } from '@/lib/utils'
 import { LanguageSwitcher } from '@/i18n/LanguageSwitcher'
@@ -16,7 +16,7 @@ import CommandPalette from '@/components/CommandPalette'
 /** The palette's chord, spelled the way the keyboard has it: ⌘ on a Mac, Ctrl elsewhere. */
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.userAgent)
 
-interface NavItem { to: string; labelKey: string; icon: LucideIcon; access?: RouteKey; adminOnly?: boolean }
+interface NavItem { to: string; labelKey: string; icon: LucideIcon; access?: RouteKey; capability?: Capability; adminOnly?: boolean }
 interface NavGroup { titleKey: string; items: NavItem[] }
 
 /** Keys, not sentences: the sidebar reads its labels out of `nav` at render time (Phase 13). */
@@ -62,8 +62,11 @@ const NAV: NavGroup[] = [
       // No RouteKey exists for it on purpose (permissions.ts is not this card's file), so the item
       // declares the same gate the page itself enforces.
       { to: '/settings/backup', labelKey: 'backup:navLabel', icon: DatabaseBackup, adminOnly: true },
-      // Phase 14 FE-X — an import writes whole records too, so it sits next to Backup behind the same gate.
-      { to: '/settings/import', labelKey: 'import:navLabel', icon: FileSpreadsheet, adminOnly: true },
+      // Phase 14 FE-X — this page writes whole records, so it sat next to Backup behind the ADMIN gate.
+      // Phase 26 FE-26A — it also imports the approved proposal as DRAFT handovers, which the server opens
+      // to ADMIN / MANAGER (`reports:export`), so the item follows that capability; the page itself keeps
+      // the two record sheets ADMIN-only.
+      { to: '/settings/import', labelKey: 'import:navLabel', icon: FileSpreadsheet, capability: 'reports:export' },
       // Phase 15 FE-A — the only screen that deletes for good; ADMIN only, same gate as Backup / Import.
       { to: '/settings/purge', labelKey: 'bulk:navLabel', icon: Trash2, adminOnly: true },
       { to: '/settings/logs', labelKey: 'items.logs', icon: ScrollText, access: 'settings.logs' },
@@ -76,7 +79,11 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   const user = useAuthStore((s) => s.user)
   const groups = NAV.map((g) => ({
     ...g,
-    items: g.items.filter((i) => (i.access ? can(user?.role, i.access) : i.adminOnly ? user?.role === 'ADMIN' : true)),
+    items: g.items.filter((i) =>
+      i.access ? can(user?.role, i.access)
+        : i.capability ? hasCapability(user?.role, i.capability)
+          : i.adminOnly ? user?.role === 'ADMIN'
+            : true),
   })).filter((g) => g.items.length)
   return (
     <div className="flex h-full flex-col bg-brand-900 text-brand-50">

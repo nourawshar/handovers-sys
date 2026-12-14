@@ -1078,6 +1078,107 @@ export interface ImportApplyResult {
   warnings?: { row: number; warnings: ImportRowWarning[] }[]
 }
 
+/* ---------- Phase 26 FE-26A: importing DRAFT handovers from the approved proposal ---------- */
+
+/** A line's fate: `ready` and `warning` are both created, `error` blocks the whole apply. */
+export type HandoverImportStatus = 'ready' | 'warning' | 'error'
+export type HandoverImportKind = 'PHONE' | 'ASSET'
+export type HandoverImportSheet = 'Proposal' | 'Accessories'
+
+/**
+ * One thing a line has to say: a stable `code` (translated by the screen) and the server's English
+ * `message`, which carries the value the code needs (`already in a draft (A-2026-0012)`) and is the
+ * fallback when the locale catalogue has no such key yet.
+ */
+export interface HandoverImportIssue {
+  code: string
+  message: string
+}
+
+/**
+ * One line of the proposal workbook. Proposal rows carry `kind`; Accessories rows carry `attachTo` /
+ * `attachedToPhone` and no kind of their own — they either become an item of a phone's draft or their
+ * own ASSET handover (`becomesOwnRow`).
+ */
+export interface HandoverImportRow {
+  line: number
+  sheet: HandoverImportSheet
+  kind?: HandoverImportKind | null
+  assetCode: string | null
+  assetId: string | null
+  assetName: string | null
+  category: string | null
+  employee: string | null
+  employeeId: string | null
+  employeeName: string | null
+  workName: string | null
+  department: string | null
+  room: string | null
+  condition: string | null
+  notes: string | null
+  status: HandoverImportStatus
+  errors: HandoverImportIssue[]
+  warnings: HandoverImportIssue[]
+  attachTo?: string | null
+  attachedToPhone?: string | null
+  becomesOwnRow?: boolean
+}
+
+/** `total = ready + warning + error`; `attached` counts accessories bound to a phone of this file. */
+export interface HandoverImportSummary {
+  total: number
+  ready: number
+  warning: number
+  error: number
+  phone: number
+  asset: number
+  accessories: number
+  attached: number
+}
+
+export interface HandoverImportColumnReport {
+  matched: string[]
+  ignored: string[]
+}
+
+/** Answer of `POST /assignments/import/preview` — every line validated, nothing written. */
+export interface HandoverImportPreview {
+  summary: HandoverImportSummary
+  rows: HandoverImportRow[]
+  accessories: HandoverImportRow[]
+  columns: {
+    proposal: HandoverImportColumnReport
+    accessories: HandoverImportColumnReport & { sheet: boolean }
+  }
+  fileName: string
+  sizeBytes: number
+}
+
+/** One DRAFT the apply created. */
+export interface HandoverImportDraft {
+  line: number
+  sheet: HandoverImportSheet
+  kind: HandoverImportKind
+  type: string
+  assignmentId: string
+  assignmentCode: string
+  employeeId: string
+  employeeName: string | null
+  assetCode: string
+  items: number
+  accessories: string[]
+}
+
+/** Answer of `POST /assignments/import/apply` — the drafts, all created in one transaction. */
+export interface HandoverImportApplyResult {
+  created: number
+  drafts: HandoverImportDraft[]
+  summary: HandoverImportSummary
+  phoneDrafts: number
+  assetDrafts: number
+  accessoriesAttached: number
+}
+
 /* ---------- Phase 15 FE-A: bulk edit of assets (PATCH /assets/bulk) ---------- */
 
 /**

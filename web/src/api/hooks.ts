@@ -9,6 +9,7 @@ import type {
   Account, AccountAssignmentInfo, AccountBulkDeleteResult, AccountBulkSkipped, AccountBulkUpdateResult, AccountSavePayload, Asset, AssignmentDetail, AuditLogEntry, BackupApplyResult, BackupDecisions,
   BackupExportPayload, BackupPreview, BulkEditPatch, BulkEditResult, BulkEmployeeDeleteResult, BulkEmployeeSkipped, BulkEmployeeStatusResult, BulkReturnResult, Category, CategoryField, CategoryFieldSavePayload,
   CategorySavePayload, Department, DepartmentSavePayload, Employee, EmployeeHistoryEntry, ExportFormat, GenericAssignmentPayload,
+  HandoverImportApplyResult, HandoverImportPreview,
   ImportApplyResult, ImportPreview, ImportType, LabelFieldOption, LabelPaper, LabelPaperPreset, LabelSettings, ListResult, PhoneAssignmentPayload, Photo, PurgeApplyResult,
   PurgeEntity, PurgeFilter, PurgeKeepList, PurgePreview, ReportFilters,
   ReportRow, ReportSlug, ReturnResult, Room, TimelineEntry, User, UserSavePayload,
@@ -1379,6 +1380,45 @@ export function useImportApply() {
       // The records belong to one list (and to the reports/dashboard counts).
       qc.invalidateQueries({ queryKey: [type === 'assets' ? 'assets' : 'employees'] })
       qc.invalidateQueries({ queryKey: ['reports'] })
+    },
+  })
+}
+
+/* ---------- Phase 26 FE-26A: the approved proposal → DRAFT handovers ---------- */
+
+/**
+ * The two handover-import endpoints take one .xlsx and nothing else (the server reads the sheets by
+ * NAME, so there is no type/category to send). Both are ADMIN / MANAGER only (`reports:export`).
+ */
+function handoverImportForm(file: File): FormData {
+  const form = new FormData()
+  form.append('file', file)
+  return form
+}
+
+/** `POST /assignments/import/preview` — validate every proposal line, writes nothing. */
+export function useHandoverImportPreview() {
+  return useMutation({
+    mutationFn: async ({ file }: { file: File }): Promise<HandoverImportPreview> =>
+      unwrap(await api.upload<R>('/assignments/import/preview', handoverImportForm(file))) as HandoverImportPreview,
+  })
+}
+
+/**
+ * `POST /assignments/import/apply` — one transaction that creates DRAFT handovers; nothing is activated.
+ * The list and every count that reads handovers change, so they are invalidated together.
+ */
+export function useHandoverImportApply() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ file }: { file: File }): Promise<HandoverImportApplyResult> =>
+      unwrap(await api.upload<R>('/assignments/import/apply', handoverImportForm(file))) as HandoverImportApplyResult,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['assignments'] })
+      qc.invalidateQueries({ queryKey: ['assignment'] })
+      qc.invalidateQueries({ queryKey: ['reports'] })
+      qc.invalidateQueries({ queryKey: ['dashboard'] })
+      qc.invalidateQueries({ queryKey: ['attention'] })
     },
   })
 }
