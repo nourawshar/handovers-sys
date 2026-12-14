@@ -1,0 +1,798 @@
+'use strict';
+/**
+ * Phase 26 — card BE-26A: import handovers from the approved assignment proposal.
+ *
+ * The owner approved the proposal workbook the reviewer built from his own data
+ * (`proposal.xlsx` — sheets Summary / Proposal / Accessories / Conflicts / No holder). This service turns
+ * that workbook into DRAFT handovers; nothing here ever activates an assignment or rewrites an asset.
+ *
+ *   Proposal     row 1 = headers. Kind (PHONE|ASSET), Asset code, Employee (real name), Work name,
+ *                Department, Room, Condition, Notes. The approved file also carries Category, Name, IMEI,
+ *                Serial and Matched on — they are read as unknown-but-harmless columns and ignored.
+ *   Accessories  row 1 = headers. Asset code, Employee, Attach to (phone code) — the approved file also
+ *                has Category, Name, Room, "For phone (from note)" and Notes.
+ *
+ * Columns are matched BY HEADER NAME, never by position, so a sheet with the card's eight columns and the
+ * approved file's thirteen both work, and a re-ordered sheet cannot silently move a value into the wrong
+ * field. Unknown headers are reported, never written.
+ *
+ * `preview()` validates EVERY line and answers per line — an invalid row is a row status, never a 500.
+ * `applyProposal()` re-validates the same file and refuses the WHOLE file when any line has an error
+ * (all-or-nothing); otherwise it creates one DRAFT per proposed handover in a single transaction.
+ *
+ * Draft semantics are the app's own (`assignment.service.createDraft`): status DRAFT, no assignedAt, the
+ * primary asset reserved through an active AssignmentItem, and the asset itself left AVAILABLE and
+ * unheld. Activation stays a deliberate, separate action.
+ */
+
+const ExcelJS = require('exceljs');
+const prisma = require('../db');
+const { badRequest, keyed } = require('../utils/errors');
+const { ERROR_KEYS: K, errorText } = require('../utils/errorKeys');
+const svc = require('./assignment.service');
+
+/* ───────────────────────────── the workbook ───────────────────────────── */
+
+/** "PK\x03\x04" — an .xlsx is a ZIP (same sniff as the asset import). */
+const XLSX_MAGIC = 0x504b0304;
+
+const PROPOSAL_SHEET = 'proposal';
+const ACCESSORIES_SHEET = 'accessories';
+
+/**
+ * The Proposal sheet's columns. `aliases` are the header spellings accepted for a key, normalized through
+ * `normHeader()` (case, collapsed spaces, underscores as spaces, trailing "*" dropped).
+ * `Asset code`, `Kind` and `Employee` are required: without them no handover can be described.
+ */
+const PROPOSAL_COLUMNS = [
+  { key: 'kind', label: 'Kind', required: true, aliases: ['kind', 'type', 'handover kind'] },
+  { key: 'assetCode', label: 'Asset code', required: true, aliases: ['asset code', 'asset', 'code', 'asset no'] },
+  {
+    key: 'employee',
+    label: 'Employee (real name)',
+    required: true,
+    aliases: ['employee (real name)', 'employee', 'employee name', 'real name', 'full name'],
+  },
+  { key: 'workName', label: 'Work name', aliases: ['work name', 'workname', 'seat', 'seat name', 'work identity', 'work identity name'] },
+  { key: 'department', label: 'Department', aliases: ['department', 'dept', 'department team', 'team'] },
+  { key: 'room', label: 'Room', aliases: ['room', 'room code'] },
+  { key: 'condition', label: 'Condition', aliases: ['condition', 'handover condition', 'state'] },
+  { key: 'notes', label: 'Notes', aliases: ['notes', 'note', 'comment', 'comments'] },
+];
+
+/**
+ * The Accessories sheet's columns. Only the asset code is required; `Attach to` names the phone the
+ * accessory belongs to. "For phone (from note)" is deliberately NOT an alias: it is the owner's free-text
+ * note, not a code, and attaching by it would bind an accessory to a phone nobody chose.
+ */
+const ACCESSORY_COLUMNS = [
+  { key: 'assetCode', label: 'Asset code', required: true, aliases: ['asset code', 'asset', 'code', 'asset no'] },
+  { key: 'employee', label: 'Employee', aliases: ['employee', 'employee (real name)', 'employee name', 'real name', 'full name'] },
+  { key: 'workName', label: 'Work name', aliases: ['work name', 'workname', 'seat', 'seat name', 'work identity'] },
+  { key: 'department', label: 'Department', aliases: ['department', 'dept', 'department team', 'team'] },
+  { key: 'room', label: 'Room', aliases: ['room', 'room code'] },
+  { key: 'condition', label: 'Condition', aliases: ['condition', 'handover condition', 'state'] },
+  { key: 'attachTo', label: 'Attach to (phone code)', aliases: ['attach to (phone code)', 'attach to', 'attach to phone', 'attach to phone code', 'phone code'] },
+  { key: 'notes', label: 'Notes', aliases: ['notes', 'note', 'comment', 'comments'] },
+];
+
+/* ───────────────────────────── small helpers ───────────────────────────── */
+
+/** Trimmed, whitespace-collapsed text. */
+const norm = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+
+/** Header comparison key: `norm()` + underscores read as spaces + lowercase + trailing "*" dropped. */
+const normHeader = (v) => norm(String(v ?? '').replace(/_/g, ' ').replace(/\*+\s*$/, '')).toLowerCase();
+
+/**
+ * Asset / assignment codes as they are compared: the export wraps codes in invisible bidi isolates
+ * (LRI/PDI/LRM/RLM), and the approved proposal carries those marks forward. They are invisible, so a code
+ * copied from the file would otherwise "not exist".
+ */
+const cleanCode = (v) => norm(v).replace(/[\u2066\u2067\u2068\u2069\u200e\u200f]/g, '');
+
+/** Case/space-insensitive key for an employee or department NAME. */
+const fold = (v) => norm(v).toLowerCase();
+
+/** A name-folding key that also folds the Turkish and Arabic letters the owner's sheets mix:
+ *  "ŞÜKRAN" and "sukran" are the same person, "أحمد" and "احمد" too. */
+const foldName = (v) =>
+  norm(v)
+    .toLowerCase()
+    .replace(/ı/g, 'i')
+    .replace(/i̇/g, 'i')
+    .replace(/ş/g, 's')
+    .replace(/ç/g, 'c')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ö/g, 'o')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[^\p{L}\p{N} ]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Raw cell value: rich text flattened, formula → result, hyperlink → text (same rule as the asset import). */
+function cellRaw(cell) {
+  const v = cell?.value;
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v;
+  if (typeof v === 'object') {
+    if (Array.isArray(v.richText)) return v.richText.map((t) => t.text ?? '').join('');
+    if (v.result !== undefined && v.result !== null) return v.result;
+    if (typeof v.text === 'string') return v.text;
+    return null; // error cells / shapes
+  }
+  return v;
+}
+
+/** Cell as text; a real Date cell reads as YYYY-MM-DD. */
+function cellText(cell) {
+  const v = cellRaw(cell);
+  if (v === null) return '';
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  return norm(typeof v === 'number' ? String(v) : v);
+}
+
+const pad2 = (n) => String(n).padStart(2, '0');
+/** YYYY-MM-DD in UTC — the date the assignment note records as its source. */
+const isoDate = (d) => `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+
+/** "Imported 2026-12-14 from assignment proposal, line 2" — the note every imported draft carries. */
+const sourceNote = (line, now = new Date()) => `Imported ${isoDate(now)} from assignment proposal, line ${line}`;
+
+/* ───────────────────────────── reading the sheets ───────────────────────────── */
+
+/** Parse the buffer into a workbook, refusing anything that is not a readable .xlsx with the import's keys. */
+async function openWorkbook(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4 || buffer.readUInt32BE(0) !== XLSX_MAGIC) throw keyed.badRequest(K.importNotXlsx);
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer);
+  } catch {
+    throw keyed.badRequest(K.importUnreadable);
+  }
+  return wb;
+}
+
+/** A sheet by name, case-insensitively ("Proposal", "proposal ", "PROPOSAL"). */
+const findSheet = (wb, name) => wb.worksheets.find((ws) => normHeader(ws.name) === name) ?? null;
+
+/**
+ * Map header cells → column keys. An unknown header is reported as ignored (the approved file's Category /
+ * Name / IMEI / Serial / Matched on), a repeated one is refused, and a missing required column names itself.
+ * @returns {{ byCol: Map<number, string>, matched: string[], ignored: string[] }}
+ */
+function mapHeaders(sheet, columns) {
+  const aliasToKey = new Map();
+  for (const col of columns) for (const alias of col.aliases) aliasToKey.set(normHeader(alias), col.key);
+
+  const byCol = new Map();
+  const matched = [];
+  const ignored = [];
+  const seen = new Set();
+  const headerRow = sheet.getRow(1);
+
+  for (let i = 1; i <= headerRow.cellCount; i += 1) {
+    const raw = cellText(headerRow.getCell(i));
+    if (!raw) continue;
+    const key = aliasToKey.get(normHeader(raw));
+    if (!key) {
+      ignored.push(raw);
+      continue;
+    }
+    if (seen.has(key)) {
+      const params = { column: raw };
+      throw keyed.badRequest(K.importDuplicateColumn, params, [
+        { path: 'headers', message: errorText(K.importDuplicateColumnDetail, params), key: K.importDuplicateColumnDetail, params },
+      ]);
+    }
+    seen.add(key);
+    byCol.set(i, key);
+    matched.push(raw);
+  }
+
+  const missing = columns.filter((c) => c.required && !seen.has(c.key));
+  if (missing.length) {
+    const params = { columns: missing.map((c) => c.label).join(', ') };
+    throw keyed.badRequest(K.importMissingColumns, params, [{ path: 'headers', message: errorText(K.importMissingColumns, params), key: K.importMissingColumns, params }]);
+  }
+  return { byCol, matched, ignored };
+}
+
+/** Every non-empty row of a sheet as `{ line, cells }` — `line` is the sheet's row number, the number the
+ *  preview and the assignment note quote ("line 2" is the first data row of a headed sheet). */
+function readRows(sheet, columns) {
+  const { byCol, matched, ignored } = mapHeaders(sheet, columns);
+  const rows = [];
+  for (let r = 2; r <= sheet.rowCount; r += 1) {
+    const row = sheet.getRow(r);
+    const cells = {};
+    let hasText = false;
+    for (const [col, key] of byCol) {
+      const text = cellText(row.getCell(col));
+      cells[key] = text;
+      if (text) hasText = true;
+    }
+    if (!hasText) continue; // a formatted-but-empty row is not a line
+    rows.push({ line: r, cells });
+  }
+  return { rows, matched, ignored };
+}
+
+/* ───────────────────────────── the database facts one run needs ───────────────────────────── */
+
+/**
+ * Everything the validation compares against, read once (the approved file has ~780 assets and ~410
+ * accessories — one query each, no per-row round trips).
+ */
+async function loadContext() {
+  const [assets, activeItems, employees, departments, rooms] = await Promise.all([
+    prisma.asset.findMany({
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        status: true,
+        condition: true,
+        currentHolderEmployeeId: true,
+        category: { select: { name: true, parent: { select: { name: true } } } },
+      },
+    }),
+    // The partial unique index allows ONE active item per asset, so every asset has at most one holder.
+    prisma.assignmentItem.findMany({ where: { isActive: true }, select: { assetId: true, assignment: { select: { assignmentCode: true, status: true } } } }),
+    prisma.employee.findMany({
+      select: { id: true, fullName: true, departmentTeamId: true, departmentTeam: { select: { name: true } }, room: { select: { code: true } } },
+    }),
+    prisma.departmentTeam.findMany({ select: { id: true, name: true } }),
+    prisma.room.findMany({ select: { id: true, code: true } }),
+  ]);
+
+  const ctx = {
+    assetByCode: new Map(assets.map((a) => [fold(a.code), a])),
+    holderByAsset: new Map(activeItems.map((i) => [i.assetId, i.assignment])),
+    employeesByName: new Map(),
+    employeesById: new Map(employees.map((e) => [e.id, e])),
+    departmentByName: new Map(departments.map((d) => [foldName(d.name), d])),
+    roomByCode: new Map(rooms.map((r) => [foldName(r.code), r])),
+    /** code → line, filled while the rows are validated: one file may not list an asset twice. */
+    codesSeen: new Map(),
+  };
+  for (const e of employees) {
+    const key = foldName(e.fullName);
+    const list = ctx.employeesByName.get(key);
+    if (list) list.push(e);
+    else ctx.employeesByName.set(key, [e]);
+  }
+  return ctx;
+}
+
+/**
+ * The employee a line names. The file's "Employee (real name)" is tried first, then its "Work name" (the
+ * owner's sheets use both spellings for one person). When the same name exists in several departments the
+ * row's own Department picks the right one; otherwise the first match is used (the list is ordered by name,
+ * so the choice is deterministic).
+ */
+function resolveEmployee(ctx, employeeName, workName, department) {
+  const dept = ctx.departmentByName.get(foldName(department));
+  for (const candidate of [...new Set([norm(employeeName), norm(workName)].filter(Boolean))]) {
+    const hits = ctx.employeesByName.get(foldName(candidate));
+    if (!hits?.length) continue;
+    return hits.find((e) => dept && e.departmentTeamId === dept.id) ?? hits[0];
+  }
+  return null;
+}
+
+/** True when the asset's category — or the parent it inherits from — is called "Phones" (the phone path's rule). */
+function isPhoneAsset(asset) {
+  return [asset.category?.name, asset.category?.parent?.name].some((n) => fold(n) === 'phones');
+}
+
+/** The category name as the error sentence reads it: "kind says PHONE but the asset is a Computer". */
+const SINGULAR = {
+  phones: 'Phone',
+  computers: 'Computer',
+  laptops: 'Laptop',
+  printers: 'Printer',
+  monitors: 'Monitor',
+  mouse: 'Mouse',
+  keyboards: 'Keyboard',
+  headphones: 'Headphone',
+  networking: 'Networking device',
+  chargers: 'Charger',
+  'sim cards': 'SIM Card',
+  'charger cables': 'Charger cable',
+  'charger adapters': 'Charger adapter',
+};
+const categoryLabel = (asset) => {
+  const name = asset.category?.name ?? 'other category';
+  return SINGULAR[foldName(name)] ?? name;
+};
+
+/** Asset category → the AssignmentType a generic draft is created with (PHONE is handled separately). */
+const TYPE_BY_CATEGORY = {
+  phones: 'PHONE',
+  laptops: 'LAPTOP',
+  printers: 'PRINTER',
+  'sim cards': 'SIM',
+  sim: 'SIM',
+  computers: 'COMPUTERS',
+  monitors: 'MONITORS',
+  mouse: 'MOUSE',
+  keyboards: 'KEYBOARDS',
+  headphones: 'HEADPHONES',
+};
+const typeForCategory = (asset) => TYPE_BY_CATEGORY[foldName(asset?.category?.name ?? '')] ?? 'GENERAL';
+
+/** The row's condition; blank = GOOD (the card's default), an unknown word is a warning, never a refusal. */
+function readCondition(value, entry) {
+  const raw = norm(value).toUpperCase().replace(/\s+/g, '_');
+  if (!raw) return 'GOOD';
+  if (svc.CONDITIONS.includes(raw)) return raw;
+  entry.warnings.push({
+    code: 'conditionUnknown',
+    message: `condition "${norm(value)}" is not a known condition (${svc.CONDITIONS.join(', ')}) — using GOOD`,
+  });
+  return 'GOOD';
+}
+
+/* ───────────────────────────── per-line validation ───────────────────────────── */
+
+/**
+ * One Proposal line. Every failure is a row-level `errors[]` entry with a stable `code` and an English
+ * `message`, so the preview shows all of them at once and a client can translate later.
+ */
+function validateProposalRow({ line, cells }, ctx) {
+  const errors = [];
+  const warnings = [];
+  const entry = {
+    line,
+    sheet: 'Proposal',
+    kind: norm(cells.kind).toUpperCase() || null,
+    assetCode: cleanCode(cells.assetCode) || null,
+    assetId: null,
+    assetName: null,
+    category: null,
+    employee: norm(cells.employee) || null,
+    employeeId: null,
+    employeeName: null,
+    workName: norm(cells.workName) || null,
+    department: norm(cells.department) || null,
+    room: norm(cells.room) || null,
+    condition: null,
+    notes: norm(cells.notes) || null,
+    status: 'ready',
+    errors,
+    warnings,
+  };
+  const err = (code, message) => errors.push({ code, message });
+
+  // ── kind
+  if (!entry.kind) err('kindMissing', 'kind is missing — write PHONE or ASSET');
+  else if (entry.kind !== 'PHONE' && entry.kind !== 'ASSET') err('kindInvalid', `kind must be PHONE or ASSET (got "${norm(cells.kind)}")`);
+
+  // ── the asset
+  if (!entry.assetCode) {
+    err('assetCodeMissing', 'asset code is missing');
+  } else if (ctx.codesSeen.has(fold(entry.assetCode))) {
+    err('duplicateInFile', 'listed twice in this file');
+  } else {
+    ctx.codesSeen.set(fold(entry.assetCode), line);
+    const asset = ctx.assetByCode.get(fold(entry.assetCode));
+    if (!asset) {
+      err('assetNotFound', 'asset not found');
+    } else {
+      entry.assetId = asset.id;
+      entry.assetName = asset.name;
+      entry.category = asset.category?.name ?? null;
+      const held = ctx.holderByAsset.get(asset.id);
+      if (asset.status === 'DISPOSED') err('assetArchived', 'asset is archived');
+      else if (held?.status === 'DRAFT') err('alreadyInDraft', `already in a draft (${held.assignmentCode})`);
+      else if (held) err('alreadyHandedOver', `already handed over (${held.assignmentCode})`);
+      else if (asset.status !== 'AVAILABLE') err('assetNotAvailable', `asset is not available (status ${asset.status})`);
+      else if (asset.currentHolderEmployeeId) err('assetHeld', 'asset is still held by an employee');
+
+      // ── kind vs the asset's category
+      if (entry.kind === 'PHONE' && !isPhoneAsset(asset))
+        err('kindNotPhone', `kind says PHONE but the asset is a ${categoryLabel(asset)}`);
+      if (entry.kind === 'ASSET' && isPhoneAsset(asset)) err('phoneKindRequired', 'phone rows must use Kind=PHONE');
+    }
+  }
+
+  // ── the employee (real name first, then the work name)
+  const person = resolveEmployee(ctx, entry.employee, entry.workName, entry.department);
+  if (!person) err('employeeNotFound', 'employee not found');
+  else {
+    entry.employeeId = person.id;
+    entry.employeeName = person.fullName;
+  }
+
+  entry.condition = readCondition(cells.condition, entry);
+  entry.status = errors.length ? 'error' : warnings.length ? 'warning' : 'ready';
+  return entry;
+}
+
+/**
+ * One Accessories line. An accessory is not a handover of its own when its `Attach to` names a phone that
+ * this file hands over — it becomes an item of that phone's draft. Whether the target is usable is decided
+ * in `wireAccessories()`, once every Proposal line has a status.
+ */
+function validateAccessoryRow({ line, cells }, ctx) {
+  const errors = [];
+  const warnings = [];
+  const entry = {
+    line,
+    sheet: 'Accessories',
+    assetCode: cleanCode(cells.assetCode) || null,
+    assetId: null,
+    assetName: null,
+    category: null,
+    employee: norm(cells.employee) || null,
+    employeeId: null,
+    employeeName: null,
+    workName: norm(cells.workName) || null,
+    department: norm(cells.department) || null,
+    room: norm(cells.room) || null,
+    condition: null,
+    attachTo: cleanCode(cells.attachTo) || null,
+    attachedToPhone: null,
+    becomesOwnRow: false,
+    notes: norm(cells.notes) || null,
+    status: 'ready',
+    errors,
+    warnings,
+  };
+  const err = (code, message) => errors.push({ code, message });
+
+  if (!entry.assetCode) {
+    err('assetCodeMissing', 'asset code is missing');
+  } else if (ctx.codesSeen.has(fold(entry.assetCode))) {
+    err('duplicateInFile', 'listed twice in this file');
+  } else {
+    ctx.codesSeen.set(fold(entry.assetCode), line);
+    const asset = ctx.assetByCode.get(fold(entry.assetCode));
+    if (!asset) {
+      err('assetNotFound', 'asset not found');
+    } else {
+      entry.assetId = asset.id;
+      entry.assetName = asset.name;
+      entry.category = asset.category?.name ?? null;
+      const held = ctx.holderByAsset.get(asset.id);
+      if (asset.status === 'DISPOSED') err('assetArchived', 'asset is archived');
+      else if (held?.status === 'DRAFT') err('alreadyInDraft', `already in a draft (${held.assignmentCode})`);
+      else if (held) err('alreadyHandedOver', `already handed over (${held.assignmentCode})`);
+      else if (asset.status !== 'AVAILABLE') err('assetNotAvailable', `asset is not available (status ${asset.status})`);
+      else if (asset.currentHolderEmployeeId) err('assetHeld', 'asset is still held by an employee');
+    }
+  }
+
+  // The employee is optional on this sheet: an attached accessory inherits the phone's employee.
+  const person = resolveEmployee(ctx, entry.employee, entry.workName, entry.department);
+  if (person) {
+    entry.employeeId = person.id;
+    entry.employeeName = person.fullName;
+  }
+
+  entry.condition = readCondition(cells.condition, entry);
+  return entry; // status is set by wireAccessories() — the attach decision is still open
+}
+
+/**
+ * Decide what every accessory becomes, now that the Proposal lines have statuses:
+ *   - `Attach to` names a phone this file hands over (a PHONE line with no error) → an item of that draft;
+ *   - anything else (empty, a code that is not in the file, an ASSET line, a broken phone line) → the
+ *     accessory becomes its own ASSET handover; a dangling `Attach to` is a WARNING, exactly as the card
+ *     says, because the accessory itself is fine.
+ */
+function wireAccessories(rows, accessories) {
+  for (const acc of accessories) {
+    const target = acc.attachTo ? rows.find((r) => r.assetCode && fold(r.assetCode) === fold(acc.attachTo)) : null;
+    const usable = target && target.kind === 'PHONE' && target.status !== 'error' && !target.errors.length;
+
+    if (usable) {
+      acc.attachedToPhone = target.assetCode;
+      if (!acc.employeeId) {
+        // Inherit the phone's employee — the accessory sheet's Employee column is optional.
+        acc.employeeId = target.employeeId;
+        acc.employeeName = target.employeeName;
+        if (!acc.employee) acc.employee = target.employee;
+      } else if (target.employeeId && acc.employeeId !== target.employeeId) {
+        acc.warnings.push({
+          code: 'attachEmployeeDiffers',
+          message: `employee "${acc.employeeName}" differs from the phone's employee "${target.employeeName}" — the accessory is handed over to the phone's employee`,
+        });
+      }
+      if (!acc.employeeId) acc.errors.push({ code: 'employeeNotFound', message: 'employee not found' }); // the phone line itself is broken
+      acc.becomesOwnRow = false;
+    } else {
+      acc.becomesOwnRow = true;
+      if (acc.attachTo) {
+        acc.warnings.push({
+          code: 'attachTargetMissing',
+          message: `attaches to ${acc.attachTo}, which is not a phone handover in this file — the accessory becomes its own ASSET handover`,
+        });
+        // The phone it was meant for still says whose it is, when it exists and knows.
+        if (target && !acc.employeeId && target.employeeId) {
+          acc.employeeId = target.employeeId;
+          acc.employeeName = target.employeeName;
+          if (!acc.employee) acc.employee = target.employee;
+        }
+      }
+      if (!acc.employeeId) acc.errors.push({ code: 'employeeNotFound', message: 'employee not found' });
+    }
+    acc.status = acc.errors.length ? 'error' : acc.warnings.length ? 'warning' : 'ready';
+  }
+}
+
+/* ───────────────────────────── preview ───────────────────────────── */
+
+/**
+ * Validate the whole workbook. Never throws for a bad ROW — only for a file that cannot be read at all
+ * (not an .xlsx, no Proposal sheet, a missing required column).
+ *
+ * The summary counts every LINE of the response (Proposal rows + Accessories lines):
+ *   total = ready + warning + error
+ * `ready` is a line that will be created with nothing to say; `warning` is a line that will be created
+ * too (the preview explains what it could not honour); `error` is a line that blocks the whole apply.
+ *
+ * @returns {{ data: object, ctx: object }}
+ */
+async function analyze(buffer) {
+  const wb = await openWorkbook(buffer);
+  const proposalSheet = findSheet(wb, PROPOSAL_SHEET);
+  if (!proposalSheet)
+    throw badRequest('The workbook has no "Proposal" sheet — upload the approved assignment proposal', [
+      { path: 'file', message: 'missing sheet "Proposal"' },
+    ]);
+
+  const ctx = await loadContext();
+  const proposal = readRows(proposalSheet, PROPOSAL_COLUMNS);
+  const rows = proposal.rows.map((r) => validateProposalRow(r, ctx));
+
+  const accessorySheet = findSheet(wb, ACCESSORIES_SHEET);
+  const accessorySheetRows = accessorySheet ? readRows(accessorySheet, ACCESSORY_COLUMNS) : { rows: [], matched: [], ignored: [] };
+  const accessories = accessorySheetRows.rows.map((r) => validateAccessoryRow(r, ctx));
+  wireAccessories(rows, accessories);
+
+  const all = [...rows, ...accessories];
+  const summary = {
+    total: all.length,
+    ready: all.filter((e) => e.status === 'ready').length,
+    warning: all.filter((e) => e.status === 'warning').length,
+    error: all.filter((e) => e.status === 'error').length,
+    phone: rows.filter((r) => r.kind === 'PHONE').length,
+    asset: rows.filter((r) => r.kind === 'ASSET').length,
+    accessories: accessories.length,
+    attached: accessories.filter((a) => a.attachedToPhone).length,
+  };
+
+  return {
+    ctx,
+    data: {
+      summary,
+      rows,
+      accessories,
+      columns: {
+        proposal: { matched: proposal.matched, ignored: proposal.ignored },
+        accessories: { sheet: Boolean(accessorySheet), matched: accessorySheetRows.matched, ignored: accessorySheetRows.ignored },
+      },
+    },
+  };
+}
+
+/** POST /assignments/import/preview — the per-line report; nothing is written. */
+async function preview(buffer) {
+  const { data } = await analyze(buffer);
+  return data;
+}
+
+/* ───────────────────────────── apply ───────────────────────────── */
+
+/**
+ * The WorkIdentity a line's Work name stands for: the phone wizard's own seat rule (name + room, upserted
+ * on the fly), resolved once per work name per run so one import never creates two seats for one person.
+ *
+ * An existing seat is reused when its name matches; when the seat has no room and the line knows the room,
+ * the room is filled in once (a seat created by an earlier computer line has no room yet, and the phone
+ * line of the same person names it). If the same name exists only in another room, that seat is reused
+ * when the line has no room of its own, otherwise a seat in the line's room is created.
+ */
+async function resolveSeat(tx, cache, { workName, departmentTeamId, roomId }) {
+  const name = norm(workName);
+  if (!name) return null;
+  const key = foldName(name);
+  const cached = cache.get(key);
+  if (cached) {
+    if (!cached.roomId && roomId) {
+      const filled = await tx.workIdentity.update({ where: { id: cached.id }, data: { roomId }, select: { id: true, name: true, roomId: true, departmentTeamId: true } });
+      cache.set(key, filled);
+      return filled;
+    }
+    return cached;
+  }
+
+  const seats = await tx.workIdentity.findMany({
+    where: { name: { equals: name, mode: 'insensitive' } },
+    select: { id: true, name: true, roomId: true, departmentTeamId: true },
+  });
+  let seat =
+    seats.find((s) => s.roomId === (roomId ?? null) && s.departmentTeamId === (departmentTeamId ?? null)) ??
+    seats.find((s) => s.roomId === (roomId ?? null)) ??
+    seats.find((s) => !s.roomId) ??
+    (roomId ? null : seats[0] ?? null);
+
+  if (!seat) {
+    seat = await tx.workIdentity.create({
+      data: { name, roomId: roomId ?? null, departmentTeamId: departmentTeamId ?? null, isActive: true },
+      select: { id: true, name: true, roomId: true, departmentTeamId: true },
+    });
+  } else if (!seat.roomId && roomId) {
+    seat = await tx.workIdentity.update({ where: { id: seat.id }, data: { roomId }, select: { id: true, name: true, roomId: true, departmentTeamId: true } });
+  }
+  cache.set(key, seat);
+  return seat;
+}
+
+/** The department a seat belongs to: the line's Department when it exists, else the employee's own. */
+function seatPlace(ctx, entry) {
+  const dept = ctx.departmentByName.get(foldName(entry.department)) ?? (entry.employeeId ? ctx.employeesById.get(entry.employeeId)?.departmentTeam : null);
+  const room = ctx.roomByCode.get(foldName(entry.room)) ?? null;
+  return { departmentTeamId: dept?.id ?? null, roomId: room?.id ?? null };
+}
+
+/**
+ * Create ONE DRAFT assignment with its reservation items. Same shape as `assignment.service.createDraft`
+ * (unchecked scalar FKs, `status: DRAFT`, no assignedAt), extended with the phone detail a PHONE draft needs
+ * before it can ever be activated and with the attached accessories as BUNDLED items.
+ * Nothing here touches the assets themselves: a draft reserves, it does not hold.
+ */
+async function createDraft(tx, { entry, employeeId, seat, items, type, now, userId }) {
+  const code = await svc.nextAssignmentCode(tx);
+  const assignment = await tx.assignment.create({
+    data: {
+      assignmentCode: code,
+      type,
+      employeeId,
+      workIdentityId: seat?.id ?? null,
+      assetId: entry.assetId,
+      status: 'DRAFT',
+      expectedReturnAt: null,
+      notes: sourceNote(entry.line, now),
+      createdById: userId,
+    },
+  });
+  // A PHONE draft must carry its phoneDetail: `activate()` refuses a PHONE assignment without one.
+  if (type === 'PHONE') await tx.phoneAssignmentDetail.create({ data: { assignmentId: assignment.id } });
+  await tx.assignmentItem.createMany({
+    data: items.map((item) => ({ ...item, assignmentId: assignment.id, isActive: true })),
+  });
+  return assignment;
+}
+
+/**
+ * POST /assignments/import/apply — create every proposed handover as a DRAFT, all or nothing.
+ *
+ * The file is re-validated first (the preview may be minutes old): ANY line with an error refuses the whole
+ * file and the error list comes back instead. The drafts are then written in ONE transaction — a failure
+ * anywhere rolls the import back and leaves the inventory exactly as it was.
+ *
+ * @returns {{ created:number, drafts:Array, summary:object }}
+ */
+async function applyProposal(buffer, userId) {
+  const { data, ctx } = await analyze(buffer);
+  const all = [...data.rows, ...data.accessories];
+  const failed = all.filter((e) => e.status === 'error');
+  if (failed.length) {
+    throw badRequest(`The file was not imported: ${failed.length} line(s) have errors`, failed.map((e) => ({
+      path: `${e.sheet} line ${e.line}`,
+      message: e.errors.map((x) => x.message).join('; '),
+      line: e.line,
+      sheet: e.sheet,
+      assetCode: e.assetCode,
+      errors: e.errors,
+    })));
+  }
+
+  // What will be created: every Proposal line, plus the accessories that are not attached to a phone in
+  // this file (a dangling "Attach to" makes the accessory its own ASSET handover).
+  const ownRowAccessories = data.accessories.filter((a) => !a.attachedToPhone);
+  const planned = [...data.rows, ...ownRowAccessories];
+  if (!planned.length) throw badRequest('The file has no handovers to import', [{ path: 'file', message: 'no usable rows' }]);
+
+  const now = new Date();
+  const assetIds = [
+    ...planned.map((e) => e.assetId),
+    ...data.accessories.filter((a) => a.attachedToPhone).map((a) => a.assetId),
+  ].filter(Boolean);
+
+  const drafts = await prisma.$transaction(
+    async (tx) => {
+      // The app's own dual-active guard, once for every asset this file touches: a race with another
+      // handover of the same asset is a 409 naming it, never a half-written import.
+      await svc.assertAssetsFree(assetIds, tx);
+
+      const seatCache = new Map();
+      const created = [];
+
+      for (const entry of data.rows) {
+        const place = seatPlace(ctx, entry);
+        const seat = await resolveSeat(tx, seatCache, { workName: entry.workName, ...place });
+        const isPhone = entry.kind === 'PHONE';
+        const attached = isPhone ? data.accessories.filter((a) => a.attachedToPhone && fold(a.attachedToPhone) === fold(entry.assetCode)) : [];
+        const items = [
+          { assetId: entry.assetId, role: 'PRIMARY', conditionAtHandover: entry.condition },
+          ...attached.map((a) => ({ assetId: a.assetId, role: 'BUNDLED', conditionAtHandover: a.condition })),
+        ];
+        const assignment = await createDraft(tx, {
+          entry,
+          employeeId: entry.employeeId,
+          seat,
+          items,
+          type: isPhone ? 'PHONE' : typeForCategory(ctx.assetByCode.get(fold(entry.assetCode))),
+          now,
+          userId,
+        });
+        created.push({
+          line: entry.line,
+          sheet: entry.sheet,
+          kind: isPhone ? 'PHONE' : 'ASSET',
+          type: assignment.type,
+          assignmentId: assignment.id,
+          assignmentCode: assignment.assignmentCode,
+          employeeId: entry.employeeId,
+          employeeName: entry.employeeName,
+          assetCode: entry.assetCode,
+          items: items.length,
+          accessories: attached.map((a) => a.assetCode),
+        });
+      }
+
+      for (const entry of ownRowAccessories) {
+        const asset = ctx.assetByCode.get(fold(entry.assetCode));
+        const isPhone = asset ? isPhoneAsset(asset) : false;
+        const place = seatPlace(ctx, entry);
+        const seat = await resolveSeat(tx, seatCache, { workName: entry.workName, ...place });
+        const items = [{ assetId: entry.assetId, role: 'PRIMARY', conditionAtHandover: entry.condition }];
+        const assignment = await createDraft(tx, {
+          entry,
+          employeeId: entry.employeeId,
+          seat,
+          items,
+          type: isPhone ? 'PHONE' : typeForCategory(asset),
+          now,
+          userId,
+        });
+        created.push({
+          line: entry.line,
+          sheet: entry.sheet,
+          kind: isPhone ? 'PHONE' : 'ASSET',
+          type: assignment.type,
+          assignmentId: assignment.id,
+          assignmentCode: assignment.assignmentCode,
+          employeeId: entry.employeeId,
+          employeeName: entry.employeeName,
+          assetCode: entry.assetCode,
+          items: 1,
+          accessories: [],
+        });
+      }
+      return created;
+    },
+    { timeout: 120000, maxWait: 15000 },
+  );
+
+  return {
+    created: drafts.length,
+    drafts,
+    summary: data.summary,
+    phoneDrafts: drafts.filter((d) => d.kind === 'PHONE').length,
+    assetDrafts: drafts.filter((d) => d.kind === 'ASSET').length,
+    accessoriesAttached: drafts.reduce((n, d) => n + d.accessories.length, 0),
+  };
+}
+
+module.exports = {
+  preview,
+  applyProposal,
+};

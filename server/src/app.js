@@ -45,6 +45,7 @@ function createApp() {
   api.use('/accounts', require('./routes/accounts.routes'));
   api.use('/assignments', require('./routes/assignments.routes')); // BE-1 core: list/detail/create/phone/activate
   api.use('/assignments', require('./routes/returns.routes')); // BE-2 return + BE-3 assignment timeline (Phase 2)
+  api.use('/assignments', require('./routes/assignment-import.routes')); // Phase 26 BE-26A — the proposal → DRAFT import (/import/preview + /import/apply)
   api.use('/reports', require('./routes/reports.routes')); // BE-4 reports + export (Phase 4)
   api.use('/photos', require('./routes/photos.routes'));
   api.use('/rooms', require('./routes/rooms.routes')); // BE-7 rooms CRUD (Phase 5) — mounted before lookups
