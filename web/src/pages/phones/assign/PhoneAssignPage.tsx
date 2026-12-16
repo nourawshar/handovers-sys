@@ -523,8 +523,12 @@ export default function PhoneAssignPage() {
   }, [categories.data])
   const cableCat = chargerCats.cable[0]
   const adapterCat = chargerCats.adapter[0]
-  const cables = useAssets({ categoryId: cableCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!cableCat)
-  const adapters = useAssets({ categoryId: adapterCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!adapterCat)
+  // Chargers are the biggest category in the clinic's data, so these two pickers need the same treatment as
+  // the SIM fields: the typed text goes to the server instead of filtering one page of 100 in the browser.
+  const [cableQuery, setCableQuery] = useState('')
+  const [adapterQuery, setAdapterQuery] = useState('')
+  const cables = useAssets({ q: cableQuery || undefined, categoryId: cableCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!cableCat)
+  const adapters = useAssets({ q: adapterQuery || undefined, categoryId: adapterCat?.id, status: 'AVAILABLE', pageSize: 100 }, !!adapterCat)
   const accounts = useAccounts({ kind: 'BITRIX', pageSize: 100 })
   const selectedPhone = useAsset(draft.phoneAssetId || undefined)
 
@@ -789,6 +793,7 @@ export default function PhoneAssignPage() {
                   onChange={(chargerCableAssetId) => setDraft({ ...draft, chargerCableAssetId })}
                   placeholder={t('phone.cableSearch')}
                   selectPlaceholder={t('phone.accountPlaceholder')}
+                  onSearch={setCableQuery}
                 />
               </Field>
               <Field label={t('field.chargerAdapter')} error={errors.chargerAdapterAssetId}>
@@ -798,6 +803,7 @@ export default function PhoneAssignPage() {
                   onChange={(chargerAdapterAssetId) => setDraft({ ...draft, chargerAdapterAssetId })}
                   placeholder={t('phone.adapterSearch')}
                   selectPlaceholder={t('phone.accountPlaceholder')}
+                  onSearch={setAdapterQuery}
                 />
               </Field>
             </div>
