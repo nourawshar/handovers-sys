@@ -30,9 +30,9 @@ docker compose exec -T db psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 \
   -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$PW'"
 
 echo "recreating the app so it picks up .env …"
-docker compose up -d --force-recreate app
+docker compose up -d --force-recreate handovers-app
 
 echo
 echo "waiting 8s, then the last log lines:"
 sleep 8
-docker compose logs --tail=15 app
+docker compose logs --tail=15 handovers-app

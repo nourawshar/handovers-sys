@@ -77,7 +77,7 @@ cd /opt/handovers
 docker compose exec -T db pg_restore -U handovers -d handovers --no-owner < handovers.dump
 
 # photos into the app's volume (start the app first, section 5, or do it after)
-docker compose cp ./uploads/. app:/app/uploads/
+docker compose cp ./uploads/. handovers-app:/app/uploads/
 ```
 
 The dump carries the row ids, so every printed sticker (`HVS1:ASSET:<uuid>`) still resolves.
@@ -105,7 +105,7 @@ Make the server agree with `.env` instead of recreating the volume:
 ```bash
 docker compose exec -T db psql -U handovers -d handovers \
   -c "ALTER USER handovers WITH PASSWORD '$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2)'"
-docker compose up -d --force-recreate app
+docker compose up -d --force-recreate handovers-app
 ```
 
 The alternative — `docker compose down -v db` then a fresh restore — also works, but only because a dump
@@ -114,7 +114,7 @@ exists. Prefer the ALTER.
 ## 5. Start the app
 
 ```bash
-docker compose up -d --build app
+docker compose up -d --build handovers-app
 docker compose logs -f app     # expect: prisma migrate deploy → listening on :3000
 ```
 
@@ -161,7 +161,7 @@ passphrase-protected somewhere else. A backup that lives only on the machine it 
 
 ```bash
 cd /opt/handovers && git pull
-docker compose up -d --build app
+docker compose up -d --build handovers-app
 ```
 
 Migrations run on container start. A rollback is `git checkout <previous-tag>` + the same command, and if

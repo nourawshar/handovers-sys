@@ -32,7 +32,9 @@ services:
       retries: 10
     networks: [internal]
 
-  app:
+  # The service name IS the DNS name other containers see. Caddy proxies to `handovers-app`, so the
+  # service must be called that — and `app` would collide with the clinic stack's own `app` anyway.
+  handovers-app:
     build:
       context: .
       dockerfile: Dockerfile

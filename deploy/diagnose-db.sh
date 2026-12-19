@@ -21,7 +21,7 @@ echo "POSTGRES_USER:           $(grep -E '^POSTGRES_USER=' .env | cut -d= -f2- |
 echo "POSTGRES_DB:             $(grep -E '^POSTGRES_DB=' .env | cut -d= -f2- || echo '(unset → handovers)')"
 
 line "2. what the app container received"
-docker compose exec -T app sh -c '
+docker compose exec -T handovers-app sh -c '
   u="$DATABASE_URL"
   rest="${u#*://}"
   user="${rest%%:*}"

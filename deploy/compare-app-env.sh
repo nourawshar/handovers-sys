@@ -5,10 +5,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 PW="$(grep -E '^POSTGRES_PASSWORD=' .env | head -1 | cut -d= -f2-)"
-CID="$(docker compose ps -aq app | head -1)"
+CID="$(docker compose ps -aq handovers-app | head -1)"
 
 if [ -z "$CID" ]; then
-  echo "no app container found — run: docker compose up -d app" >&2
+  echo "no app container found — run: docker compose up -d handovers-app" >&2
   exit 1
 fi
 
@@ -24,7 +24,7 @@ if [ "$PW" = "$APP_PW" ]; then
   echo "RESULT: identical — the container has the right password, so the failure is elsewhere."
 else
   echo "RESULT: DIFFERENT — the container was built with an older .env."
-  echo "        Fix: docker compose up -d --force-recreate app   (with .env present in this directory)"
+  echo "        Fix: docker compose up -d --force-recreate handovers-app   (with .env present in this directory)"
 fi
 
 echo
