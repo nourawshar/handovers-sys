@@ -82,6 +82,17 @@ docker compose cp ./uploads/. app:/app/uploads/
 
 The dump carries the row ids, so every printed sticker (`HVS1:ASSET:<uuid>`) still resolves.
 
+## 4a. Never name a service `db`
+
+This app joins the clinic's docker network so Caddy can reach it. The clinic stack already has a service
+called `db`, and on a shared network docker's DNS answers to container names — so a service named `db`
+here makes the app resolve **the clinic's database** as often as its own. The symptom is Prisma `P1000:
+Authentication failed`, with a password that is provably correct, because the password is for the right
+database and the connection went to the wrong one.
+
+Services here are therefore named `handovers-db` and `handovers-app`, and `DATABASE_URL` points at
+`handovers-db`. Keep it that way when adding services: a short generic name is a name that can collide.
+
 ## 4b. If the app reports P1000 (authentication failed)
 
 Postgres applies `POSTGRES_PASSWORD` **only when it initialises an empty data folder**. If the database

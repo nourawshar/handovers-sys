@@ -11,7 +11,10 @@
 # Caddy can proxy it.classclinic.systems to handovers-app:3000 by name.
 
 services:
-  db:
+  # NOT `db`: the clinic stack already has a service by that name on the shared `clinic` network, and
+  # this app sits on that network too. Two containers answering to `db` made Prisma connect to the
+  # CLINIC database and fail with P1000 — a wrong password for the right reason. Unique names only.
+  handovers-db:
     # Pinned to the owner's laptop (pg_dump 16.13) so the migration is same-version, not a major
     # upgrade bundled into a move. Bumping to 17 later is a deliberate, separate step.
     image: postgres:16-alpine
@@ -35,12 +38,12 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
-      db:
+      handovers-db:
         condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-handovers}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-handovers}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-handovers}:${POSTGRES_PASSWORD}@handovers-db:5432/${POSTGRES_DB:-handovers}?schema=public
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
       CREDENTIALS_ENC_KEY: ${CREDENTIALS_ENC_KEY:?set CREDENTIALS_ENC_KEY in .env}
       COOKIE_SECURE: 'true'
