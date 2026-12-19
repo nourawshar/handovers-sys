@@ -26,7 +26,7 @@ DB_NAME="$(grep -E '^POSTGRES_DB=' .env | head -1 | cut -d= -f2- || true)"
 DB_NAME="${DB_NAME:-handovers}"
 
 echo "realigning the password for role '$DB_USER' in database '$DB_NAME' …"
-docker compose exec -T db psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 \
+docker compose exec -T handovers-db psql -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 \
   -c "ALTER USER \"$DB_USER\" WITH PASSWORD '$PW'"
 
 echo "recreating the app so it picks up .env …"

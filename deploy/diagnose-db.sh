@@ -34,11 +34,11 @@ docker compose exec -T handovers-app sh -c '
 '
 
 line "3. TCP + password login, using the .env value"
-docker compose exec -T db sh -c "PGPASSWORD='$PW' psql -h 127.0.0.1 -U handovers -d handovers -c 'select 1 as ok'" \
+docker compose exec -T handovers-db sh -c "PGPASSWORD='$PW' psql -h 127.0.0.1 -U handovers -d handovers -c 'select 1 as ok'" \
   && echo "RESULT: the database ACCEPTS the .env password" \
   || echo "RESULT: the database REJECTS the .env password"
 
 line "4. role + hba"
-docker compose exec -T db psql -U handovers -d handovers -c \
+docker compose exec -T handovers-db psql -U handovers -d handovers -c \
   "select rolname, rolcanlogin from pg_roles where rolname = 'handovers';" 2>&1 | head -5
-docker compose exec -T db sh -c "grep -vE '^#|^$' /var/lib/postgresql/data/pg_hba.conf | tail -8"
+docker compose exec -T handovers-db sh -c "grep -vE '^#|^$' /var/lib/postgresql/data/pg_hba.conf | tail -8"
