@@ -177,3 +177,21 @@ a migration itself was wrong, restore the newest dump into a fresh volume.
   upgrade on one must not be able to touch the other.
 - The service is named `handovers-app` deliberately: `app` already exists on that network, and two
   containers answering to `app` would make Caddy's upstream ambiguous.
+
+---
+
+## If the appointment site ever shows the handover app
+
+That happened once, during setup: the handover container was named `app`, the same name the clinic's
+Caddyfile proxies to, on the same docker network. Docker's DNS answered for whichever container it
+picked, so `randevu.classclinic.systems` was served by the handover app.
+
+Immediate fix, ten seconds, no data involved:
+
+```bash
+cd /opt/handovers && docker compose down
+```
+
+The clinic site comes back the moment nothing else answers to `app`. Then confirm the services are
+named `handovers-app` and `handovers-db` (`docker compose ps`) before starting again — the handover app
+must never occupy a generic name on a shared network.
