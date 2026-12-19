@@ -82,6 +82,24 @@ docker compose cp ./uploads/. app:/app/uploads/
 
 The dump carries the row ids, so every printed sticker (`HVS1:ASSET:<uuid>`) still resolves.
 
+## 4b. If the app reports P1000 (authentication failed)
+
+Postgres applies `POSTGRES_PASSWORD` **only when it initialises an empty data folder**. If the database
+was first started with a different password — for example an `.env` that was later regenerated — the
+container keeps the old one and the app is refused, while `psql` inside the container still works
+(local connections are trusted).
+
+Make the server agree with `.env` instead of recreating the volume:
+
+```bash
+docker compose exec -T db psql -U handovers -d handovers \
+  -c "ALTER USER handovers WITH PASSWORD '$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2)'"
+docker compose up -d --force-recreate app
+```
+
+The alternative — `docker compose down -v db` then a fresh restore — also works, but only because a dump
+exists. Prefer the ALTER.
+
 ## 5. Start the app
 
 ```bash
