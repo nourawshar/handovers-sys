@@ -13,7 +13,7 @@
 #   .\deploy\pull-backup.ps1 -Server root@1.2.3.4 -OutDir D:\Backups\handovers
 
 param(
-  [string]$Server    = "root@srv2219659",
+  [string]$Server    = "root@179.67.213.147",
   [string]$RemoteDir = "/opt/handovers",
   [string]$OutDir    = "$env:USERPROFILE\Downloads\handovers-backups"
 )

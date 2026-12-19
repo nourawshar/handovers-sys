@@ -8,7 +8,7 @@
 # Nothing is deleted on the server. The Windows equivalent is pull-backup.ps1.
 set -euo pipefail
 
-SERVER="${SERVER:-root@srv2219659}"
+SERVER="${SERVER:-root@179.67.213.147}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/handovers}"
 OUT_DIR="${OUT_DIR:-./backups-local}"
 
