@@ -195,3 +195,20 @@ cd /opt/handovers && docker compose down
 The clinic site comes back the moment nothing else answers to `app`. Then confirm the services are
 named `handovers-app` and `handovers-db` (`docker compose ps`) before starting again — the handover app
 must never occupy a generic name on a shared network.
+
+---
+
+## The two backups are not interchangeable
+
+`deploy/backup.sh` (and the pulled copy) is a **PostgreSQL dump + a tar of the photo volume**. It is the
+whole machine state, unencrypted, restored with `pg_restore` into a database — all or nothing.
+
+`.hvsbackup` from **Settings → Backup** is a **single passphrase-encrypted file** with the business rows
+and the photo files inside, restorable **per record** with a preview (create / update / skip / conflict).
+It can also be scoped to rooms or departments. It never contains `User` rows, so it cannot rebuild logins.
+
+**Neither file can decrypt account passwords on its own.** Passwords are stored as ciphertext under
+`CREDENTIALS_ENC_KEY`, which lives in `/opt/handovers/.env` and is in neither backup. If the VPS is lost,
+a restore also needs that key (and `JWT_ACCESS_SECRET`, and the database password) — so keep a copy of
+`.env` in a password manager, never in git. Without it the data returns and every account password has
+to be re-entered by hand.
