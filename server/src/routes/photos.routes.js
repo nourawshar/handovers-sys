@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('node:fs');
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../db');
@@ -37,9 +38,23 @@ router.get(
     if (!photo) throw notFound('Photo');
     if (photo.accountId && !can(req.user.role, 'accounts:read')) throw notFound('Photo');
     res.set({ 'Content-Type': photo.mimeType, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': 'inline' });
-    res.sendFile(resolveStored(photo.path), (err) => {
-      if (err && !res.headersSent) res.status(404).json({ error: { code: 'NOT_FOUND', message: 'File missing on disk' } });
+    /*
+     * A plain read stream, not res.sendFile. sendFile brings express's `send` module with its own path
+     * and root rules, and when it refuses a path it reports 404 through its callback with no detail —
+     * which on this deployment produced "File missing on disk" for a file that fs.existsSync and
+     * fs.access both confirmed. A stream has no such rules, and its error carries a code we can log.
+     */
+    const abs = resolveStored(photo.path);
+    const stream = fs.createReadStream(abs);
+    stream.on('error', (err) => {
+      console.error(`[photo] read failed id=${photo.id} path=${abs} code=${err.code ?? err.message}`);
+      if (!res.headersSent) {
+        res.status(404).json({ error: { code: 'NOT_FOUND', message: 'File missing on disk' } });
+      } else {
+        res.destroy();
+      }
     });
+    stream.pipe(res);
   }),
 );
 
