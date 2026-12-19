@@ -1,0 +1,64 @@
+# Handover system — a second stack on the clinic's VPS.
+#
+# Isolation rules this file enforces:
+#   * its own postgres container and volume (never the clinic's database)
+#   * its own compose project name (`handovers`), so `docker compose down` here cannot touch
+#     anything in /opt/clinic
+#   * the app publishes NO host port: only Caddy reaches it, over the shared network
+#   * the service is named `handovers-app`, because `app` is already taken on that network
+#
+# The only thing shared with the appointment app is the `clinic` docker network, so the existing
+# Caddy can proxy it.classclinic.systems to handovers-app:3000 by name.
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-handovers}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-handovers}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-handovers} -d ${POSTGRES_DB:-handovers}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [internal]
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-handovers}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-handovers}?schema=public
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
+      CREDENTIALS_ENC_KEY: ${CREDENTIALS_ENC_KEY:?set CREDENTIALS_ENC_KEY in .env}
+      COOKIE_SECURE: 'true'
+      TRUST_PROXY: '1'
+      CORS_ORIGIN: https://${PUBLIC_HOST:-it.classclinic.systems}
+      UPLOAD_DIR: /app/uploads
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-20}
+    volumes:
+      - uploads:/app/uploads
+    networks:
+      internal: {}
+      # Present on the clinic network under its own name, so Caddy resolves `handovers-app:3000`.
+      clinic: {}
+
+volumes:
+  db-data:
+  uploads:
+
+networks:
+  internal:
+  clinic:
+    external: true
+    name: ${CLINIC_NETWORK:-clinic_default}

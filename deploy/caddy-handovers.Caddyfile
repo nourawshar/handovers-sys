@@ -1,0 +1,19 @@
+# Add this block to /opt/clinic/Caddyfile — DO NOT replace the existing site block.
+#
+# The existing file is:
+#
+#   {$DOMAIN} {
+#           encode gzip
+#           reverse_proxy app:3000
+#   }
+#
+# Append the block below it, then reload rather than restart:
+#   docker compose -f /opt/clinic/docker-compose.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+#
+# Caddy obtains the certificate for the new name on the first request, so the DNS record must
+# exist before you reload — otherwise the ACME challenge fails and Caddy retries with backoff.
+
+it.classclinic.systems {
+	encode gzip
+	reverse_proxy handovers-app:3000
+}

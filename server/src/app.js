@@ -63,6 +63,49 @@ function createApp() {
   api.use('/', require('./routes/lookups.routes')); // /work-identities (read-only)
   app.use('/api/v1', api);
 
+  /**
+   * Production SPA. In development Vite owns the UI on :5173 and WEB_DIST is unset, so nothing here
+   * runs; the container sets WEB_DIST=/app/web/dist and this makes the API and the UI one origin —
+   * which is also what keeps the session cookie simple behind the reverse proxy.
+   *
+   * The API's CSP (`default-src 'none'`) is right for JSON and would block the app's own scripts,
+   * so the shell gets its own policy. A missing static file falls through to the 404 handler instead
+   * of being answered with index.html — a typo in an asset path should look like a typo.
+   */
+  const webDist = process.env.WEB_DIST;
+  if (webDist) {
+    const path = require('path');
+    const fs = require('fs');
+    const indexHtml = path.join(webDist, 'index.html');
+    if (!fs.existsSync(indexHtml)) throw new Error(`WEB_DIST is set but ${indexHtml} does not exist`);
+
+    // `redirect: false` is load-bearing: Vite emits its bundle into dist/assets, and the app itself has
+    // a page at /assets. With the default, express answers GET /assets with a 301 to /assets/ and the
+    // asset list never renders in production. No redirect → the shell serves the route, while real
+    // files under /assets/ still come from the folder.
+    app.use(express.static(webDist, { index: false, redirect: false, maxAge: '1h', etag: true }));
+    const shellCsp = [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "img-src 'self' data: blob:",
+      "style-src 'self' 'unsafe-inline'",
+      "script-src 'self'",
+      "connect-src 'self'",
+      "font-src 'self' data:",
+      "frame-ancestors 'none'",
+    ].join('; ');
+    const isShellRequest = (req) => req.method === 'GET' && !req.path.startsWith('/api/');
+    app.use((req, res, next) => {
+      if (isShellRequest(req)) res.setHeader('Content-Security-Policy', shellCsp);
+      next();
+    });
+    app.use((req, res, next) => {
+      if (!isShellRequest(req)) return next();
+      if (/\.[a-z0-9]+$/i.test(req.path)) return next(); // a missing asset is a 404, not the shell
+      res.sendFile(indexHtml);
+    });
+  }
+
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

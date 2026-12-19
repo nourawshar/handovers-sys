@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+web/dist
+server/uploads
+backups
+.git
+.gitignore
+docs
+*.md
+!README.md
+*.log
+.env
+.env.*
