@@ -1,0 +1,4 @@
+it.classclinic.systems {
+	encode gzip
+	reverse_proxy handovers-app:3000
+}
