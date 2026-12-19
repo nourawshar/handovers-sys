@@ -12,7 +12,9 @@
 
 services:
   db:
-    image: postgres:17-alpine
+    # Pinned to the owner's laptop (pg_dump 16.13) so the migration is same-version, not a major
+    # upgrade bundled into a move. Bumping to 17 later is a deliberate, separate step.
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-handovers}
