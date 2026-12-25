@@ -345,6 +345,25 @@
     "simRequired": "Select the SIM card for this WhatsApp account (or clear the WhatsApp details)",
     "waEqualsSim": "The WhatsApp number must equal the SIM 1 number"
   },
+  "draft": {
+    "photoReadd": "Photos cannot be saved in a draft — please add them again: {{types}}.",
+    "pruned": "Some selections in the restored draft are no longer available and were removed: {{items}}.",
+    "prunedRefs": {
+      "employee": "employee",
+      "department": "department",
+      "room": "room",
+      "phone": "phone",
+      "sim1": "SIM 1",
+      "sim2": "SIM 2",
+      "cable": "charger cable",
+      "adapter": "charger adapter",
+      "bitrix": "Bitrix account",
+      "backup1": "WhatsApp 1 backup Gmail",
+      "backup2": "WhatsApp 2 backup Gmail",
+      "asset": "asset",
+      "accessories": "accessories"
+    }
+  },
   "phone": {
     "title": "Assign a phone",
     "subtitle": "Seven-step handover for a phone with its SIM cards, accounts and chargers",

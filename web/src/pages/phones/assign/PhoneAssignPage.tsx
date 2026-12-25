@@ -5,25 +5,35 @@ import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
 import { ApiError, api, errorText, fieldErrorText } from '@/api/client'
-import { useAccounts, useAsset, useAssets, useCategories, useCreatePhoneAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
+import { useAccounts, useAsset, useAssets, useAssetsByIds, useCategories, useCreatePhoneAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
 import type { Account, PhoneAssignmentPayload, WaVariant, WorkIdentityInput } from '@/api/types'
 import { WA_VARIANTS } from '@/api/types'
 import { useDebouncedValue, useListUrlState, useScrollRestore } from '@/hooks/listUrlState'
+import { useDraftPersistence } from '@/hooks/useDraftPersistence'
 import { fmtDate } from '@/lib/utils'
-import { Badge, Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
+import { Badge, Button, DraftRestoredNotice, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { conditionLabel, photoTypeLabel, waVariantLabel, type TFn } from '@/components/AssignmentLabels'
 import { WorkIdentityFields, workIdentityFromEmployee, workIdentityIsCallCenter, type WorkIdentityValue } from '@/pages/assignments/WorkIdentityFields'
 import { ConditionHint, handoverConditions } from '@/pages/assignments/GenericAssignPage'
+import {
+  MANUAL_BACKUP,
+  PHONE_DRAFT_KEY,
+  PHONE_DRAFT_TTL_MS,
+  PHONE_DRAFT_VERSION,
+  initialPhoneWizardState,
+  isPhoneWizardState,
+  prunePhoneDraft,
+  type InvalidRefKey,
+  type InvalidRefs,
+  type PhotoType,
+  type PhoneWizardState,
+} from './phoneDraft'
+
+export { MANUAL_BACKUP }
 
 /* ------------------------------------------------------------------ */
 /* Draft state (form-shaped) + per-step Zod validation + payload       */
 /* ------------------------------------------------------------------ */
-
-/**
- * Phase 27 / FE-27 — the picker's last option. The owner still keeps Gmails that are not tracked as accounts,
- * so "Type another address…" reveals the old text box and submits the address alone (no link).
- */
-export const MANUAL_BACKUP = '__manual__'
 
 export interface WaState {
   business: boolean
@@ -503,12 +513,30 @@ export default function PhoneAssignPage() {
   const nav = useNavigate()
   // Same scroll position when the operator comes back to the phone picker.
   useScrollRestore(location.pathname)
-  const [step, setStep] = useState(0)
-  const [draft, setDraft] = useState<WizardDraft>(emptyDraft)
+  /* The wizard draft (every typed field + picks), the active step, the identity lock and the photo
+     slots attached so far all live in one persisted state: a refresh restores the operator exactly
+     where they were (sessionStorage — dies with the tab, see useDraftPersistence). */
+  const draftState = useDraftPersistence<PhoneWizardState>(
+    PHONE_DRAFT_KEY,
+    initialPhoneWizardState(emptyDraft()),
+    { version: PHONE_DRAFT_VERSION, ttlMs: PHONE_DRAFT_TTL_MS, validate: isPhoneWizardState },
+  )
+  const { draft, step, identityLocked } = draftState.value
+  const setDraft = (next: WizardDraft | ((prev: WizardDraft) => WizardDraft)) =>
+    draftState.setValue((prev) => ({ ...prev, draft: typeof next === 'function' ? next(prev.draft) : next }))
+  const setStep = (next: number | ((prev: number) => number)) =>
+    draftState.setValue((prev) => ({ ...prev, step: typeof next === 'function' ? next(prev.step) : next }))
+  /** C5 — department & room stay locked to the employee record until the operator clicks "Change". */
+  const setIdentityLocked = (next: boolean) =>
+    draftState.setValue((prev) => ({ ...prev, identityLocked: next }))
   const [photos, setPhotos] = useState<PhotoPick[]>([])
+  /** Photo slots the restored draft says were attached — their files cannot survive a refresh. */
+  const [missingPhotos, setMissingPhotos] = useState<PhotoType[]>(() =>
+    draftState.wasRestored ? draftState.value.photoTypes : [],
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
-  /** C5 — department & room are locked to the employee record until the operator clicks "Change". */
-  const [identityLocked, setIdentityLocked] = useState(true)
+  /** Restored references dropped because they no longer exist (shown in a gentle inline note). */
+  const [droppedRefs, setDroppedRefs] = useState<InvalidRefKey[]>([])
 
   const employees = useEmployees({ pageSize: 100 })
   const departments = useDepartments()
@@ -560,6 +588,109 @@ export default function PhoneAssignPage() {
     if (typeof v === 'number') return String(v)
     return ''
   }
+
+  /* Existing-asset check for the restored SIM / charger picks: `useAssetsByIds` asks GET /assets/:id
+     for each id and answers `null` for a 404, so a pick beyond the picker's first page is never
+     wrongly dropped (the lists only hold available items, page 1). */
+  const assetCheckIds = useMemo(
+    () => Array.from(new Set([draft.sim1AssetId, draft.sim2AssetId, draft.chargerCableAssetId, draft.chargerAdapterAssetId].filter(Boolean))),
+    [draft.sim1AssetId, draft.sim2AssetId, draft.chargerCableAssetId, draft.chargerAdapterAssetId],
+  )
+  const assetChecks = useAssetsByIds(assetCheckIds)
+
+  /* Restore guard: a stored draft can name an employee, room, asset or account that was deleted or
+     taken since it was saved. Each reference is checked once, as soon as the data that can answer
+     for it has loaded; invalid ones are cleared from the draft and named in a gentle note. Nothing
+     is dropped while its source is still loading — a slow list never wipes a valid pick. */
+  const restoredOnMount = useRef(draftState.wasRestored).current
+  const checkedRefs = useRef<Set<string>>(new Set())
+  const wizardRef = useRef(draftState.value)
+  wizardRef.current = draftState.value
+
+  useEffect(() => {
+    if (!restoredOnMount) return
+    const checked = checkedRefs.current
+    const d = wizardRef.current.draft
+    const invalid: InvalidRefs = {}
+    const statusOf = (error: unknown) => (error as { status?: number } | null)?.status
+
+    if (d.employeeId && !checked.has('employee') && employees.isSuccess && employees.data) {
+      const { items, total } = employees.data
+      if (items.some((e) => e.id === d.employeeId)) checked.add('employee')
+      else if (items.length >= total) { checked.add('employee'); invalid.employee = true }
+    }
+    if (d.workIdentity.departmentTeamId && !checked.has('department') && departments.isSuccess && departments.data) {
+      checked.add('department')
+      if (!departments.data.some((dep) => dep.id === d.workIdentity.departmentTeamId)) invalid.department = true
+    }
+    if (d.workIdentity.roomId && !checked.has('room') && rooms.isSuccess && rooms.data) {
+      checked.add('room')
+      if (!rooms.data.some((r) => r.id === d.workIdentity.roomId)) invalid.room = true
+    }
+    if (d.phoneAssetId && !checked.has('phone')) {
+      if (selectedPhone.isSuccess) {
+        checked.add('phone')
+        const status = selectedPhone.data?.asset?.status
+        if (status && status !== 'AVAILABLE') invalid.phone = true
+      } else if (selectedPhone.isError) {
+        const st = statusOf(selectedPhone.error)
+        if (st !== undefined && st >= 400 && st < 500) { checked.add('phone'); invalid.phone = true }
+      }
+    }
+    const checkAsset = (key: 'sim1' | 'sim2' | 'cable' | 'adapter', id: string) => {
+      if (!id || checked.has(key)) return
+      const q = assetChecks[assetCheckIds.indexOf(id)]
+      if (!q) return
+      if (q.isSuccess) {
+        checked.add(key)
+        if (q.data === null) invalid[key] = true
+        else if (q.data && q.data.status !== 'AVAILABLE') invalid[key] = true
+      } else if (q.isError) {
+        const st = statusOf(q.error)
+        if (st !== undefined && st >= 400 && st < 500) { checked.add(key); invalid[key] = true }
+      }
+    }
+    checkAsset('sim1', d.sim1AssetId)
+    checkAsset('sim2', d.sim2AssetId)
+    checkAsset('cable', d.chargerCableAssetId)
+    checkAsset('adapter', d.chargerAdapterAssetId)
+
+    if (d.bitrixAccountId && !checked.has('bitrix') && accounts.isSuccess && accounts.data) {
+      const { items, total } = accounts.data
+      const hit = items.find((a) => a.id === d.bitrixAccountId)
+      if (hit) {
+        checked.add('bitrix')
+        if (hit.currentAssignmentId || hit.isActive === false) invalid.bitrix = true
+      } else if (items.length >= total) {
+        checked.add('bitrix')
+        invalid.bitrix = true
+      }
+    }
+    const checkBackup = (key: 'backup1' | 'backup2', wa: WaState) => {
+      const id = wa.backupAccount
+      if (!id || id === MANUAL_BACKUP || checked.has(key)) return
+      if (!gmailBackups.isSuccess || !gmailBackups.data) return
+      const { items, total } = gmailBackups.data
+      const hit = items.find((a) => a.id === id)
+      if (hit) {
+        checked.add(key)
+        if (hit.currentAssignmentId || hit.isActive === false) invalid[key] = true
+      } else if (items.length >= total) {
+        checked.add(key)
+        invalid[key] = true
+      }
+    }
+    checkBackup('backup1', d.wa1)
+    checkBackup('backup2', d.wa2)
+
+    if (Object.values(invalid).some(Boolean)) {
+      const pruned = prunePhoneDraft(wizardRef.current.draft, invalid)
+      if (pruned.removed.length) {
+        draftState.setValue((prev) => ({ ...prev, draft: prunePhoneDraft(prev.draft, invalid).draft }))
+        setDroppedRefs((prev) => Array.from(new Set([...prev, ...pruned.removed])))
+      }
+    }
+  })
 
   const employee = employees.data?.items.find((e) => e.id === draft.employeeId) ?? null
   const isCallCenter = workIdentityIsCallCenter(draft.workIdentity, departments.data, employee)
@@ -620,6 +751,8 @@ export default function PhoneAssignPage() {
   const submit = async () => {
     create.mutate(buildPhonePayload(draft, isCallCenter), {
       onSuccess: async (assignment) => {
+        // The handover exists now — a refresh must start a clean wizard, never re-open this draft.
+        draftState.clearDraft()
         // Upload collected photos to the newly created assignment (contract §4.12 pattern).
         if (photos.length) {
           const front = photos.filter((p) => p.type === 'FRONT').map((p) => p.file)
@@ -643,6 +776,27 @@ export default function PhoneAssignPage() {
     })
   }
 
+  /**
+   * Photos are files, not serialisable state — mirror the attached slot types into the draft so a
+   * refresh can warn that they must be re-added, and clear the warning for slots re-attached now.
+   */
+  const updatePhotos = (next: PhotoPick[]) => {
+    setPhotos(next)
+    const types = next.map((p) => p.type)
+    setMissingPhotos((prev) => prev.filter((type) => !types.includes(type)))
+    draftState.setValue((prev) => ({ ...prev, photoTypes: Array.from(new Set(types)) }))
+  }
+
+  /** Explicit discard / "Start over": back to a clean step 0, storage cleared, notices gone. */
+  const resetWizard = () => {
+    photos.forEach((p) => URL.revokeObjectURL(p.url))
+    setPhotos([])
+    setMissingPhotos([])
+    setDroppedRefs([])
+    setErrors({})
+    draftState.discardDraft()
+  }
+
   const STEP_TITLES = [
     t('phone.stepIdentity'), t('phone.stepPhone'), t('phone.stepSim1'), t('phone.stepSim2'),
     t('phone.stepAccounts'), t('phone.stepPhotos'), t('phone.stepReview'),
@@ -658,6 +812,19 @@ export default function PhoneAssignPage() {
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('phone.backToAssets')}
       </button>
       <PageHeader title={t('phone.title')} subtitle={t('phone.subtitle')} />
+      {draftState.wasRestored && (
+        <DraftRestoredNotice onDiscard={resetWizard} onDismiss={draftState.dismissRestored} />
+      )}
+      {missingPhotos.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-400/30 dark:bg-sky-500/10 dark:text-sky-200">
+          {t('draft.photoReadd', { types: missingPhotos.map((type) => photoTypeLabel(t, type)).join(', ') })}
+        </div>
+      )}
+      {droppedRefs.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-amber-200">
+          {t('draft.pruned', { items: droppedRefs.map((key) => t(`draft.prunedRefs.${key}`)).join(', ') })}
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-0">
         {/* Step indicator */}
         <ol className="mb-1 flex flex-wrap items-center gap-1 text-xs">
@@ -819,7 +986,7 @@ export default function PhoneAssignPage() {
           </div>
         )}
 
-        {step === 5 && <PhotoStep photos={photos} setPhotos={setPhotos} />}
+        {step === 5 && <PhotoStep photos={photos} setPhotos={updatePhotos} />}
 
         {step === 6 && (
           <div className="space-y-3">
@@ -853,7 +1020,7 @@ export default function PhoneAssignPage() {
             <Button variant="secondary" onClick={back} disabled={step === 0}><ChevronLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}</Button>
           </div>
           <div className="flex items-center gap-2">
-            {step > 0 && <Button variant="ghost" size="sm" onClick={() => setStep(0)}>{t('wizard.startOver')}</Button>}
+            {step > 0 && <Button variant="ghost" size="sm" onClick={resetWizard}>{t('wizard.startOver')}</Button>}
             {step < 6 ? (
               <Button onClick={next}>{t('common:next')} <ChevronRight className="h-4 w-4 rtl:rotate-180" /></Button>
             ) : (

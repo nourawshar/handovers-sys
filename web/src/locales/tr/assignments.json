@@ -345,6 +345,25 @@
     "simRequired": "Bu WhatsApp hesabı için SIM kartı seçin (veya WhatsApp bilgilerini temizleyin)",
     "waEqualsSim": "WhatsApp numarası SIM 1 numarasıyla aynı olmalı"
   },
+  "draft": {
+    "photoReadd": "Fotoğraflar taslakta saklanamaz — lütfen tekrar ekleyin: {{types}}.",
+    "pruned": "Geri yüklenen taslaktaki bazı seçimler artık mevcut değil ve kaldırıldı: {{items}}.",
+    "prunedRefs": {
+      "employee": "personel",
+      "department": "departman",
+      "room": "oda",
+      "phone": "telefon",
+      "sim1": "SIM 1",
+      "sim2": "SIM 2",
+      "cable": "şarj kablosu",
+      "adapter": "şarj adaptörü",
+      "bitrix": "Bitrix hesabı",
+      "backup1": "WhatsApp 1 yedek Gmail",
+      "backup2": "WhatsApp 2 yedek Gmail",
+      "asset": "demirbaş",
+      "accessories": "aksesuarlar"
+    }
+  },
   "phone": {
     "title": "Telefon zimmetle",
     "subtitle": "SIM kartları, hesapları ve şarj aletleriyle yedi adımlı telefon teslimi",

@@ -397,6 +397,25 @@
     "simRequired": "اختر شريحة SIM لهذا الحساب (أو امسح بيانات WhatsApp)",
     "waEqualsSim": "يجب أن يطابق رقم WhatsApp رقم SIM 1"
   },
+  "draft": {
+    "photoReadd": "لا يمكن حفظ الصور في المسودة — يرجى إضافتها مرة أخرى: {{types}}.",
+    "pruned": "بعض الاختيارات في المسودة المستعادة لم تعد متاحة وتمت إزالتها: {{items}}.",
+    "prunedRefs": {
+      "employee": "الموظف",
+      "department": "القسم",
+      "room": "الغرفة",
+      "phone": "الهاتف",
+      "sim1": "SIM 1",
+      "sim2": "SIM 2",
+      "cable": "كابل الشاحن",
+      "adapter": "محول الشاحن",
+      "bitrix": "حساب Bitrix",
+      "backup1": "Gmail الاحتياطي لـ WhatsApp 1",
+      "backup2": "Gmail الاحتياطي لـ WhatsApp 2",
+      "asset": "الأصل",
+      "accessories": "الملحقات"
+    }
+  },
   "phone": {
     "title": "تسليم هاتف",
     "subtitle": "تسليم من سبع خطوات لهاتف مع شرائح SIM والحسابات والشواحن",
