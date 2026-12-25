@@ -183,7 +183,6 @@
     "discrepancy_other": "{{count}} discrepancies"
   },
   "labels": {
-    "backToAssets": "Back to assets",
     "title": "Print asset labels",
     "subtitle": "Tick the assets you want stickers for — one page, as many as fit on the sheet.",
     "selected": "{{count}} selected",
@@ -226,7 +225,7 @@
     "title": "Label printing",
     "readOnly": "Read only",
     "readOnlyNote": "Only an admin can change the sticker design — this is the design every machine prints.",
-    "sharedNote": "The sticker design is shared: saving it changes what every machine prints. Assignment stickers are fixed.",
+    "sharedNote": "The sticker design is shared: saving it changes what every machine prints — asset and assignment stickers alike (each keeps its own content).",
     "unsaved": "Unsaved changes",
     "saved": "Saved",
     "loadFailed": "The saved design could not be loaded — the preview shows the defaults. Saving will tell you whether it can be stored.",

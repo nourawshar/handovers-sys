@@ -183,7 +183,6 @@
     "discrepancy_other": "{{count}} uyuşmazlık"
   },
   "labels": {
-    "backToAssets": "Demirbaşlara dön",
     "title": "Demirbaş etiketi yazdır",
     "subtitle": "Etiket istediğiniz demirbaşları işaretleyin — tek sayfa, sayfaya sığdığı kadar.",
     "selected": "{{count}} seçili",
@@ -226,7 +225,7 @@
     "title": "Etiket yazdırma",
     "readOnly": "Salt okunur",
     "readOnlyNote": "Etiket tasarımını yalnızca admin değiştirebilir — her makinenin yazdırdığı tasarım budur.",
-    "sharedNote": "Etiket tasarımı ortaktır: kaydetmek her makinenin yazdırdığını değiştirir. Zimmet etiketleri sabittir.",
+    "sharedNote": "Etiket tasarımı ortaktır: kaydetmek her makinenin yazdırdığını değiştirir — demirbaş ve zimmet etiketleri aynı tasarımı kullanır (her biri kendi içeriğini korur).",
     "unsaved": "Kaydedilmemiş değişiklik",
     "saved": "Kayıtlı",
     "loadFailed": "Kayıtlı tasarım yüklenemedi — önizleme varsayılanları gösteriyor. Kaydetmek, saklanıp saklanamayacağını söyler.",

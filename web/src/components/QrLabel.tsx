@@ -1,4 +1,4 @@
-import { Children, useSyncExternalStore } from 'react'
+import { Children, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FileText, Sticker as StickerIcon } from 'lucide-react'
 import QrCode from '@/components/QrCode'
@@ -236,19 +236,34 @@ export function LabelPrintModeSwitch({ className }: { className?: string }) {
   const { t } = useTranslation('assets')
   const [mode, setMode] = useLabelPrintMode()
   const label = t('labels.printMode')
+  const buttons = useRef<Partial<Record<LabelPrintMode, HTMLButtonElement | null>>>({})
+  // A radiogroup is one tab stop: the active option holds tabIndex 0 and the arrow keys move the
+  // selection (and focus) between the options, instead of both buttons living in the tab order.
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown'
+    const backward = e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+    if (!forward && !backward) return
+    e.preventDefault()
+    const i = PRINT_MODES.indexOf(mode)
+    const next = PRINT_MODES[(i + (forward ? 1 : -1) + PRINT_MODES.length) % PRINT_MODES.length]
+    setMode(next)
+    buttons.current[next]?.focus()
+  }
   return (
     <div className={cn('flex flex-wrap items-center gap-2', className)} title={t('labels.printModeHint')}>
       <span className="text-sm text-slate-600">{label}</span>
-      <div role="radiogroup" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-0.5">
+      <div role="radiogroup" aria-label={label} className="inline-flex flex-wrap gap-1 rounded-lg bg-slate-100 p-0.5" onKeyDown={onKeyDown}>
         {PRINT_MODES.map((id) => {
           const active = mode === id
           const Icon = id === 'a4' ? FileText : StickerIcon
           return (
             <button
               key={id}
+              ref={(el) => { buttons.current[id] = el }}
               type="button"
               role="radio"
               aria-checked={active}
+              tabIndex={active ? 0 : -1}
               data-testid={`label-print-mode-${id}`}
               onClick={() => setMode(id)}
               className={

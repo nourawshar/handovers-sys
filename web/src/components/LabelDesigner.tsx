@@ -86,6 +86,18 @@ function NumField({
     if (clamped !== value) onChange(clamped)
   }
 
+  /**
+   * Typing commits as soon as the number is valid and already in range ("26" for QR size lands on
+   * the keypress), so a Save click can never report success against a value the input no longer
+   * shows. A partial entry ("7" on the way to "70") falls outside the range and waits for blur/Enter.
+   */
+  const onText = (raw: string) => {
+    setText(raw)
+    const n = Number(raw.replace(',', '.'))
+    if (!raw.trim() || !Number.isFinite(n) || n < min || n > max) return
+    if (n !== value) onChange(n)
+  }
+
   return (
     <label className="block">
       <span className="label">{label}</span>
@@ -99,7 +111,7 @@ function NumField({
           max={max}
           step={step}
           disabled={disabled}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => onText(e.target.value)}
           onBlur={commit}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commit() } }}
         />

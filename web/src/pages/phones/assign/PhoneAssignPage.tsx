@@ -809,7 +809,7 @@ export default function PhoneAssignPage() {
         onClick={goBack}
         className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"
       >
-        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('phone.backToAssets')}
+        <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}
       </button>
       <PageHeader title={t('phone.title')} subtitle={t('phone.subtitle')} />
       {draftState.wasRestored && (

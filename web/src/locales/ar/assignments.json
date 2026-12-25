@@ -420,7 +420,6 @@
   "phone": {
     "title": "تسليم هاتف",
     "subtitle": "تسليم من سبع خطوات لهاتف مع شرائح SIM والحسابات والشواحن",
-    "backToAssets": "الأصول",
     "stepIdentity": "الموظف والهوية",
     "stepPhone": "الهاتف",
     "stepSim1": "SIM 1 + WhatsApp",

@@ -5,7 +5,7 @@ Backend tests: own database + own port (see docs/PHASE_10_BUGS.md). Never commit
 Owner decisions (fixed, do not re-litigate):
 - Settings are stored in the **database** and apply to every machine.
 - Asset sticker fields are selectable: name, serial, IMEI and **any custom category column** (brand, model, storage, CPU, RAM, disk, GPU, …). The asset code stays always, and the tiny code under the QR stays always.
-- **Assignment stickers keep their current fixed layout.** Only asset labels follow the design.
+- **Assignment stickers keep their current fixed layout.** Only asset labels follow the design. *(Superseded by commit 5b06f08: assignment stickers now take geometry, QR size and code-under-QR from the same saved design; only their content — code, employee, date · items — stays its own.)*
 
 ## Contract
 
@@ -37,7 +37,7 @@ Defaults = the object above. Validation: width 20–210, height 12–120, column
 4) `server/tests/phase12.settings.test.js`: GET without a row returns the defaults; PUT as admin saves and GET returns it; PUT as TEAM_LEADER → 403; each validation failure → 400 with a helpful message (width too small, qr taller than the label, unknown custom key); `/settings/label/fields` lists keys with the categories that define them; fields endpoint reflects a newly added category column.
 
 ## FE-L. Frontend
-1) `web/src/components/QrLabel.tsx`: the asset variant takes the geometry and the lines from settings instead of the hard-coded 50×25/3-column CSS. Keep the assignment variant's current look exactly (fixed 50 × 25). The stylesheet must become settings-driven (build the CSS string from the object; never let it leak outside `.qrl-root`).
+1) `web/src/components/QrLabel.tsx`: the asset variant takes the geometry and the lines from settings instead of the hard-coded 50×25/3-column CSS. Keep the assignment variant's current look exactly (fixed 50 × 25). *(Superseded by commit 5b06f08: the assignment variant follows the saved geometry / QR size / code-under-QR too; only its content is fixed.)* The stylesheet must become settings-driven (build the CSS string from the object; never let it leak outside `.qrl-root`).
 2) `web/src/components/LabelDesigner.tsx` (new) — the panel that lives on `/scan`:
    - **Paper**: preset select (50×25 stickers · 3 per row, 70×40 · 2 per row, 38×21.5 Avery · 5 per row, Custom) which fills width/height/columns/gap/margin; number inputs stay editable and switch the preset to Custom.
    - **QR**: size in mm, "repeat the code under the QR" toggle.

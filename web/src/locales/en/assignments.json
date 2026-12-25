@@ -368,7 +368,6 @@
   "phone": {
     "title": "Assign a phone",
     "subtitle": "Seven-step handover for a phone with its SIM cards, accounts and chargers",
-    "backToAssets": "Assets",
     "stepIdentity": "Employee & identity",
     "stepPhone": "Phone",
     "stepSim1": "SIM 1 + WhatsApp",
