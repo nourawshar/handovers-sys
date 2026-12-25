@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import PhotoLightbox from '@/components/PhotoLightbox'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Camera, ChevronDown, ChevronRight } from 'lucide-react'
@@ -165,16 +166,32 @@ export function ItemBlocks({ a }: { a: AssignmentDetail }) {
 
 function PhotoGrid({ a, photos }: { a: AssignmentDetail; photos: Photo[] }) {
   const { t } = useTranslation('assignments')
+  const [open, setOpen] = useState<number | null>(null)
+  const items = photos.map((p) => ({
+    url: p.url,
+    alt: t('items.photoAlt', { type: photoTypeLabel(t, p.type) }),
+    caption: `${photoTypeLabel(t, p.type)} · ${photoItemLabel(a, p, t)}`,
+  }))
   return (
-    <div className="grid grid-cols-2 gap-3">
-      {photos.map((p) => (
-        <div key={p.id} className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-          <img src={p.url} alt={t('items.photoAlt', { type: photoTypeLabel(t, p.type) })} loading="lazy" className="aspect-square w-full object-cover" />
-          <span className="block px-2 pt-1 text-xs font-medium text-slate-600">{photoTypeLabel(t, p.type)}</span>
-          <span className="block truncate px-2 pb-1 text-xs text-slate-500">{photoItemLabel(a, p, t)}</span>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        {photos.map((p, i) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => setOpen(i)}
+            className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 text-start"
+          >
+            <img src={p.url} alt={t('items.photoAlt', { type: photoTypeLabel(t, p.type) })} loading="lazy" className="aspect-square w-full object-cover" />
+            <span className="block px-2 pt-1 text-xs font-medium text-slate-600">{photoTypeLabel(t, p.type)}</span>
+            <span className="block truncate px-2 pb-1 text-xs text-slate-500">{photoItemLabel(a, p, t)}</span>
+          </button>
+        ))}
+      </div>
+      {open !== null && (
+        <PhotoLightbox items={items} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />
+      )}
+    </>
   )
 }
 

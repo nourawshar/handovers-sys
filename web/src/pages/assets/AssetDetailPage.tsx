@@ -5,6 +5,7 @@ import { ArrowLeft, Archive, Camera, Pencil, Printer, Search } from 'lucide-reac
 import { useAsset, useAssetHandoverHistory, useAssetTimeline, useCategories, useDeleteAsset, useLabelSettings, useUploadAssetPhotos } from '@/api/hooks'
 import AssignmentDrawer from './AssignmentDrawer'
 import QrLabel, { QrLabelPreviewFrame, assetLabelLines } from '@/components/QrLabel'
+import PhotoLightbox from '@/components/PhotoLightbox'
 import { assetToken } from '@/lib/qr'
 import type { Asset, HandoverChange, HandoverHistoryRow, LastConditionCheck, PhotoHistoryEntry, TimelineEntry } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
@@ -36,7 +37,7 @@ function PhotosPanel({ asset, canUpload }: { asset: Asset; canUpload: boolean })
   const inputRef = useRef<HTMLInputElement>(null)
   const [type, setType] = useState<(typeof PHOTO_TYPES)[number]>('GENERAL')
   const [error, setError] = useState<string | null>(null)
-  const [preview, setPreview] = useState<string | null>(null)
+  const [preview, setPreview] = useState<number | null>(null)
 
   const onFiles = (list: FileList | null) => {
     setError(null)
@@ -71,18 +72,25 @@ function PhotosPanel({ asset, canUpload }: { asset: Asset; canUpload: boolean })
         <EmptyState title={t('detail.photosEmptyTitle')} hint={canUpload ? t('detail.photosEmptyHint') : undefined} />
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          {asset.photos.map((p) => (
-            <button key={p.id} onClick={() => setPreview(p.url)} className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+          {asset.photos.map((p, i) => (
+            <button key={p.id} onClick={() => setPreview(i)} className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
               <img src={p.url} alt={t('detail.photoAlt', { type: enumLabel(t, 'photoType', p.type), code: asset.code })} loading="lazy" className="aspect-square w-full object-cover transition group-hover:scale-105" />
               <span className="absolute bottom-1 start-1"><Badge>{enumLabel(t, 'photoType', p.type)}</Badge></span>
             </button>
           ))}
         </div>
       )}
-      {preview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setPreview(null)} role="dialog" aria-modal="true">
-          <img src={preview} alt={t('detail.previewAlt')} className="max-h-full max-w-full rounded-lg" />
-        </div>
+      {preview !== null && (
+        <PhotoLightbox
+          items={asset.photos.map((p) => ({
+            url: p.url,
+            alt: t('detail.photoAlt', { type: enumLabel(t, 'photoType', p.type), code: asset.code }),
+            caption: `${enumLabel(t, 'photoType', p.type)} · ${asset.code}`,
+          }))}
+          index={preview}
+          onIndex={setPreview}
+          onClose={() => setPreview(null)}
+        />
       )}
     </div>
   )
@@ -144,15 +152,15 @@ export function LastConditionLine({ check }: { check?: LastConditionCheck | null
   )
 }
 
-function ThumbRow({ label, photos, code, onPreview }: { label: string; photos: Asset['photos']; code: string; onPreview: (url: string) => void }) {
+function ThumbRow({ label, photos, code, onPreview }: { label: string; photos: Asset['photos']; code: string; onPreview: (photos: Asset['photos'], index: number) => void }) {
   const { t } = useTranslation('assets')
   if (photos.length === 0) return null
   return (
     <div className="mt-3">
       <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
       <div className="flex flex-wrap gap-2">
-        {photos.map((p) => (
-          <button key={p.id} onClick={() => onPreview(p.url)} className="group relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100" aria-label={`${enumLabel(t, 'photoType', p.type)} · ${label}`}>
+        {photos.map((p, i) => (
+          <button key={p.id} onClick={() => onPreview(photos, i)} className="group relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100" aria-label={`${enumLabel(t, 'photoType', p.type)} · ${label}`}>
             <img src={p.url} alt={t('detail.photoAlt', { type: enumLabel(t, 'photoType', p.type), code })} loading="lazy" className="h-full w-full object-cover transition group-hover:scale-105" />
             <span className="absolute bottom-0.5 start-0.5"><Badge>{enumLabel(t, 'photoType', p.type)}</Badge></span>
           </button>
@@ -165,7 +173,7 @@ function ThumbRow({ label, photos, code, onPreview }: { label: string; photos: A
 /** Per-assignment photo timeline (R5). `onOpenAssignment` is optional (the drawer has none). */
 export function PhotoHistory({ history, assetCode, onOpenAssignment }: { history: PhotoHistoryEntry[]; assetCode: string; onOpenAssignment?: (assignmentId: string) => void }) {
   const { t } = useTranslation(['assets', 'common'])
-  const [preview, setPreview] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ photos: Asset['photos']; index: number } | null>(null)
   return (
     <div className="card p-5">
       <h2 className="mb-3 text-sm font-semibold text-slate-900">{t('detail.historyTitle')}</h2>
@@ -186,16 +194,23 @@ export function PhotoHistory({ history, assetCode, onOpenAssignment }: { history
               <p className="text-xs text-slate-500">
                 {t('detail.assignedOn', { date: fmtDate(h.assignedAt) })} → {h.returnedAt ? t('detail.returnedOn', { date: fmtDate(h.returnedAt) }) : t('detail.stillWithEmployee')}
               </p>
-              <ThumbRow label={t('detail.atHandover')} photos={h.handover} code={assetCode} onPreview={setPreview} />
-              <ThumbRow label={t('detail.atReturn')} photos={h.return} code={assetCode} onPreview={setPreview} />
+              <ThumbRow label={t('detail.atHandover')} photos={h.handover} code={assetCode} onPreview={(photos, index) => setPreview({ photos, index })} />
+              <ThumbRow label={t('detail.atReturn')} photos={h.return} code={assetCode} onPreview={(photos, index) => setPreview({ photos, index })} />
             </li>
           ))}
         </ol>
       )}
       {preview && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 p-4" onClick={() => setPreview(null)} role="dialog" aria-modal="true">
-          <img src={preview} alt={t('detail.previewAlt')} className="max-h-full max-w-full rounded-lg" />
-        </div>
+        <PhotoLightbox
+          items={preview.photos.map((p) => ({
+            url: p.url,
+            alt: t('detail.photoAlt', { type: enumLabel(t, 'photoType', p.type), code: assetCode }),
+            caption: `${enumLabel(t, 'photoType', p.type)} · ${assetCode}`,
+          }))}
+          index={preview.index}
+          onIndex={(i) => setPreview((prev) => (prev ? { ...prev, index: i } : prev))}
+          onClose={() => setPreview(null)}
+        />
       )}
     </div>
   )

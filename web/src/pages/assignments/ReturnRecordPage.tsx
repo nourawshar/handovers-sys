@@ -12,6 +12,7 @@ import { can } from '@/lib/permissions'
 import { fmtDate } from '@/lib/utils'
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Select, Spinner, Textarea } from '@/components/ui'
 import { comparisonChanged, groupComparison } from '@/lib/comparisonGroups'
+import PhotoLightbox from '@/components/PhotoLightbox'
 import { AssignmentCondition, comparisonLabel, comparisonValue, conditionLabel, photoTypeLabel, roleLabel, severityLabel } from '@/components/AssignmentLabels'
 
 const severityTone: Record<string, 'red' | 'amber' | 'slate'> = { CRITICAL: 'red', WARNING: 'amber', INFO: 'slate' }
@@ -61,20 +62,32 @@ function PhotoGroup({ heading, photos, record }: { heading: string; photos: Phot
     const it = record.items.find((i) => i.assetId === p.assetId)
     return it ? `${it.code} · ${it.name}` : t('record.itemFallback')
   }
+  const [open, setOpen] = useState<number | null>(null)
+  const items = photos.map((p) => ({
+    url: p.url,
+    alt: t('record.photoAlt', { heading, type: photoTypeLabel(t, p.type) }),
+    caption: `${heading} · ${photoTypeLabel(t, p.type)} · ${label(p)}`,
+  }))
   return (
     <div>
       <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{heading}</h3>
       {photos.length === 0 ? <p className="text-xs text-slate-400">{t('common:none')}</p> : (
         <div className="grid grid-cols-2 gap-3">
-          {photos.map((p) => (
-            <div key={p.id} className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+          {photos.map((p, i) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setOpen(i)}
+              className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100 text-start"
+            >
               <img src={p.url} alt={t('record.photoAlt', { heading, type: photoTypeLabel(t, p.type) })} loading="lazy" className="aspect-square w-full object-cover" />
               <span className="block px-2 pt-1 text-xs font-medium text-slate-600">{photoTypeLabel(t, p.type)}</span>
               <span className="block truncate px-2 pb-1 text-xs text-slate-500">{label(p)}</span>
-            </div>
+            </button>
           ))}
         </div>
       )}
+      {open !== null && <PhotoLightbox items={items} index={open} onIndex={setOpen} onClose={() => setOpen(null)} />}
     </div>
   )
 }
