@@ -575,7 +575,15 @@
     "atReturn": "عند الإرجاع",
     "wholeAssignment": "العهدة كاملة",
     "itemFallback": "عنصر",
-    "photoAlt": "صورة {{heading}} {{type}}"
+    "photoAlt": "صورة {{heading}} {{type}}",
+    "group": {
+      "device": "الهاتف وبطاقات SIM",
+      "wa1": "واتساب 1",
+      "wa2": "واتساب 2",
+      "extras": "الحسابات والشواحن",
+      "other": "أخرى"
+    },
+    "changed": "تغيّر"
   },
   "label": {
     "loading": "جارٍ تحميل العهدة…",

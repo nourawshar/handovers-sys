@@ -7,6 +7,7 @@ import { printDate } from '@/components/AssignmentLabels'
 import { titleCase } from '@/lib/utils'
 import type { Photo, ReturnRecord } from '@/api/types'
 import { conditionChange } from './ReturnRecordPage'
+import { comparisonChanged, groupComparison } from '@/lib/comparisonGroups'
 
 // Screen-only toolbar; hidden by the print CSS below. Buttons are UI and do translate.
 function Toolbar({ assignmentId }: { assignmentId: string }) {
@@ -40,6 +41,13 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
 const photoLabel = (t: string) => (t === 'FRONT' ? 'Ön / Front' : t === 'BACK' ? 'Arka / Back' : t === 'CONDITION' ? 'Durum / Condition' : titleCase(t))
 const cond = (c?: string | null) => (c ? titleCase(c) : '—')
 const fmtVal = (v: unknown): string => (v === null || v === undefined || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'Evet / Yes' : 'Hayır / No') : String(v))
+const RECEIPT_GROUP: Record<string, string> = {
+  device: "Telefon ve SIM'ler / Phone & SIMs",
+  wa1: 'WhatsApp 1',
+  wa2: 'WhatsApp 2',
+  extras: 'Hesaplar ve şarj aletleri / Accounts & chargers',
+  other: 'Diğer / Other',
+}
 const roleLabel = (r: string) => (r === 'PRIMARY' ? 'Ana cihaz / Main device' : r === 'BUNDLED' ? 'Aksesuar / Accessory' : titleCase(r))
 
 function PhotoStrip({ photos, alt }: { photos: Photo[]; alt: string }) {
@@ -113,16 +121,33 @@ function ReceiptBody({ r }: { r: ReturnRecord }) {
         </table>
       </section>
 
-      {discrepancies.length > 0 && (
+      {r.comparison.length > 0 && (
         <section className="receipt-section">
-          <h2>Farklılıklar / Discrepancies</h2>
+          <h2>
+            Karşılaştırma / Comparison (teslim ↔ iade)
+            {discrepancies.length > 0 && <span className="receipt-sub"> · {discrepancies.length} farklılık / discrepancies</span>}
+          </h2>
           <table className="receipt-table">
             <thead><tr><th>Alan / Field</th><th>Teslimde / At handover</th><th>İadede / At return</th></tr></thead>
-            <tbody>
-              {discrepancies.map((c) => (
-                <tr key={c.fieldKey}><td>{c.label}</td><td>{fmtVal(c.valueAtHandover)}</td><td>{fmtVal(c.valueAtReturn)}</td></tr>
-              ))}
-            </tbody>
+            {groupComparison(r.comparison).map((g) => (
+              <tbody key={g.key}>
+                <tr>
+                  <td colSpan={3} className="receipt-sub" style={{ fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    {RECEIPT_GROUP[g.key]}
+                  </td>
+                </tr>
+                {g.rows.map((c) => {
+                  const changed = comparisonChanged(c.valueAtHandover, c.valueAtReturn)
+                  return (
+                    <tr key={c.fieldKey}>
+                      <td>{c.label}</td>
+                      <td>{fmtVal(c.valueAtHandover)}</td>
+                      <td>{changed ? <strong>{fmtVal(c.valueAtReturn)}</strong> : fmtVal(c.valueAtReturn)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            ))}
           </table>
         </section>
       )}

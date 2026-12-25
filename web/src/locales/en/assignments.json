@@ -503,7 +503,15 @@
     "atReturn": "At return",
     "wholeAssignment": "Whole assignment",
     "itemFallback": "Item",
-    "photoAlt": "{{heading}} {{type}} photo"
+    "photoAlt": "{{heading}} {{type}} photo",
+    "group": {
+      "device": "Phone & SIMs",
+      "wa1": "WhatsApp 1",
+      "wa2": "WhatsApp 2",
+      "extras": "Accounts & chargers",
+      "other": "Other"
+    },
+    "changed": "changed"
   },
   "label": {
     "loading": "Loading assignment…",

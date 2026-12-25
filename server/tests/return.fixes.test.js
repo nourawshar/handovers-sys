@@ -560,3 +560,32 @@ test('secondLine is reported from the assignment (not from empty counts), and a 
   assert.equal(row.valueAtReturn, 1234, 'the count typed at return must be stored, not copied from the empty handover');
   assert.equal(row.isDiscrepancy, false, 'a first-time count is informational, not a discrepancy');
 });
+
+test('id-valued comparison rows carry labels on both sides, never a raw uuid', async () => {
+  const admin = await as('admin');
+  const world = await fx.world(admin);
+  const emp = world.emp('Ahmet Yilmaz');
+  const b = await fx.assignPhone(admin, world, emp.id, 'RFX labels');
+
+  const r = await fx.ret(admin, b.assignment.id, {
+    returnCondition: 'GOOD',
+    return: {
+      condition: 'GOOD',
+      sim1Number: b.simNumber,
+      bitrixAccountId: b.bitrix.id,
+      chargerCableAssetId: b.cable.id,
+      chargerAdapterAssetId: b.adapter.id,
+    },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
+  const cmp = r.body.data.comparison;
+  for (const [key, code] of [['chargerCableAssetId', b.cable.code], ['chargerAdapterAssetId', b.adapter.code]]) {
+    const row = cmp.find((c) => c.fieldKey === key);
+    assert.ok(row, `${key} row present`);
+    assert.equal(row.valueAtReturn, row.valueAtHandover, `${key}: same item → unchanged`);
+    assert.ok(String(row.valueAtReturn).includes(code), `${key} shows the asset code, not a uuid`);
+    assert.ok(!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(row.valueAtReturn)), `${key} is not a uuid`);
+  }
+  const bitrix = cmp.find((c) => c.fieldKey === 'bitrixAccountId');
+  assert.ok(!/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(bitrix.valueAtReturn)), 'bitrix shows the email, not a uuid');
+});

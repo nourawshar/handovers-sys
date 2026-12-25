@@ -503,7 +503,15 @@
     "atReturn": "İadede",
     "wholeAssignment": "Tüm zimmet",
     "itemFallback": "Kalem",
-    "photoAlt": "{{heading}} {{type}} fotoğrafı"
+    "photoAlt": "{{heading}} {{type}} fotoğrafı",
+    "group": {
+      "device": "Telefon ve SIM'ler",
+      "wa1": "WhatsApp 1",
+      "wa2": "WhatsApp 2",
+      "extras": "Hesaplar ve şarj aletleri",
+      "other": "Diğer"
+    },
+    "changed": "değişti"
   },
   "label": {
     "loading": "Zimmet yükleniyor…",

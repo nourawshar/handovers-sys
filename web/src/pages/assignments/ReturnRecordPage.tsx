@@ -11,6 +11,7 @@ import { useAuthStore } from '@/store/auth'
 import { can } from '@/lib/permissions'
 import { fmtDate } from '@/lib/utils'
 import { Badge, Button, Dialog, EmptyState, ErrorState, Field, Select, Spinner, Textarea } from '@/components/ui'
+import { comparisonChanged, groupComparison } from '@/lib/comparisonGroups'
 import { AssignmentCondition, comparisonLabel, comparisonValue, conditionLabel, photoTypeLabel, roleLabel, severityLabel } from '@/components/AssignmentLabels'
 
 const severityTone: Record<string, 'red' | 'amber' | 'slate'> = { CRITICAL: 'red', WARNING: 'amber', INFO: 'slate' }
@@ -185,6 +186,10 @@ function UnreturnedPanel({ record, canEdit }: { record: ReturnRecord; canEdit: b
 
 function ComparisonTable({ comparison }: { comparison: ComparisonField[] }) {
   const { t } = useTranslation(['assignments', 'common'])
+  // Grouped so the report reads top-to-bottom like the handover: device + SIMs, WhatsApp 1, WhatsApp 2,
+  // then accounts and chargers — with a separator row per block instead of one flat list.
+  const groups = groupComparison(comparison)
+  const groupTitle = (k: string) => t(`record.group.${k}`)
   return (
     <Section title={t('back.comparison')}>
       <div className="overflow-x-auto">
@@ -192,16 +197,27 @@ function ComparisonTable({ comparison }: { comparison: ComparisonField[] }) {
           <thead className="bg-slate-50">
             <tr><th className="th">{t('back.field')}</th><th className="th">{t('back.atHandover')}</th><th className="th">{t('back.atReturn')}</th><th className="th">{t('back.severity')}</th></tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
-            {comparison.map((c) => (
-              <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40 dark:bg-amber-500/10' : ''}>
-                <td className="td font-medium text-slate-900">{comparisonLabel(t, c.fieldKey, c.label)}</td>
-                <td className="td">{comparisonValue(t, c.valueAtHandover)}</td>
-                <td className="td">{comparisonValue(t, c.valueAtReturn)}</td>
-                <td className="td"><Badge tone={severityTone[c.severity] ?? 'slate'}>{severityLabel(t, c.severity)}</Badge></td>
+          {groups.map((g) => (
+            <tbody key={g.key} className="divide-y divide-slate-100">
+              <tr className="bg-slate-100/70 dark:bg-slate-800/40">
+                <td colSpan={4} className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600">{groupTitle(g.key)}</td>
               </tr>
-            ))}
-          </tbody>
+              {g.rows.map((c) => {
+                const changed = comparisonChanged(c.valueAtHandover, c.valueAtReturn)
+                return (
+                  <tr key={c.fieldKey} className={c.isDiscrepancy ? 'bg-amber-50/40 dark:bg-amber-500/10' : ''}>
+                    <td className="td font-medium text-slate-900">
+                      {comparisonLabel(t, c.fieldKey, c.label)}
+                      {changed && !c.isDiscrepancy && <span className="ms-2 text-[11px] font-normal text-slate-500">({t('record.changed')})</span>}
+                    </td>
+                    <td className="td">{comparisonValue(t, c.valueAtHandover)}</td>
+                    <td className={`td ${changed ? 'font-semibold text-slate-900' : ''}`}>{comparisonValue(t, c.valueAtReturn)}</td>
+                    <td className="td"><Badge tone={severityTone[c.severity] ?? 'slate'}>{severityLabel(t, c.severity)}</Badge></td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          ))}
         </table>
       </div>
     </Section>

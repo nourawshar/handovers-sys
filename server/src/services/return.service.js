@@ -148,6 +148,39 @@ function buildOutSnapshot(assignment) {
  * keys are treated as unchanged (merged from out, contract §8.2). Returns the comparison
  * array shaped like the contract §8.2 response.
  */
+
+/**
+ * The three id-valued comparable fields are stored as UUIDs on the return side, while `buildOutSnapshot`
+ * resolves the handover side to a human label ("CBL-0003 — Charger cable", "sofia@clinic.bitrix24.com").
+ * Without this the comparison printed a UUID in the "at return" column and the record looked broken.
+ * Labels follow the same shape as resolveLabel(); the raw id stays in `returnState` for integrity.
+ */
+async function resolveReturnIdLabels(returnState, db = prisma) {
+  if (!returnState || typeof returnState !== 'object') return returnState;
+  const KEYS = ['bitrixAccountId', 'chargerCableAssetId', 'chargerAdapterAssetId'];
+  // The web form submits the label it was pre-filled with when a dropdown is left untouched, and a
+  // UUID only when the user re-picks. Only real UUIDs are looked up — a label passed to Prisma's
+  // uuid column throws a 500.
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const wanted = KEYS.map((k) => returnState[k]).filter((v) => typeof v === 'string' && UUID_RE.test(v));
+  if (wanted.length === 0) return returnState;
+
+  const [accounts, assets] = await Promise.all([
+    db.account.findMany({ where: { id: { in: wanted } }, select: { id: true, email: true, identifier: true } }),
+    db.asset.findMany({ where: { id: { in: wanted } }, select: { id: true, code: true, name: true } }),
+  ]);
+  const label = new Map();
+  for (const a of accounts) label.set(a.id, a.email || a.identifier || null);
+  for (const a of assets) label.set(a.id, `${a.code} — ${a.name}`);
+
+  const out = { ...returnState };
+  for (const k of KEYS) {
+    const v = out[k];
+    if (typeof v === 'string' && label.has(v)) out[k] = label.get(v);
+  }
+  return out;
+}
+
 function compare(out, returnState) {
   const merged = { ...(out ?? {}) };
   if (returnState && typeof returnState === 'object') Object.assign(merged, returnState);
@@ -378,7 +411,8 @@ async function applyReturn(assignment, { returnCondition, returnNotes, returnSta
   // The comparison sees the condition the primary asset really comes back in (a top-level
   // returnCondition wins over return.condition), so the condition row can never disagree with
   // what is written to the asset. Every other omitted key still means "unchanged" (contract §8.2).
-  const comparison = compare(out, primaryCondition ? { ...(returnState ?? {}), condition: primaryCondition } : returnState);
+  const resolvedReturn = await resolveReturnIdLabels(returnState);
+  const comparison = compare(out, primaryCondition ? { ...(resolvedReturn ?? {}), condition: primaryCondition } : resolvedReturn);
   appendItemConditionRows(comparison, assignment, conditionByAsset);
   const hasDiscrepancies = comparison.some((c) => c.isDiscrepancy);
   const conditionField = comparison.find((c) => c.fieldKey === 'condition');
