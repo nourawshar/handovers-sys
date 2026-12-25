@@ -37,7 +37,9 @@
       "remove": "Remove the {{label}} filter",
       "separator": ", "
     },
-    "anyRoom": "Any room"
+    "anyRoom": "Any room",
+    "noRooms": "No rooms defined",
+    "roomsLoadFailed": "Couldn't load rooms"
   },
   "export": {
     "button": "Export",

@@ -37,7 +37,9 @@
       "remove": "{{label}} filtresini kaldır",
       "separator": ", "
     },
-    "anyRoom": "Tüm odalar"
+    "anyRoom": "Tüm odalar",
+    "noRooms": "Tanımlı oda yok",
+    "roomsLoadFailed": "Odalar yüklenemedi"
   },
   "export": {
     "button": "Dışa aktar",

@@ -437,9 +437,20 @@ export default function AssetListPage() {
             <option value="">{t('list.anyStatus')}</option>
             {ASSET_STATUSES.map((c) => <option key={c} value={c}>{enumLabel(t, 'status', c)}</option>)}
           </Select>
-          <Select value={roomId} onChange={(e) => setFilter({ roomId: e.target.value })} aria-label={t('common:room')}>
-            <option value="">{t('list.anyRoom')}</option>
-            {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code}</option>)}
+          {/* Rooms arrive asynchronously: while loading the control is disabled and says so instead of
+              offering an empty dropdown; an empty or failed rooms list explains itself in the menu. */}
+          <Select
+            value={roomId}
+            onChange={(e) => setFilter({ roomId: e.target.value })}
+            aria-label={t('common:room')}
+            disabled={rooms.isLoading}
+          >
+            <option value="">{rooms.isLoading ? t('common:loading') : t('list.anyRoom')}</option>
+            {rooms.isError && <option value="" disabled>{t('list.roomsLoadFailed')}</option>}
+            {rooms.isSuccess && (rooms.data ?? []).length === 0 && (
+              <option value="" disabled>{t('list.noRooms')}</option>
+            )}
+            {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id} dir="ltr">{r.code}</option>)}
           </Select>
           <SearchableSelect
             options={(employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))}

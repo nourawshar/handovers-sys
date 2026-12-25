@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useSmartBack } from '@/lib/back'
 
 /**
  * List state that survives navigation.
@@ -199,11 +200,11 @@ export function useScrollRestore(key: string, options?: { container?: () => HTML
 /**
  * Back navigation for detail pages: go back in history when there is history to go back to,
  * otherwise fall back to the list route. This is what keeps a filtered list intact.
+ *
+ * Kept as an alias with its historical name so detail pages keep reading plainly; the behaviour
+ * lives in one place — `useSmartBack` (`@/lib/back`) — which pops through the router and falls back
+ * with a client-side `replace` instead of a full page reload.
  */
 export function useBackToList(fallback: string) {
-  return useCallback(() => {
-    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0
-    if (idx > 0) window.history.back()
-    else window.location.assign(fallback)
-  }, [fallback])
+  return useSmartBack(fallback)
 }

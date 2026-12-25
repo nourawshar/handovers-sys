@@ -41,7 +41,9 @@
       "remove": "إزالة عامل التصفية {{label}}",
       "separator": "، "
     },
-    "anyRoom": "كل الغرف"
+    "anyRoom": "كل الغرف",
+    "noRooms": "لا توجد غرف",
+    "roomsLoadFailed": "تعذّر تحميل الغرف"
   },
   "export": {
     "button": "تصدير",

@@ -495,9 +495,14 @@ export function labelCss(settings: LabelSettings, mode: LabelPrintMode = 'a4'): 
   .qrl-meta {
     font-size: 6pt;
     line-height: 1.15;
+    /* Two lines like .qrl-name: on a 38 × 21.5 mm sticker the body column is only ~23 mm wide and a
+       one-line meta ("25 Dec 2026 · 2 items") ellipsized to "2 ite…". Clamped, never clipped mid-line. */
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
 ${singleScreen}

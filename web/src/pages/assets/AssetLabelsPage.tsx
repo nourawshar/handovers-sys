@@ -130,7 +130,9 @@ export default function AssetLabelsPage() {
   // design, so it survives visits without changing what the other machines print.
   const [printMode] = useLabelPrintMode()
   const singleMode = printMode === 'single'
-  const missing = !chosen.length && fromIds.length < ids.length
+  // Warn whenever an id from `?ids=` did not load — even if the others did. The old gate only
+  // spoke when nothing loaded at all, so a deleted / out-of-scope id silently printed fewer stickers.
+  const missing = !loadingIds && fromIds.length < ids.length
 
   const toggle = (asset: Asset) => {
     setPicked((prev) => {
@@ -162,6 +164,15 @@ export default function AssetLabelsPage() {
     setMode('sheet')
   }
 
+  /** Sheet → picker. Also drops `ids` from the URL so a refresh stays in the picker instead of
+   *  bouncing back to the sheet the user just left. */
+  const changeSelection = () => {
+    const next = new URLSearchParams(sp)
+    next.delete('ids')
+    setSp(next, { replace: true })
+    setMode('pick')
+  }
+
   const totalPages = Math.max(1, Math.ceil((list.data?.total ?? 0) / PAGE_SIZE))
   const pageAllSelected = (list.data?.items ?? []).length > 0 && (list.data?.items ?? []).every((a) => picked.has(a.id))
 
@@ -187,13 +198,14 @@ export default function AssetLabelsPage() {
         <div className="mx-auto max-w-5xl">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              {/* Back to wherever they came from — the filtered list, or the asset page — not a bare /assets. */}
+              {/* Back to wherever they came from — the filtered list, or the asset page — not a bare /assets.
+                  The label is the neutral "Back" because the destination depends on the history. */}
               <button
                 type="button"
                 onClick={goBack}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
               >
-                <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('labels.backToAssets')}
+                <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}
               </button>
               <h1 className="mt-2 text-xl font-semibold text-slate-900">{t('labels.title')}</h1>
               <p className="text-sm text-slate-500">{t('labels.subtitle')}</p>
@@ -304,8 +316,13 @@ export default function AssetLabelsPage() {
     <div className="labels-root min-h-screen bg-slate-100 px-4 py-8 print:m-0 print:bg-white print:p-0">
       <div className="mx-auto mb-6 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm print:hidden">
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="ghost" size="sm" onClick={() => setMode('pick')}>
-            <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('labels.changeSelection')}
+          {/* Same smart back as the picker: a deep-linked sheet can leave the page in one click
+              instead of being stranded on the browser Back button (which exits the app). */}
+          <Button variant="ghost" size="sm" onClick={goBack}>
+            <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={changeSelection}>
+            <CheckSquare className="h-4 w-4" /> {t('labels.changeSelection')}
           </Button>
           <span className="text-sm text-slate-500">
             {sheetAssets.length === 0
@@ -355,7 +372,7 @@ export default function AssetLabelsPage() {
       {!loadingIds && sheetAssets.length === 0 && (
         <div className="mx-auto max-w-[210mm] rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-600 print:hidden">
           {t('labels.nothingToPrint')}{' '}
-          <button type="button" className="text-brand-700 hover:underline" onClick={() => setMode('pick')}>{t('labels.pickAssets')}</button>{' '}
+          <button type="button" className="text-brand-700 hover:underline" onClick={changeSelection}>{t('labels.pickAssets')}</button>{' '}
           {t('labels.toMakeSheet')}
         </div>
       )}

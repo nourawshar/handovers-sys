@@ -308,7 +308,8 @@
     "errNoDepartment": "Bu personelin kaydında departman yok — “Değiştir” ile seçin",
     "errSeatName": "Çağrı merkezi masası için çalışma kimliği adı zorunlu",
     "errNoRoom": "Personel kaydında oda yok — “Değiştir”e tıklayıp oda seçin",
-    "errRoomSeat": "Çağrı merkezi kimliği için bir oda seçin"
+    "errRoomSeat": "Çağrı merkezi kimliği için bir oda seçin",
+    "notesPlaceholder": "İsteğe bağlı notlar"
   },
   "identity": {
     "pickFirst": "Önce bir personel seçin — departman ve oda personel kaydından doldurulur.",

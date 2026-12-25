@@ -1,9 +1,10 @@
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Printer } from 'lucide-react'
 import { useAssignmentDetail, useLabelSettings } from '@/api/hooks'
 import QrLabel, { LabelPrintModeSwitch, QrLabelSheet } from '@/components/QrLabel'
 import { assignmentToken } from '@/lib/qr'
+import { useSmartBack } from '@/lib/back'
 import { Button, ErrorState, Spinner } from '@/components/ui'
 import { printDate } from '@/components/AssignmentLabels'
 
@@ -15,12 +16,21 @@ import { printDate } from '@/components/AssignmentLabels'
  * `HVS1:ASSIGN:<assignment uuid>`; the sticker repeats the assignment code, the employee and the
  * date, plus how many items the handover covers. The sheet itself is a physical document: it stays
  * LTR and keeps its own wording; only the page chrome (links, hint, button) is translated.
+ *
+ * Back is a history POP (`useSmartBack`), not a `<Link>` push: the only in-app way in is the
+ * assignment detail page, and pushing it back made the two screens alternate and grow the stack one
+ * entry per visit (`/assignments/:id` → `/label` → `/assignments/:id` → browser Back → `/label` …).
+ * Opened directly (bookmark, refresh) the pop is unavailable and the page replaces itself with the
+ * assignment it belongs to. The error-state back uses the same rule, falling back to the filtered
+ * assignments list instead of a bare `/assignments`.
  */
 export default function AssignmentLabelPage() {
   const { t } = useTranslation(['assignments', 'common'])
   const { id } = useParams()
   const { data, isLoading, isError, error, refetch } = useAssignmentDetail(id)
   const settings = useLabelSettings()
+  const backToAssignment = useSmartBack(`/assignments/${id ?? ''}`)
+  const backToAssignments = useSmartBack('/assignments')
 
   if (isLoading) {
     return (
@@ -36,9 +46,13 @@ export default function AssignmentLabelPage() {
       <div className="min-h-screen bg-slate-100 px-4 py-10">
         <div className="mx-auto max-w-3xl">
           <ErrorState error={error} onRetry={() => refetch()} />
-          <Link to="/assignments" className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900">
-            <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignments')}
-          </Link>
+          <button
+            type="button"
+            onClick={backToAssignments}
+            className="mt-4 inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+          >
+            <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}
+          </button>
         </div>
       </div>
     )
@@ -49,12 +63,13 @@ export default function AssignmentLabelPage() {
   return (
     <div className="labels-root min-h-screen bg-slate-100 px-4 py-8 print:m-0 print:bg-white print:p-0">
       <div className="mx-auto mb-6 flex max-w-[210mm] flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm print:hidden">
-        <Link
-          to={`/assignments/${data.id}`}
+        <button
+          type="button"
+          onClick={backToAssignment}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
         >
           <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignment')}
-        </Link>
+        </button>
         <div className="flex items-center gap-3">
           <LabelPrintModeSwitch />
           <span className="hidden text-sm text-slate-500 sm:inline">{t('label.stickerHint')}</span>

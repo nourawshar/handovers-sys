@@ -308,7 +308,8 @@
     "errNoDepartment": "This employee has no department on their record — use “Change” and pick one",
     "errSeatName": "Work identity name is required for a call-center seat",
     "errNoRoom": "No room on the employee record — click “Change” and pick a room",
-    "errRoomSeat": "Select a room for the call-center identity"
+    "errRoomSeat": "Select a room for the call-center identity",
+    "notesPlaceholder": "Optional notes"
   },
   "identity": {
     "pickFirst": "Pick an employee first — their department and room are filled in from the employee record.",
