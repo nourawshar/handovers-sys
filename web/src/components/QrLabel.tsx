@@ -135,9 +135,11 @@ export default function QrLabel({
           ...(serial ? [{ text: serial, kind: 'custom' as const }] : []),
         ]
 
-  // Always on for an assignment sticker (its look is frozen); on the asset sticker it follows settings.
-  const codeUnderQr = isAssign ? true : conf.qr.codeUnderQr
-  const qrMm = isAssign ? 22 : conf.qr.sizeMm
+  // Both variants now follow the saved design. An assignment sticker used to be frozen at 50 × 25 mm
+  // with a 22 mm QR whatever the label settings said — which is why a single assignment QR could not
+  // be printed on the configured stock. Its CONTENT (code, employee, date · items) is still its own.
+  const codeUnderQr = conf.qr.codeUnderQr
+  const qrMm = conf.qr.sizeMm
 
   return (
     <div className={cn('qrl-sticker', isAssign && 'qrl-sticker--assign', className)} data-qr-kind={variant} dir="ltr">
@@ -490,20 +492,6 @@ export function labelCss(s: LabelSettings, mode: LabelPrintMode = 'a4'): string 
     white-space: nowrap;
   }
 
-  /* Phase 12 owner decision: the assignment sticker keeps its exact Phase 11 look, whatever the
-     saved asset settings are — it is never re-shaped by the designer. */
-  .qrl-sticker--assign {
-    width: 50mm;
-    height: 25mm;
-  }
-  .qrl-sticker--assign .qrl-left {
-    flex: 0 0 22mm;
-    width: 22mm;
-  }
-  .qrl-sticker--assign .qrl-qr {
-    width: 22mm;
-    height: 22mm;
-  }
 ${singleScreen}
   /* @page must be top-level: nested inside @media print every browser drops it, which is why the
      label printer used to receive an A4 page. It is scoped by the route that mounts this stylesheet. */

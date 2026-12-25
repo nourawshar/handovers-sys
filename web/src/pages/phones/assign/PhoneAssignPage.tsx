@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useSmartBack } from '@/lib/back'
 import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, ChevronLeft, ChevronRight, Check, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
@@ -496,6 +497,7 @@ function PhotoStep({ photos, setPhotos }: {
 
 /** FRONT/BACK/CONDITION → "Front" / "Arka" / "أمامي" (the photo type labels). */
 export default function PhoneAssignPage() {
+  const goBack = useSmartBack('/assets')
   const { t } = useTranslation(['assignments', 'common'])
   const location = useLocation()
   const nav = useNavigate()
@@ -648,9 +650,13 @@ export default function PhoneAssignPage() {
 
   return (
     <>
-      <Link to="/assets" className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+      <button
+        type="button"
+        onClick={goBack}
+        className="mb-3 inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"
+      >
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('phone.backToAssets')}
-      </Link>
+      </button>
       <PageHeader title={t('phone.title')} subtitle={t('phone.subtitle')} />
       <div className="grid gap-4 sm:grid-cols-0">
         {/* Step indicator */}

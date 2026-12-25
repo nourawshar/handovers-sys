@@ -1,8 +1,8 @@
 import { Link, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Printer } from 'lucide-react'
-import { useAssignmentDetail } from '@/api/hooks'
-import QrLabel, { QrLabelSheet } from '@/components/QrLabel'
+import { useAssignmentDetail, useLabelSettings } from '@/api/hooks'
+import QrLabel, { LabelPrintModeSwitch, QrLabelSheet } from '@/components/QrLabel'
 import { assignmentToken } from '@/lib/qr'
 import { Button, ErrorState, Spinner } from '@/components/ui'
 import { printDate } from '@/components/AssignmentLabels'
@@ -19,6 +19,7 @@ export default function AssignmentLabelPage() {
   const { t } = useTranslation(['assignments', 'common'])
   const { id } = useParams()
   const { data, isLoading, isError, error, refetch } = useAssignmentDetail(id)
+  const settings = useLabelSettings()
 
   if (isLoading) {
     return (
@@ -54,6 +55,7 @@ export default function AssignmentLabelPage() {
           <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignment')}
         </Link>
         <div className="flex items-center gap-3">
+          <LabelPrintModeSwitch />
           <span className="hidden text-sm text-slate-500 sm:inline">{t('label.stickerHint')}</span>
           <Button onClick={() => window.print()}>
             <Printer className="h-4 w-4" /> {t('common:print')}
@@ -63,9 +65,10 @@ export default function AssignmentLabelPage() {
 
       {/* The sticker sheet never mirrors: it is printed and cut, not read on screen in a direction. */}
       <div dir="ltr">
-        <QrLabelSheet className="labels-sheet">
+        <QrLabelSheet className="labels-sheet" settings={settings}>
           <QrLabel
             variant="assignment"
+            settings={settings}
             token={assignmentToken(data.id)}
             code={data.assignmentCode}
             name={data.employee?.fullName ?? 'Unassigned'}

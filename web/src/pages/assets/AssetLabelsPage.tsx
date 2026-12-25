@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { useSmartBack } from '@/lib/back'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, CheckSquare, ChevronLeft, ChevronRight, Printer, Square, TriangleAlert, X } from 'lucide-react'
 import { useAssets, useAssetsByIds, useCategories, useLabelSettings, useRooms } from '@/api/hooks'
@@ -57,6 +58,7 @@ export default function AssetLabelsPage() {
   const ids = useMemo(() => parseIds(sp.get('ids')), [sp])
 
   const settings = useLabelSettings()
+  const goBack = useSmartBack('/assets')
   // Arriving with ids (from the assets list) → the sheet; otherwise start in the picker.
   const [mode, setMode] = useState<'pick' | 'sheet'>(() => (ids.length ? 'sheet' : 'pick'))
   const [picked, setPicked] = useState<Map<string, Asset>>(new Map())
@@ -185,9 +187,14 @@ export default function AssetLabelsPage() {
         <div className="mx-auto max-w-5xl">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <Link to="/assets" className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900">
+              {/* Back to wherever they came from — the filtered list, or the asset page — not a bare /assets. */}
+              <button
+                type="button"
+                onClick={goBack}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+              >
                 <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('labels.backToAssets')}
-              </Link>
+              </button>
               <h1 className="mt-2 text-xl font-semibold text-slate-900">{t('labels.title')}</h1>
               <p className="text-sm text-slate-500">{t('labels.subtitle')}</p>
             </div>
