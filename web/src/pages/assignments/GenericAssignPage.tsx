@@ -234,10 +234,12 @@ function AssetPicker({ draft, setDraft, errors }: {
 }) {
   const { t } = useTranslation(['assignments', 'common'])
   const categories = useCategories()
-  // Phones category subtree (root "Phone"-named category + its children).
+  // Phones category subtree (root "Phone"/"Phones" + its children).
+  // `isPhoneRoot`, not /phone/i: "Headphones" contains "phone", and it sorts before "Phones" — so the
+  // loose regex picked Headphones as the phone root and filtered every headphone out of the picker.
   const phoneCatIds = useMemo(() => {
     const c = categories.data ?? []
-    const root = c.find((x) => !x.parentId && /phone/i.test(x.name))
+    const root = c.find((x) => !x.parentId && isPhoneRoot(x.name))
     if (!root) return new Set<string>()
     return new Set(c.filter((x) => x.parentId === root.id || x.id === root.id).map((x) => x.id))
   }, [categories.data])
@@ -248,8 +250,17 @@ function AssetPicker({ draft, setDraft, errors }: {
   const typeCategoryId = useMemo(() => {
     if (!draft.type || draft.type === 'GENERAL') return undefined
     const c = categories.data ?? []
-    const root = c.find((x) => !x.parentId && new RegExp(draft.type, 'i').test(x.name))
-    return root?.id
+    const want = draft.type.toLowerCase()
+    const singular = want.endsWith('s') ? want.slice(0, -1) : want
+    // Tolerant: exact, singular/plural, or a name that starts with the type ("SIM" → "SIM Cards",
+    // "HEADPHONES" → "Headphones"/"Headphone"). A category nested under a parent still matches.
+    const matches = (name: string) => {
+      const n = name.trim().toLowerCase()
+      return n === want || n === singular || n === `${singular}s` || n.startsWith(singular)
+    }
+    const root = c.find((x) => !x.parentId && matches(x.name))
+    if (root) return root.id
+    return c.find((x) => x.parentId && matches(x.name))?.id
   }, [categories.data, draft.type])
 
   const [q, setQ] = useState('')

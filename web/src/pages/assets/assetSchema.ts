@@ -99,9 +99,13 @@ export function buildBaseAssetSchema(m: AssetSchemaMessages = ASSET_SCHEMA_MESSA
 export const baseAssetSchema = buildBaseAssetSchema()
 export type BaseAssetValues = z.infer<typeof baseAssetSchema>
 
-/** A category is phone-like when it is (or sits under) a category whose name contains "phone". */
+/** A name that means a phone — "Phone"/"Phones", never "Headphones". `\"headphones\".includes(\"phone\")` is
+ *  true, which used to hand headphone categories the IMEI and phone-only fields. */
+export const isPhoneName = (name?: string | null) => !!name && /phone/i.test(name) && !/head/i.test(name)
+
+/** A category is phone-like when it is (or sits under) a category whose name means a phone. */
 export const isPhoneCategory = (cat?: { name: string } | null, parent?: { name: string } | null) =>
-  !!cat && (/phone/i.test(cat.name) || !!(parent && /phone/i.test(parent.name))) && !/charger/i.test(cat.name)
+  !!cat && (isPhoneName(cat.name) || isPhoneName(parent?.name)) && !/charger/i.test(cat.name)
 
 /** Server rule: IMEI = 14–17 digits. Only enforced when the category is phone-like. */
 export const IMEI_RE = /^\d{14,17}$/
