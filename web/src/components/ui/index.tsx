@@ -443,3 +443,6 @@ export function TableWrap({ children }: { children: ReactNode }) {
     </div>
   )
 }
+
+/* ---------- Draft restore notice (see ./DraftRestoredNotice for usage) ---------- */
+export { DraftRestoredNotice, type DraftRestoredNoticeProps } from './DraftRestoredNotice'

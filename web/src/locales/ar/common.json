@@ -54,6 +54,10 @@
   "accessDeniedBody": "صلاحيتك لا تسمح بعرض هذه الصفحة.",
   "pageNotFound": "الصفحة غير موجودة",
   "backToDashboard": "العودة إلى لوحة التحكم",
+  "draft": {
+    "restored": "تمت استعادة مسودتك",
+    "discard": "حذف المسودة"
+  },
   "theme": {
     "label": "المظهر",
     "choose": "اختر المظهر",

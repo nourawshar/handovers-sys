@@ -50,6 +50,10 @@
   "accessDeniedBody": "Your role doesn’t have permission to view this page.",
   "pageNotFound": "Page not found",
   "backToDashboard": "Back to dashboard",
+  "draft": {
+    "restored": "We restored your draft",
+    "discard": "Discard draft"
+  },
   "theme": {
     "label": "Theme",
     "choose": "Choose theme",

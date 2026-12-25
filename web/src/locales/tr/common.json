@@ -50,6 +50,10 @@
   "accessDeniedBody": "Yetkiniz bu sayfayı görüntülemek için yeterli değil.",
   "pageNotFound": "Sayfa bulunamadı",
   "backToDashboard": "Panele dön",
+  "draft": {
+    "restored": "Taslağınız geri yüklendi",
+    "discard": "Taslağı sil"
+  },
   "theme": {
     "label": "Tema",
     "choose": "Tema seçin",
