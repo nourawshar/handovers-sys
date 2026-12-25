@@ -40,7 +40,8 @@
     "chips": {
       "remove": "إزالة عامل التصفية {{label}}",
       "separator": "، "
-    }
+    },
+    "anyRoom": "كل الغرف"
   },
   "export": {
     "button": "تصدير",

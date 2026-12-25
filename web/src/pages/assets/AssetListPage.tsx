@@ -2,7 +2,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Plus, Pencil, Printer, Search, Archive, X, Download, ChevronDown, FileSpreadsheet, FileText, type LucideIcon } from 'lucide-react'
-import { useAssets, useCategories, useDeleteAsset, useEmployees, useExportAssets } from '@/api/hooks'
+import { useAssets, useCategories, useDeleteAsset, useEmployees, useExportAssets, useRooms } from '@/api/hooks'
 import { CONDITIONS, type Asset, type BulkEditResult, type ExportFormat } from '@/api/types'
 import { useAuthStore } from '@/store/auth'
 import { can, hasCapability } from '@/lib/permissions'
@@ -185,11 +185,12 @@ export default function AssetListPage() {
   /* ---------- Phase 18: one source of truth = the URL ---------- */
   // Every filter, the sort key, the order and the page live in the URL, so opening an asset and
   // pressing Back lands on the SAME filtered rows — and a filtered list can be bookmarked or shared.
-  const f = useListUrlState(['q', 'categoryId', 'condition', 'conditionIn', 'status', 'holderId', 'missingPhoto', 'sort', 'order', 'page'])
+  const f = useListUrlState(['q', 'categoryId', 'condition', 'conditionIn', 'status', 'roomId', 'holderId', 'missingPhoto', 'sort', 'order', 'page'])
   useScrollRestore(location.pathname)
   const { sort, order, toggle } = useSort('createdAt', 'desc')
   const categories = useCategories()
   const employees = useEmployees({ pageSize: 100 })
+  const rooms = useRooms()
 
   const q = f.get('q')
   // The search box keeps its own state so typing never loses the caret or a character; the URL is
@@ -209,6 +210,7 @@ export default function AssetListPage() {
   const conditionList = parseConditionIn(f.get('conditionIn'))
   const missingPhoto = isFlagOn(f.get('missingPhoto'))
   const status = f.get('status')
+  const roomId = f.get('roomId')
   const holderId = f.get('holderId')
   const page = Math.max(1, Number(f.get('page')) || 1)
 
@@ -240,6 +242,7 @@ export default function AssetListPage() {
     categoryId: categoryId || undefined,
     condition: condition || undefined,
     status: status || undefined,
+    roomId: roomId || undefined,
     // Archived assets stay out of the inventory list unless the viewer asks for Disposed.
     hideDisposed: status === 'DISPOSED' ? undefined : true,
     holderId: holderId || undefined,
@@ -293,6 +296,12 @@ export default function AssetListPage() {
   if (condition) chips.push({ key: 'condition', label: t('common:condition'), value: conditionText, remove: () => setFilter({ condition: '' }) })
   if (conditionList.length) chips.push({ key: 'conditionIn', label: t('common:condition'), value: conditionInText, remove: () => setFilter({ conditionIn: '' }) })
   if (status) chips.push({ key: 'status', label: t('common:status'), value: enumLabel(t, 'status', status), remove: () => setFilter({ status: '' }) })
+  if (roomId) chips.push({
+    key: 'roomId',
+    label: t('common:room'),
+    value: (rooms.data ?? []).find((r) => r.id === roomId)?.code ?? '—',
+    remove: () => setFilter({ roomId: '' }),
+  })
   if (holderId) chips.push({
     key: 'holderId',
     label: t('list.colHolder'),
@@ -407,7 +416,7 @@ export default function AssetListPage() {
       )}
 
       <div className="card mb-4 p-4">
-        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <div className="relative sm:col-span-2 lg:col-span-1">
             <Search className="pointer-events-none absolute start-3 top-2.5 h-4 w-4 text-slate-400" />
             <Input value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder={t('list.searchPlaceholder')} className="ps-9" aria-label={t('list.searchAria')} />
@@ -427,6 +436,10 @@ export default function AssetListPage() {
           <Select value={status} onChange={(e) => setFilter({ status: e.target.value })} aria-label={t('common:status')}>
             <option value="">{t('list.anyStatus')}</option>
             {ASSET_STATUSES.map((c) => <option key={c} value={c}>{enumLabel(t, 'status', c)}</option>)}
+          </Select>
+          <Select value={roomId} onChange={(e) => setFilter({ roomId: e.target.value })} aria-label={t('common:room')}>
+            <option value="">{t('list.anyRoom')}</option>
+            {(rooms.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.code}</option>)}
           </Select>
           <SearchableSelect
             options={(employees.data?.items ?? []).map((e) => ({ value: e.id, label: e.fullName }))}

@@ -36,7 +36,8 @@
     "chips": {
       "remove": "{{label}} filtresini kaldır",
       "separator": ", "
-    }
+    },
+    "anyRoom": "Tüm odalar"
   },
   "export": {
     "button": "Dışa aktar",

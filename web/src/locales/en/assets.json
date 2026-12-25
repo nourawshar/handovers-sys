@@ -36,7 +36,8 @@
     "chips": {
       "remove": "Remove the {{label}} filter",
       "separator": ", "
-    }
+    },
+    "anyRoom": "Any room"
   },
   "export": {
     "button": "Export",
