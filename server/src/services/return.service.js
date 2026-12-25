@@ -307,12 +307,24 @@ function resolveReturnedConditions(assignment, { returnCondition, returnState, i
  *  - asset.condition ← its return condition (only when one is known and it differs);
  *  - status: ASSIGNED → AVAILABLE, or → DISPOSED when it comes back DISPOSED (see
  *    statusForReturnedCondition); an asset that is not ASSIGNED any more keeps its status unless
- *    it comes back DISPOSED; the holder is cleared whenever the status changes. The room is kept —
- *    the last known location stays on the asset so it can still be found (F-26).
+ *    it comes back DISPOSED; the holder is cleared whenever the status changes. A returned (AVAILABLE)
+ *    asset goes back to the IT store room; a DISPOSED one keeps its last known room.
  * Returns one summary per asset (primary first): { assetId, code, name, role, from, to, changed, status }.
  */
+
+/**
+ * The stock room a returned asset goes back to. Identified by room CODE "IT" (case-insensitive) — the
+ * clinic's IT store — because rooms have no name column. When no such room exists the asset keeps its
+ * last known room rather than being left with none.
+ */
+async function itRoomId(tx) {
+  const room = await tx.room.findFirst({ where: { code: { equals: 'IT', mode: 'insensitive' } }, select: { id: true } });
+  return room?.id ?? null;
+}
+
 async function releaseAssets(tx, assignment, assetIds, conditionByAsset) {
   const roleByAsset = new Map((assignment.items ?? []).map((i) => [i.assetId, i.role]));
+  const home = await itRoomId(tx);
   const rows = await tx.asset.findMany({
     where: { id: { in: assetIds } },
     select: { id: true, code: true, name: true, condition: true, status: true },
@@ -329,6 +341,8 @@ async function releaseAssets(tx, assignment, assetIds, conditionByAsset) {
     const data = {};
     if (to !== row.condition) data.condition = to;
     if (status !== row.status) Object.assign(data, { status, currentHolderEmployeeId: null });
+    // Returned to stock → back to the IT room. A written-off (DISPOSED) asset keeps where it was last seen.
+    if (home && status === 'AVAILABLE') data.roomId = home;
     if (Object.keys(data).length) await tx.asset.update({ where: { id }, data });
 
     summaries.push({
@@ -971,6 +985,8 @@ async function resolveUnreturned(assignment, { assetId = null, accountId = null,
         const to = condition ?? asset.condition;
         data.status = statusForReturnedCondition(to);
         if (to !== asset.condition) data.condition = to;
+        const home = await itRoomId(tx);
+        if (home && data.status === 'AVAILABLE') data.roomId = home;
         appliedCondition = condition;
       } else {
         data.status = LOST_ASSET_STATUS;

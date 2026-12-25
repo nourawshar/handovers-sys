@@ -88,6 +88,24 @@ async function assertAssetsFree(assetIds, tx = prisma, excludeAssignmentId) {
  * fewer rows than expected and the whole transaction rolls back with a 409.
  * @param {string[]} assetIds distinct asset ids
  */
+/**
+ * Where an asset physically sits once it is handed over: the seat's room when the work identity has one,
+ * otherwise the employee's own room. Returns null when neither is known, in which case the asset keeps
+ * its current room (flipAssetsToAssigned only writes roomId when it is given).
+ *
+ * Before this, only the seat's room was used, so a phone handed over WITHOUT a room-bearing seat stayed
+ * in whatever room it was stocked in — the IT drawer — while the employee carrying it sat in TR1.
+ */
+async function roomForAssignment(tx, employeeId, workIdentityId) {
+  if (workIdentityId) {
+    const seat = await tx.workIdentity.findUnique({ where: { id: workIdentityId }, select: { roomId: true } });
+    if (seat?.roomId) return seat.roomId;
+  }
+  if (!employeeId) return null;
+  const emp = await tx.employee.findUnique({ where: { id: employeeId }, select: { roomId: true } });
+  return emp?.roomId ?? null;
+}
+
 async function flipAssetsToAssigned(tx, assetIds, employeeId, roomId) {
   const res = await tx.asset.updateMany({
     where: { id: { in: assetIds }, status: 'AVAILABLE', currentHolderEmployeeId: null },
@@ -803,8 +821,8 @@ async function createPhoneAssignment(body, userId) {
     });
 
     // Flip assets to ASSIGNED + holder + room.
-    const widRoom = wid ? await tx.workIdentity.findUnique({ where: { id: wid }, select: { roomId: true } }) : null;
-    await flipAssetsToAssigned(tx, assetIds, employeeId, widRoom?.roomId);
+    const widRoom = { roomId: await roomForAssignment(tx, employeeId, wid) };
+    await flipAssetsToAssigned(tx, assetIds, employeeId, widRoom.roomId);
 
     // Bind accounts: actual account IDs (Bitrix) by ID, WhatsApp by identifier.
     if (accountIds.length) {
@@ -1028,10 +1046,8 @@ async function activate(tx, assignmentId, opts = {}) {
   const updated = await tx.assignment.findUnique({ where: { id: assignment.id } });
 
   // Hand the assets over: ASSIGNED + holder + the seat's room (compare-and-swap on the free state).
-  const seat = updated.workIdentityId
-    ? await tx.workIdentity.findUnique({ where: { id: updated.workIdentityId }, select: { roomId: true } })
-    : null;
-  await flipAssetsToAssigned(tx, assetIds, updated.employeeId, seat?.roomId);
+  const seat = { roomId: await roomForAssignment(tx, updated.employeeId, updated.workIdentityId) };
+  await flipAssetsToAssigned(tx, assetIds, updated.employeeId, seat.roomId);
 
   // Bind the accounts the draft carried (phone drafts keep theirs on the phoneDetail).
   if (accountIds.length) {
@@ -1148,9 +1164,9 @@ async function createGenericAssignment(body, userId) {
       data: items,
     });
 
-    // Flip ALL involved assets to ASSIGNED + holder + room (from the work identity's room).
-    const widRoom = wid ? await tx.workIdentity.findUnique({ where: { id: wid }, select: { roomId: true } }) : null;
-    await flipAssetsToAssigned(tx, allAssetIds, employeeId, widRoom?.roomId);
+    // Flip ALL involved assets to ASSIGNED + holder + room (seat room, else the employee's room).
+    const widRoom = { roomId: await roomForAssignment(tx, employeeId, wid) };
+    await flipAssetsToAssigned(tx, allAssetIds, employeeId, widRoom.roomId);
 
     // ASSIGNED handover snapshot (no phone detail for generic types).
     const snapshot = buildSnapshot(assignment, null, items);

@@ -121,6 +121,11 @@ export function useAssets(filters: AssetFilters, enabled = true) {
     queryKey: ['assets', filters],
     enabled,
     placeholderData: keepPreviousData,
+    // refetchOnWindowFocus is off app-wide, which left the assign pickers stale: an asset added in
+    // another tab (a charger, an adapter) never appeared in the dropdown until the page was reloaded.
+    // Asset lists are cheap and shared; refreshing them when the user comes back to the tab is right.
+    refetchOnWindowFocus: true,
+    staleTime: 10_000,
     queryFn: async () => normList(await api.get('/assets', filters as any), normAsset),
   })
 }

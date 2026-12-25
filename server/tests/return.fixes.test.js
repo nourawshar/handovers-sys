@@ -2,7 +2,7 @@
 /**
  * Phase 7 QA fixes in the RETURN area — F-01 (atomic return), F-05/F-06 (items that did not come
  * back stay bound), F-07 (condition worsening is a discrepancy), F-12 (TL / CCM scope on the return
- * routes), F-21 (`discrepancies` vs `comparison`), F-26 (the asset keeps its room).
+ * routes), F-21 (`discrepancies` vs `comparison`), F-26 (assignment moves the asset to the employee room; a return puts it back in IT).
  *
  * Integration tests against a RUNNING server with the seed loaded — same style as api.test.js
  * (`npm test` runs api.test.js only; run this file explicitly):
@@ -423,36 +423,37 @@ test('F-05: SIM 2 is not a "required" item (WARNING row, not CRITICAL) — still
 });
 
 /* ------------------------------------------------------------------------------------------ *
- * F-26 — the asset keeps its last known room
+ * F-26 — the asset moves to the assignee's room, and returns to the IT store
  * ------------------------------------------------------------------------------------------ */
-test('F-26: a returned asset keeps its room (only the holder is cleared) — AVAILABLE and DISPOSED alike', async () => {
+test('F-26: assignment moves the asset to the employee room, return puts it back in the IT store', async () => {
   const admin = await as('admin');
   const world = await fx.world(admin);
   const emp = world.emp('Ahmet Yilmaz');
   const tr1 = world.room('TR1');
   const tr2 = world.room('TR2');
+  const it = world.room('IT');
 
-  // asset already located in TR1, handed over without a seat → stays in TR1 → comes back to TR1
-  const stocked = await fx.asset(admin, world, 'Laptops', 'room kept', { roomId: tr1.id });
+  // stocked in TR1, employee is in TR1, handed over without a seat → stays in TR1 (employee's room)
+  const stocked = await fx.asset(admin, world, 'Laptops', 'room follows 1', { roomId: tr1.id });
   const a1 = await fx.assignGeneric(admin, { employeeId: emp.id, asset: stocked });
-  assert.equal((await fx.getAsset(admin, stocked.id)).room?.code, 'TR1');
+  assert.equal((await fx.getAsset(admin, stocked.id)).room?.code, 'TR1', 'assigned: employee room');
   assert.equal((await fx.ret(admin, a1.id, { returnCondition: 'GOOD' })).status, 200);
   const back = await fx.getAsset(admin, stocked.id);
   assert.equal(back.status, 'AVAILABLE');
   assert.equal(back.currentHolder, null, 'holder cleared');
-  assert.equal(back.room?.code, 'TR1', 'last known room kept');
+  assert.equal(back.room?.code, it ? 'IT' : 'TR1', 'returned: back in the IT store');
 
-  // handed over at a TR2 seat (the asset moves to TR2), returned DISPOSED → still TR2, status DISPOSED
-  const moved = await fx.asset(admin, world, 'Laptops', 'room kept disposed', { roomId: tr1.id });
+  // handed over at a TR2 seat → the asset follows the seat, and a DISPOSED return keeps that room
+  const moved = await fx.asset(admin, world, 'Laptops', 'room follows 2', { roomId: tr1.id });
   const a2 = await fx.assignGeneric(admin, { employeeId: emp.id, asset: moved, workIdentity: { name: `RFX seat ${uid()}`, roomId: tr2.id } });
-  assert.equal((await fx.getAsset(admin, moved.id)).room?.code, 'TR2');
+  assert.equal((await fx.getAsset(admin, moved.id)).room?.code, 'TR2', 'assigned: seat room wins');
   assert.equal((await fx.ret(admin, a2.id, { returnCondition: 'DISPOSED' })).status, 200);
   const gone = await fx.getAsset(admin, moved.id);
   assert.equal(gone.status, 'DISPOSED');
   assert.equal(gone.currentHolder, null);
-  assert.equal(gone.room?.code, 'TR2', 'room kept even when written off');
+  assert.equal(gone.room?.code, 'TR2', 'written off: room kept');
 
-  // phone bundle handed over at a TR2 seat: the SIM / chargers move to TR2 with it and keep TR2 when released
+  // phone bundle handed over at a TR2 seat: SIM / chargers follow to TR2, and all come back to IT
   const bundle = await fx.assignPhone(admin, world, emp.id, 'room phone', { workIdentity: { name: `RFX seat ${uid()}`, roomId: tr2.id } });
   const released = [bundle.phone, bundle.sim, bundle.cable, bundle.adapter];
   for (const x of released) assert.equal((await fx.getAsset(admin, x.id)).room?.code, 'TR2', `${x.code} is at the TR2 seat`);
@@ -460,7 +461,7 @@ test('F-26: a returned asset keeps its room (only the holder is cleared) — AVA
   for (const x of released) {
     const row = await fx.getAsset(admin, x.id);
     assert.equal(row.status, 'AVAILABLE', `${x.code} released`);
-    assert.equal(row.room?.code, 'TR2', `${x.code} keeps its last known room`);
+    assert.equal(row.room?.code, it ? 'IT' : 'TR2', `${x.code} back in the IT store`);
   }
 });
 

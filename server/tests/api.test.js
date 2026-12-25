@@ -287,12 +287,13 @@ test('return flow: return-form → return (discrepancies) → timeline → doubl
   // return-form on non-ACTIVE → 409
   assert.equal((await admin.req('GET', `/assignments/${id}/return-form`)).status, 409);
 
-  // 5) the phone goes back to AVAILABLE and loses its holder but keeps its last known room (F-26). The Bitrix
+  // 5) the phone goes back to AVAILABLE, loses its holder and returns to the IT store room (F-26, revised:
+  //    a returned asset is shelved in IT; a DISPOSED one keeps its last known room). The Bitrix
   //    account was dropped from the return (bitrixAccountId: null → CRITICAL) and the charger cable too, so —
   //    like a missing charger — it stays bound to the assignment instead of being freed (F-05 / F-06).
-  const tr1 = await prisma.room.findUnique({ where: { code: 'TR1' }, select: { id: true } });
+  const it = await prisma.room.findFirst({ where: { code: { equals: 'IT', mode: 'insensitive' } }, select: { id: true } });
   const phone = await prisma.asset.findUnique({ where: { code: 'PHN-000001' }, select: { status: true, currentHolderEmployeeId: true, roomId: true } });
-  assert.equal(phone.status, 'AVAILABLE'); assert.equal(phone.currentHolderEmployeeId, null); assert.equal(phone.roomId, tr1.id);
+  assert.equal(phone.status, 'AVAILABLE'); assert.equal(phone.currentHolderEmployeeId, null); assert.equal(phone.roomId, it.id);
   const bitrix = await prisma.account.findFirst({ where: { identifier: 'sofia@clinic.bitrix24.com' }, select: { currentAssignmentId: true } });
   assert.equal(bitrix.currentAssignmentId, id);
   assert.deepEqual(ret.body.data.unreturnedItems.map((i) => i.kind), ['CHARGER_CABLE', 'BITRIX']);
@@ -696,11 +697,11 @@ test('BE-19: return without required charger cable/adapter - items tracked, inve
 
   // 5) inventory: primary released (holder cleared, last known room kept — F-26), but the MISSING required
   //    charger items stay ASSIGNED (not returned to inventory) and are listed as unreturned
-  const tr1 = await prisma.room.findUnique({ where: { code: 'TR1' }, select: { id: true } });
+  const it = await prisma.room.findFirst({ where: { code: { equals: 'IT', mode: 'insensitive' } }, select: { id: true } });
   const phone = await prisma.asset.findUnique({ where: { code: 'PHN-000001' }, select: { status: true, currentHolderEmployeeId: true, roomId: true } });
   assert.equal(phone.status, 'AVAILABLE');
   assert.equal(phone.currentHolderEmployeeId, null);
-  assert.equal(phone.roomId, tr1.id);
+  assert.equal(phone.roomId, it.id);
   assert.deepEqual(ret.body.data.unreturnedItems.map((i) => i.kind), ['CHARGER_CABLE', 'CHARGER_ADAPTER']);
   const cable = await prisma.asset.findUnique({ where: { code: 'CBL-000001' }, select: { status: true } });
   const adapter = await prisma.asset.findUnique({ where: { code: 'ADP-000001' }, select: { status: true } });
