@@ -67,6 +67,24 @@ async function assertInScope(id, req) {
   if (!found) throw keyed.notFound(K.assignmentNotFound);
 }
 
+
+/** Did this handover carry a second SIM / second WhatsApp at all?
+ *
+ *  The return form used to answer that question from the *values* (`out.wa2ChatNormalCount` and friends),
+ *  which are usually empty at handover — counts are taken when the phone comes back. The block was then
+ *  hidden and those fields could never be filled in. Presence is a property of the assignment, not of a
+ *  count: `PhoneAssignmentDetail` is the truth, and these flags are computed from it. */
+function secondLineFlags(assignment) {
+  const pd = assignment.phoneDetail ?? {};
+  const has = (v) => v !== null && v !== undefined && v !== '';
+  return {
+    sim2: has(pd.sim2AssetId) || has(pd.sim2Number) || has(pd.wa2PhoneNumber),
+    whatsapp2:
+      has(pd.wa2PhoneNumber) || has(pd.wa2BackupEmail) || has(pd.wa2BackupAccountId) ||
+      has(pd.wa2ChatNormalCount) || has(pd.wa2ChatArchivedCount) || has(pd.wa2BackupDate),
+  };
+}
+
 // GET /api/v1/assignments/:id/return-form — pre-filled out-state snapshot (contract §8.1)
 router.get(
   '/:id/return-form',
@@ -103,6 +121,8 @@ router.get(
         backupAccounts: backupAccountsOf(assignment),
         options: { bitrixAccounts, chargerCables, chargerAdapters },
         handoverPhotos: (assignment.photos ?? []).filter((p) => p.context !== 'RETURN').map(photoSummary),
+        /** Presence of the second SIM / second WhatsApp — drives which return-form blocks render. */
+        secondLine: secondLineFlags(assignment),
       },
     });
   }),

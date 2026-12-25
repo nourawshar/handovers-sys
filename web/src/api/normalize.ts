@@ -366,6 +366,9 @@ export function normReturnForm(raw: unknown): ReturnForm {
     handoverPhotos: Array.isArray(x.handoverPhotos)
       ? x.handoverPhotos.map(mapPhoto)
       : Array.isArray(x.photos?.handover) ? x.photos.handover.map(mapPhoto) : [],
+    secondLine: x.secondLine
+      ? { sim2: !!(x.secondLine as { sim2?: boolean }).sim2, whatsapp2: !!(x.secondLine as { whatsapp2?: boolean }).whatsapp2 }
+      : undefined,
   }
 }
 

@@ -580,6 +580,9 @@ export interface ReturnForm {
   out: ReturnOutState
   /** Photos taken at handover (BE-1) — shown old-vs-new against return photos. */
   handoverPhotos?: Photo[]
+  /** Whether the handover carried a second SIM / second WhatsApp. Drives the form's second-line blocks —
+   *  derived from the assignment, never from counts that are usually empty until the phone comes back. */
+  secondLine?: { sim2: boolean; whatsapp2: boolean }
 }
 
 /** Return-state submit body (§8.2). Omitted keys = unchanged (copied from out). */

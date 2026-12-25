@@ -75,8 +75,12 @@ function buildReturnPayload(
   itemConditions?: { assetId: string; condition: string }[],
 ) {
   const ret: Record<string, string | number | null> = { condition: f.returnCondition }
+  // Send a key when the handover carried a value (so an emptied field reads as a real removal), OR when
+  // the user typed one now. The old rule sent a key only if the *handover* had a value — and on a freshly
+  // handed-out phone the chat counts and backup sizes are empty, so everything typed here at return was
+  // silently dropped: it never reached the comparison, and the return record showed the handover number.
   const put = (key: keyof ReturnFormState, value: string | number | null, handover: unknown) => {
-    if (hasValue(handover)) ret[key] = value
+    if (hasValue(handover) || hasValue(value)) ret[key] = value
   }
   put('wa1ChatNormalCount', toNum(f.wa1ChatNormalCount), out.wa1ChatNormalCount)
   put('wa1ChatArchivedCount', toNum(f.wa1ChatArchivedCount), out.wa1ChatArchivedCount)
@@ -315,15 +319,18 @@ export default function ReturnPage() {
   const formState = useMemo(() => (out ? fromOut(out) : null), [out])
   const active = form ?? formState
 
-  // The delivery's second line: these blocks exist only when the handover actually had them.
-  const hasSim2 = hasValue(out?.sim2Number)
+  // The delivery's second line. The server flag is authoritative: whether the handover carried a second
+  // SIM / WhatsApp is a fact about the assignment, not about the counts (empty at handover by nature).
+  // The old value-based test hid the block for every phone whose second-line counts were still blank.
+  const hasSim2 = data?.secondLine?.sim2 ?? hasValue(out?.sim2Number)
   const hasSecondWhatsApp =
-    hasValue(out?.wa2ChatNormalCount) ||
-    hasValue(out?.wa2ChatArchivedCount) ||
-    hasValue(out?.wa2BackupDate) ||
-    hasValue(out?.wa2BackupUsedGB) ||
-    hasValue(out?.wa2BackupTotalGB) ||
-    hasValue(out?.wa2BackupEmail)
+    data?.secondLine?.whatsapp2 ??
+    (hasValue(out?.wa2ChatNormalCount) ||
+      hasValue(out?.wa2ChatArchivedCount) ||
+      hasValue(out?.wa2BackupDate) ||
+      hasValue(out?.wa2BackupUsedGB) ||
+      hasValue(out?.wa2BackupTotalGB) ||
+      hasValue(out?.wa2BackupEmail))
 
   const bitrixOpts = useMemo(() => idFieldOptions(out?.options?.bitrixAccounts ?? [], out?.bitrixAccountId ?? null), [out])
   const cableOpts = useMemo(() => idFieldOptions(out?.options?.chargerCables ?? [], out?.chargerCableAssetId ?? null), [out])

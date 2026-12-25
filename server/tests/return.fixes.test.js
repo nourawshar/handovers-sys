@@ -524,3 +524,38 @@ test('F-12: return-form + timeline use one room rule — seat room, else employe
   // leave nothing held by the scoped employees behind (the other suites assert on TL / CCM asset scopes)
   for (const { id } of cases) assert.equal((await fx.ret(admin, id, { returnCondition: 'GOOD' })).status, 200);
 });
+
+/* ------------------------------------------------------------------------------------------ *
+ * Second line: the return form must offer WhatsApp 2 / SIM 2 whenever the assignment carried
+ * them — and a value typed at return must survive even when the handover had none.
+ * ------------------------------------------------------------------------------------------ */
+test('secondLine is reported from the assignment (not from empty counts), and a count typed at return is stored', async () => {
+  const admin = await as('admin');
+  const world = await fx.world(admin);
+  const employee = world.emp('Zeynep Aydin');
+
+  const { assignment, simNumber } = await fx.assignPhone(admin, world, employee.id, 'RFX secondline', { withSim2: true });
+
+  // The handover carries a second SIM, but no WhatsApp 2 counts (they are taken at return).
+  const rf = await admin.req('GET', `/assignments/${assignment.id}/return-form`);
+  assert.equal(rf.status, 200, JSON.stringify(rf.body));
+  assert.equal(rf.body.data.secondLine.sim2, true, 'a second SIM on the handover must be reported — every wa2 count is empty');
+  assert.equal(rf.body.data.out.wa2ChatNormalCount, null, 'fixture sanity: no count at handover');
+
+  const ret = await fx.ret(admin, assignment.id, {
+    returnCondition: 'GOOD',
+    return: {
+      condition: 'GOOD',
+      sim1Number: simNumber,
+      wa1ChatNormalCount: 99,
+      wa2ChatNormalCount: 1234,
+      wa2ChatArchivedCount: 56,
+    },
+  });
+  assert.equal(ret.status, 200, JSON.stringify(ret.body).slice(0, 300));
+  const cmp = ret.body.data.comparison ?? ret.body.data.comparisonFields ?? [];
+  const row = cmp.find((c) => c.fieldKey === 'wa2ChatNormalCount');
+  assert.ok(row, 'the comparison must carry a WhatsApp 2 chat-count row');
+  assert.equal(row.valueAtReturn, 1234, 'the count typed at return must be stored, not copied from the empty handover');
+  assert.equal(row.isDiscrepancy, false, 'a first-time count is informational, not a discrepancy');
+});
