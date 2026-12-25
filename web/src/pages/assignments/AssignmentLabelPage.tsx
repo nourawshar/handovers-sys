@@ -8,7 +8,8 @@ import { Button, ErrorState, Spinner } from '@/components/ui'
 import { printDate } from '@/components/AssignmentLabels'
 
 /**
- * `/assignments/:id/label` — one 50 × 25 mm sticker for a handover (Phase 11 FE-Q1).
+ * `/assignments/:id/label` — one sticker for a handover (Phase 11 FE-Q1). Its geometry, QR size and
+ * code-under-QR follow the saved `LabelSettings` exactly like an asset sticker (since 5b06f08).
  *
  * Mounted outside the app layout so the sidebar/header never print. The QR carries
  * `HVS1:ASSIGN:<assignment uuid>`; the sticker repeats the assignment code, the employee and the

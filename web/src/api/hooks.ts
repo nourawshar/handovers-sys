@@ -1058,9 +1058,29 @@ export const LABEL_PAPER_PRESETS: LabelPaperPresetDef[] = [
 
 const LABEL_PRESET_IDS: LabelPaperPreset[] = ['50x25', '70x40', '38x21.5', 'custom']
 
+/**
+ * A finite number from `v`, or `fallback`. `Number(null)`, `Number('')` and `Number(true)` are 0/1,
+ * so anything that is not already a number or a non-blank string is rejected BEFORE `Number()` —
+ * otherwise a legacy row with an explicit `null` would size a sticker at 0 mm instead of falling
+ * back to the default.
+ */
 const finite = (v: unknown, fallback: number): number => {
-  const n = Number(v)
-  return Number.isFinite(n) ? n : fallback
+  if (typeof v === 'number') return Number.isFinite(v) ? v : fallback
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    return Number.isFinite(n) ? n : fallback
+  }
+  return fallback
+}
+/** A length/count that must be positive (sticker width, height, QR size, columns). */
+const positive = (v: unknown, fallback: number): number => {
+  const n = finite(v, fallback)
+  return n > 0 ? n : fallback
+}
+/** A distance that may legitimately be 0 (gap, page margin). */
+const nonNegative = (v: unknown, fallback: number): number => {
+  const n = finite(v, fallback)
+  return n >= 0 ? n : fallback
 }
 const boolean = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
 
@@ -1080,14 +1100,14 @@ export function normLabelSettings(raw: unknown): LabelSettings {
   return {
     paper: {
       preset,
-      widthMm: finite(p.widthMm, d.paper.widthMm),
-      heightMm: finite(p.heightMm, d.paper.heightMm),
-      columns: finite(p.columns, d.paper.columns),
-      gapMm: finite(p.gapMm, d.paper.gapMm),
-      marginMm: finite(p.marginMm, d.paper.marginMm),
+      widthMm: positive(p.widthMm, d.paper.widthMm),
+      heightMm: positive(p.heightMm, d.paper.heightMm),
+      columns: positive(p.columns, d.paper.columns),
+      gapMm: nonNegative(p.gapMm, d.paper.gapMm),
+      marginMm: nonNegative(p.marginMm, d.paper.marginMm),
     },
     qr: {
-      sizeMm: finite(q.sizeMm, d.qr.sizeMm),
+      sizeMm: positive(q.sizeMm, d.qr.sizeMm),
       codeUnderQr: boolean(q.codeUnderQr, d.qr.codeUnderQr),
     },
     fields: {

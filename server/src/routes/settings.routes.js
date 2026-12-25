@@ -6,9 +6,10 @@
  *   PUT /settings/label         ADMIN → validates and upserts the row { key: 'label' }
  *   GET /settings/label/fields  any signed-in user → every custom category column, grouped by key
  *
- * Owner decisions (fixed): settings live in the database and apply to every machine; only asset labels follow
- * the design — assignment stickers keep their fixed 50 × 25 layout, so nothing here is used for them.
- * Geometry is stored as sent (rows are derived by the clients, never stored). The defaults live in ONE exported
+ * Owner decisions (fixed): settings live in the database and apply to every machine; BOTH asset and
+ * assignment stickers follow the design (assignment stickers joined in 5b06f08 — they used to keep a
+ * fixed 50 × 25 layout). Geometry is stored as sent (rows are derived by the clients, never stored).
+ * The defaults live in ONE exported
  * constant so the route, the tests and the frontend fallback agree.
  */
 const express = require('express');

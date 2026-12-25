@@ -3,16 +3,17 @@ import { useTranslation } from 'react-i18next'
 import { FileText, Sticker as StickerIcon } from 'lucide-react'
 import QrCode from '@/components/QrCode'
 import { cn } from '@/lib/utils'
-import { LABEL_SETTINGS_DEFAULTS } from '@/api/hooks'
+import { LABEL_SETTINGS_DEFAULTS, normLabelSettings } from '@/api/hooks'
 import type { Asset, LabelSettings } from '@/api/types'
 
 /**
  * The sticker (Phase 11 FE-Q1, settings-driven since Phase 12 FE-L).
  *
- * Two variants, and only one of them follows the saved design:
+ * Two variants, and BOTH follow the saved design (geometry, QR size, code-under-QR):
  *  - `asset`      — geometry, QR size and the printed lines all come from `LabelSettings`;
- *  - `assignment` — the original fixed 50 × 25 mm sticker, unchanged on purpose (owner decision:
- *                   only asset labels follow the designer).
+ *  - `assignment` — same geometry and QR size; only its CONTENT is its own (code, employee,
+ *                   date · items). Before 5b06f08 it was frozen at 50 × 25 mm / 22 mm QR, which is
+ *                   why a single assignment QR could not be printed on the configured stock.
  *
  * Print geometry lives in ONE stylesheet, built from the settings object and scoped under
  * `.qrl-root`, so mounting a label route never restyles an app screen and `@page` only matters while
@@ -49,7 +50,11 @@ export interface QrLabelProps {
    * to `code` / `name` / `serial`.
    */
   lines?: LabelLine[]
-  /** Asset only: geometry and QR size. Assignment stickers ignore it (they are always 50 × 25). */
+  /**
+   * Geometry, QR size and code-under-QR for BOTH variants. Missing or partially shaped settings fall
+   * back to `LABEL_SETTINGS_DEFAULTS` (via `normLabelSettings`), so a sticker is never zero-sized
+   * and a partial object never crashes the render.
+   */
   settings?: LabelSettings
   className?: string
 }
@@ -115,7 +120,7 @@ export default function QrLabel({
   // left byte-for-byte as it was.
   const { t } = useTranslation('assets')
   const isAssign = variant === 'assignment'
-  const conf = settings ?? LABEL_SETTINGS_DEFAULTS
+  const conf = settings ? normLabelSettings(settings) : LABEL_SETTINGS_DEFAULTS
 
   // The assignment sticker keeps its exact Phase 11 content: code, employee, date · items.
   const body: LabelLine[] = isAssign
@@ -142,7 +147,7 @@ export default function QrLabel({
   const qrMm = conf.qr.sizeMm
 
   return (
-    <div className={cn('qrl-sticker', isAssign && 'qrl-sticker--assign', className)} data-qr-kind={variant} dir="ltr">
+    <div className={cn('qrl-sticker', className)} data-qr-kind={variant} dir="ltr">
       <div className="qrl-left">
         <QrCode value={token} size={`${qrMm}mm`} className="qrl-qr" title={t(isAssign ? 'sticker.assignmentQrTitle' : 'sticker.assetQrTitle', { code })} />
         {/* Scratched-sticker fallback: the code again, tiny, right under the QR. */}
@@ -273,7 +278,7 @@ export function LabelPrintModeSwitch({ className }: { className?: string }) {
 export function QrLabelSheet({
   children, settings, className, breakAfter = false,
 }: { children: React.ReactNode; settings?: LabelSettings; className?: string; breakAfter?: boolean }) {
-  const conf = settings ?? LABEL_SETTINGS_DEFAULTS
+  const conf = settings ? normLabelSettings(settings) : LABEL_SETTINGS_DEFAULTS
   const [mode] = useLabelPrintMode()
 
   // Single-label mode: the page IS the sticker, so there is no sheet wrapper, no grid and nothing to
@@ -341,7 +346,10 @@ export function stickersPerSheet(s: LabelSettings): number {
  * page; `single` prints one sticker per page and emits `@page { size: <w>mm <h>mm; margin: 0 }` from
  * the settings, so a 50 × 25 label printer gets a 50 × 25 page instead of a stretched A4 one.
  */
-export function labelCss(s: LabelSettings, mode: LabelPrintMode = 'a4'): string {
+export function labelCss(settings: LabelSettings, mode: LabelPrintMode = 'a4'): string {
+  // Normalized here too: the stylesheet is the other exit to the printer, and a partially shaped
+  // object must produce the defaults, never `width: undefinedmm`.
+  const s = normLabelSettings(settings)
   const { widthMm: w, heightMm: h, columns, gapMm: gap, marginMm: margin } = s.paper
   const qr = s.qr.sizeMm
   // The page size is the settings' own paper — never a constant, so 60 × 30 mm prints 60 × 30 mm.

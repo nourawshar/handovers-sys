@@ -515,7 +515,7 @@
   },
   "label": {
     "loading": "Loading assignment…",
-    "stickerHint": "50 × 25 mm sticker · one per sheet"
+    "stickerHint": "Sticker follows the saved label design"
   },
   "receipt": {
     "printPdf": "Print / Save as PDF"
