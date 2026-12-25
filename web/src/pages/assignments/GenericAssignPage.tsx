@@ -1,21 +1,37 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Camera, Check, ChevronLeft, ChevronRight, Loader2, Search, X } from 'lucide-react'
 import { z } from 'zod'
 import { api, errorText } from '@/api/client'
-import { useAsset, useAssets, useCategories, useCreateGenericAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
+import { useAsset, useAssets, useAssetsByIds, useCategories, useCreateGenericAssignment, useDepartments, useEmployees, useRooms } from '@/api/hooks'
 import type { Asset, GenericAssignmentPayload, LastConditionCheck, WorkIdentityInput } from '@/api/types'
 import { CONDITIONS } from '@/api/types'
 import { useDebounce } from '@/lib/useDebounce'
 import { fmtDate } from '@/lib/utils'
-import { Button, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
+import { useDraftPersistence } from '@/hooks/useDraftPersistence'
+import { Button, DraftRestoredNotice, EmptyState, ErrorState, Field, Input, PageHeader, SearchableSelect, Select, Spinner } from '@/components/ui'
 import { AssignmentCondition, conditionLabel, photoTypeLabel, typeLabel, type TFn } from '@/components/AssignmentLabels'
 import { WorkIdentityFields, workIdentityFromEmployee, workIdentityIsCallCenter, type WorkIdentityValue } from './WorkIdentityFields'
+import { filterPickerCandidates, isPhoneRoot, isSimRoot, phoneCategoryIds, resolveTypeCategoryId } from './assignPicker'
+import {
+  GENERIC_ASSET_TYPES,
+  GENERIC_DRAFT_KEY,
+  GENERIC_DRAFT_TTL_MS,
+  GENERIC_DRAFT_VERSION,
+  initialGenericWizardState,
+  isGenericWizardState,
+  pruneGenericDraft,
+  type GenericAssetType,
+  type GenericWizardState,
+  type InvalidGenericRefKey,
+  type InvalidGenericRefs,
+} from './genericDraft'
 
-/** Non-phone asset types assignable via /assignments/generic (CHANGE 1, BE-5 + computers BE-18/CHANGE 3). */
-export const GENERIC_ASSET_TYPES = ['LAPTOP', 'PRINTER', 'SIM', 'GENERAL', 'COMPUTERS', 'MONITORS', 'MOUSE', 'KEYBOARDS', 'HEADPHONES'] as const
-export type GenericAssetType = (typeof GENERIC_ASSET_TYPES)[number]
+// Re-exported for existing importers (the constant lives in genericDraft.ts so the restore guard can
+// validate a persisted `type` without a circular runtime import).
+export { GENERIC_ASSET_TYPES }
+export type { GenericAssetType }
 
 /** Compact view of an asset kept in the draft (review step, condition prefill, accessory filtering). */
 export interface AssetBrief { id: string; code: string; name: string; categoryId: string; categoryName: string; condition: string }
@@ -234,34 +250,14 @@ function AssetPicker({ draft, setDraft, errors }: {
 }) {
   const { t } = useTranslation(['assignments', 'common'])
   const categories = useCategories()
-  // Phones category subtree (root "Phone"/"Phones" + its children).
-  // `isPhoneRoot`, not /phone/i: "Headphones" contains "phone", and it sorts before "Phones" — so the
-  // loose regex picked Headphones as the phone root and filtered every headphone out of the picker.
-  const phoneCatIds = useMemo(() => {
-    const c = categories.data ?? []
-    const root = c.find((x) => !x.parentId && isPhoneRoot(x.name))
-    if (!root) return new Set<string>()
-    return new Set(c.filter((x) => x.parentId === root.id || x.id === root.id).map((x) => x.id))
-  }, [categories.data])
+  // Phones category subtree (root "Phone"/"Phones" + its children). The helpers live in assignPicker.ts
+  // (unit-tested): `isPhoneRoot`, not /phone/i — "Headphones" contains "phone" and sorts before "Phones",
+  // so the loose regex picked Headphones as the phone root and filtered every headphone out of the picker.
+  const phoneCatIds = useMemo(() => phoneCategoryIds(categories.data ?? []), [categories.data])
 
-  // Resolve the root category for the chosen asset type (LAPTOP→"Laptops", PRINTER→"Printers",
-  // SIM→"SIM Cards", COMPUTERS→"Computers", MONITORS→"Monitors", …). GENERAL and empty type have no
-  // category filter (all non-phone assets). The regex matches the seeded category names case-insensitively.
-  const typeCategoryId = useMemo(() => {
-    if (!draft.type || draft.type === 'GENERAL') return undefined
-    const c = categories.data ?? []
-    const want = draft.type.toLowerCase()
-    const singular = want.endsWith('s') ? want.slice(0, -1) : want
-    // Tolerant: exact, singular/plural, or a name that starts with the type ("SIM" → "SIM Cards",
-    // "HEADPHONES" → "Headphones"/"Headphone"). A category nested under a parent still matches.
-    const matches = (name: string) => {
-      const n = name.trim().toLowerCase()
-      return n === want || n === singular || n === `${singular}s` || n.startsWith(singular)
-    }
-    const root = c.find((x) => !x.parentId && matches(x.name))
-    if (root) return root.id
-    return c.find((x) => x.parentId && matches(x.name))?.id
-  }, [categories.data, draft.type])
+  // Resolve the category for the chosen asset type (LAPTOP→"Laptops", SIM→"SIM Cards", HEADPHONES→
+  // "Headphones", …). GENERAL and empty type have no category filter (all non-phone assets).
+  const typeCategoryId = useMemo(() => resolveTypeCategoryId(categories.data ?? [], draft.type), [categories.data, draft.type])
 
   const [q, setQ] = useState('')
   const dq = useDebounce(q)
@@ -269,7 +265,7 @@ function AssetPicker({ draft, setDraft, errors }: {
     { q: dq || undefined, categoryId: typeCategoryId, status: 'AVAILABLE', pageSize: 100 },
     !!draft.type,
   )
-  const candidates = (list.data?.items ?? []).filter((a) => !phoneCatIds.has(a.categoryId))
+  const candidates = filterPickerCandidates(list.data?.items ?? [], phoneCatIds)
   const selected = candidates.find((a) => a.id === draft.assetId) ?? (draft.assetInfo?.id === draft.assetId ? draft.assetInfo : undefined)
 
   return (
@@ -314,9 +310,6 @@ function AssetPicker({ draft, setDraft, errors }: {
     </div>
   )
 }
-
-const isPhoneRoot = (n: string) => /^phones?$/i.test(n.trim())
-const isSimRoot = (n: string) => /^sim(\s|-)?(cards?)?$/i.test(n.trim())
 
 /**
  * "Add accessories" (Phase 8 R2): pick ANY physical category except Phones, SIM Cards and the main asset's own,
@@ -425,17 +418,114 @@ function AccessoryPicker({ draft, setDraft }: { draft: GenericDraft; setDraft: (
 export default function GenericAssignPage() {
   const { t } = useTranslation(['assignments', 'common'])
   const nav = useNavigate()
-  const [step, setStep] = useState(0)
-  const [draft, setDraft] = useState<GenericDraft>(emptyDraft)
+  /* The wizard draft (every typed field + picks), the active step, the identity lock and the photo
+     slots attached so far all live in one persisted state: a refresh restores the operator exactly
+     where they were (sessionStorage — dies with the tab, see useDraftPersistence). */
+  const draftState = useDraftPersistence<GenericWizardState>(
+    GENERIC_DRAFT_KEY,
+    initialGenericWizardState(emptyDraft()),
+    { version: GENERIC_DRAFT_VERSION, ttlMs: GENERIC_DRAFT_TTL_MS, validate: isGenericWizardState },
+  )
+  const { draft, step, identityLocked } = draftState.value
+  const setDraft = (next: GenericDraft | ((prev: GenericDraft) => GenericDraft)) =>
+    draftState.setValue((prev) => ({ ...prev, draft: typeof next === 'function' ? next(prev.draft) : next }))
+  const setStep = (next: number | ((prev: number) => number)) =>
+    draftState.setValue((prev) => ({ ...prev, step: typeof next === 'function' ? next(prev.step) : next }))
+  /** C5 — department & room are locked to the employee record until the operator clicks "Change". */
+  const setIdentityLocked = (next: boolean) =>
+    draftState.setValue((prev) => ({ ...prev, identityLocked: next }))
+
   const [photos, setPhotos] = useState<GenericPhotoPick[]>([])
+  /** Photo slots the restored draft says were attached — their files cannot survive a refresh. */
+  const [missingPhotos, setMissingPhotos] = useState<GenericPhotoType[]>(() =>
+    draftState.wasRestored ? draftState.value.photoTypes : [],
+  )
   const [errors, setErrors] = useState<Record<string, string>>({})
+  /** Restored references dropped because they no longer exist (shown in a gentle inline note). */
+  const [droppedRefs, setDroppedRefs] = useState<InvalidGenericRefKey[]>([])
 
   const employees = useEmployees({ pageSize: 100 })
   const departments = useDepartments()
   const rooms = useRooms()
 
-  /** C5 — department & room are locked to the employee record until the operator clicks "Change". */
-  const [identityLocked, setIdentityLocked] = useState(true)
+  /* Existing-asset check for the restored main / accessory picks: `useAssetsByIds` asks GET /assets/:id
+     for each id and answers `null` for a 404, so a pick beyond the picker's first page is never
+     wrongly dropped (the lists only hold available items, page 1). */
+  const restoredOnMount = useRef(draftState.wasRestored).current
+  const [restoredAccessoryIds] = useState<string[]>(() =>
+    restoredOnMount ? Array.from(new Set(draftState.value.draft.accessories.map((a) => a.id).filter(Boolean))) : [],
+  )
+  const accessoryChecks = useAssetsByIds(restoredAccessoryIds)
+  const selectedAsset = useAsset(restoredOnMount ? draft.assetId || undefined : undefined)
+
+  /* Restore guard: a stored draft can name an employee, department, room or asset that was deleted or
+     taken since it was saved. Each reference is checked once, as soon as the data that can answer
+     for it has loaded; invalid ones are cleared from the draft and named in a gentle note. Nothing
+     is dropped while its source is still loading — a slow list never wipes a valid pick. */
+  const checkedRefs = useRef<Set<string>>(new Set())
+  const wizardRef = useRef(draftState.value)
+  wizardRef.current = draftState.value
+
+  useEffect(() => {
+    if (!restoredOnMount) return
+    const checked = checkedRefs.current
+    const d = wizardRef.current.draft
+    const invalid: InvalidGenericRefs = {}
+    const statusOf = (error: unknown) => (error as { status?: number } | null)?.status
+
+    if (d.employeeId && !checked.has('employee') && employees.isSuccess && employees.data) {
+      const { items, total } = employees.data
+      if (items.some((e) => e.id === d.employeeId)) checked.add('employee')
+      else if (items.length >= total) { checked.add('employee'); invalid.employee = true }
+    }
+    if (d.workIdentity.departmentTeamId && !checked.has('department') && departments.isSuccess && departments.data) {
+      checked.add('department')
+      if (!departments.data.some((dep) => dep.id === d.workIdentity.departmentTeamId)) invalid.department = true
+    }
+    if (d.workIdentity.roomId && !checked.has('room') && rooms.isSuccess && rooms.data) {
+      checked.add('room')
+      if (!rooms.data.some((r) => r.id === d.workIdentity.roomId)) invalid.room = true
+    }
+    if (d.assetId && !checked.has('asset')) {
+      if (selectedAsset.isSuccess) {
+        checked.add('asset')
+        const status = selectedAsset.data?.asset?.status
+        if (status && status !== 'AVAILABLE') invalid.asset = true
+      } else if (selectedAsset.isError) {
+        const st = statusOf(selectedAsset.error)
+        if (st !== undefined && st >= 400 && st < 500) { checked.add('asset'); invalid.asset = true }
+      }
+    }
+    if (d.accessories.length && !checked.has('accessories')) {
+      const gone: string[] = []
+      let pending = false
+      for (const a of d.accessories) {
+        const idx = restoredAccessoryIds.indexOf(a.id)
+        const q = idx >= 0 ? accessoryChecks[idx] : undefined
+        if (!q) continue
+        if (q.isSuccess) {
+          if (q.data === null || (q.data && q.data.status !== 'AVAILABLE')) gone.push(a.id)
+        } else if (q.isError) {
+          const st = statusOf(q.error)
+          if (st !== undefined && st >= 400 && st < 500) gone.push(a.id)
+          else pending = true
+        } else pending = true
+      }
+      if (!pending) {
+        checked.add('accessories')
+        if (gone.length) invalid.accessoryIds = gone
+      }
+    }
+
+    if (invalid.employee || invalid.department || invalid.room || invalid.asset || invalid.accessoryIds?.length) {
+      const pruned = pruneGenericDraft(wizardRef.current.draft, invalid)
+      if (pruned.removed.length) {
+        draftState.setValue((prev) => ({ ...prev, draft: pruneGenericDraft(prev.draft, invalid).draft }))
+        setDroppedRefs((prev) => Array.from(new Set([...prev, ...pruned.removed])))
+      }
+    }
+  })
+
   const employee = employees.data?.items.find((e) => e.id === draft.employeeId) ?? null
   const isCallCenter = workIdentityIsCallCenter(draft.workIdentity, departments.data, employee)
 
@@ -474,6 +564,8 @@ export default function GenericAssignPage() {
   const submit = () => {
     create.mutate(buildGenericPayload(draft, isCallCenter), {
       onSuccess: async (assignment) => {
+        // The handover exists now — a refresh must start a clean wizard, never re-open this draft.
+        draftState.clearDraft()
         const failed: string[] = []
         for (const p of photos) {
           try {
@@ -491,6 +583,27 @@ export default function GenericAssignPage() {
     })
   }
 
+  /**
+   * Photos are files, not serialisable state — mirror the attached slot types into the draft so a
+   * refresh can warn that they must be re-added, and clear the warning for slots re-attached now.
+   */
+  const updatePhotos = (next: GenericPhotoPick[]) => {
+    setPhotos(next)
+    const types = next.map((p) => p.type)
+    setMissingPhotos((prev) => prev.filter((type) => !types.includes(type)))
+    draftState.setValue((prev) => ({ ...prev, photoTypes: Array.from(new Set(types)) }))
+  }
+
+  /** Explicit discard / "Start over": back to a clean step 0, storage cleared, notices gone. */
+  const resetWizard = () => {
+    photos.forEach((p) => URL.revokeObjectURL(p.url))
+    setPhotos([])
+    setMissingPhotos([])
+    setDroppedRefs([])
+    setErrors({})
+    draftState.discardDraft()
+  }
+
   const STEP_TITLES = [t('wizard.stepIdentity'), t('wizard.stepAsset'), t('wizard.stepDetails'), t('wizard.stepReview')]
 
   return (
@@ -499,6 +612,19 @@ export default function GenericAssignPage() {
         <ArrowLeft className="h-4 w-4 rtl:rotate-180" /> {t('backToAssignments')}
       </Link>
       <PageHeader title={t('wizard.title')} subtitle={t('wizard.subtitle')} />
+      {draftState.wasRestored && (
+        <DraftRestoredNotice onDiscard={resetWizard} onDismiss={draftState.dismissRestored} />
+      )}
+      {missingPhotos.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-400/30 dark:bg-sky-500/10 dark:text-sky-200">
+          {t('draft.photoReadd', { types: missingPhotos.map((type) => photoTypeLabel(t, type)).join(', ') })}
+        </div>
+      )}
+      {droppedRefs.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-400/30 dark:bg-amber-500/10 dark:text-amber-200">
+          {t('draft.pruned', { items: droppedRefs.map((key) => t(`draft.prunedRefs.${key}`)).join(', ') })}
+        </div>
+      )}
       <ol className="mb-1 flex flex-wrap items-center gap-1 text-xs">
         {STEP_TITLES.map((label, i) => (
           <li key={label} className="flex items-center gap-1">
@@ -568,7 +694,7 @@ export default function GenericAssignPage() {
             <Field label={t('common:notes')} className="sm:col-span-2">
               <Input value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} placeholder={t('wizard.notesPlaceholder')} />
             </Field>
-            <GenericPhotoPicker photos={photos} setPhotos={setPhotos} main={draft.assetInfo} accessories={draft.accessories} />
+            <GenericPhotoPicker photos={photos} setPhotos={updatePhotos} main={draft.assetInfo} accessories={draft.accessories} />
           </div>
         )}
 
@@ -619,7 +745,7 @@ export default function GenericAssignPage() {
             <Button variant="secondary" onClick={back} disabled={step === 0}><ChevronLeft className="h-4 w-4 rtl:rotate-180" /> {t('common:back')}</Button>
           </div>
           <div className="flex items-center gap-2">
-            {step > 0 && <Button variant="ghost" size="sm" onClick={() => setStep(0)}>{t('wizard.startOver')}</Button>}
+            {step > 0 && <Button variant="ghost" size="sm" onClick={resetWizard}>{t('wizard.startOver')}</Button>}
             {step < 3 ? (
               <Button onClick={next}>{t('common:next')} <ChevronRight className="h-4 w-4 rtl:rotate-180" /></Button>
             ) : (
