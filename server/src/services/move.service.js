@@ -66,6 +66,29 @@ function phoneBody(pd, base) {
   return stripUndefined(body);
 }
 
+
+/** Fields the return phase can change and that must become the NEW handover's starting values. */
+const CARRIED = [
+  'wa1ChatNormalCount', 'wa1ChatArchivedCount', 'wa1BackupDate', 'wa1BackupUsedGB', 'wa1BackupTotalGB',
+  'wa2ChatNormalCount', 'wa2ChatArchivedCount', 'wa2BackupDate', 'wa2BackupUsedGB', 'wa2BackupTotalGB',
+];
+
+/**
+ * The counts and backup state typed at the move are the new handover's baseline (owner decision).
+ * `comparison` already carries the effective value at return for every comparable field (explicit entry
+ * or the handover value when the key was omitted), so it is the one source for these numbers.
+ */
+function applyCarriedValues(body, comparison) {
+  const byKey = new Map((comparison ?? []).map((c) => [c.fieldKey, c.valueAtReturn]));
+  for (const key of CARRIED) {
+    if (!byKey.has(key)) continue;
+    const v = byKey.get(key);
+    if (v === null || v === undefined || v === '') continue;
+    body[key] = typeof v === 'string' && key.endsWith('Date') ? v : Number(v);
+  }
+  return body;
+}
+
 const num = (v) => (v === null || v === undefined ? undefined : Number(v));
 const stripUndefined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
@@ -143,14 +166,14 @@ async function moveAssignment(assignment, payload, user) {
   let createdId;
   let createdCode;
   if (pd) {
-    const body = phoneBody(pd, {
+    const body = applyCarriedValues(phoneBody(pd, {
       employeeId: targetEmployeeId,
       workIdentityId: targetWorkIdentityId,
       workIdentity: targetWorkIdentity,
       phoneAssetId: assignment.assetId,
       condition: primaryCondition,
       notes: note,
-    });
+    }), returned.comparison);
     const res = await createPhoneAssignment(body, user.id);
     createdId = res.assignment.id;
     createdCode = res.assignment.assignmentCode;
