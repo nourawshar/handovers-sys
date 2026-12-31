@@ -218,7 +218,9 @@
     "missing_other": "{{missing}} of the {{count}} selected ids could not be loaded (deleted, or not in your rooms) — those stickers were skipped.",
     "nothingToPrint": "Nothing to print.",
     "pickAssets": "Pick assets",
-    "toMakeSheet": "to make a sheet."
+    "toMakeSheet": "to make a sheet.",
+    "templateMeta": "{{cols}} × {{rows}} grid · {{count}} stickers · {{w}} × {{h}} mm",
+    "templateLink": "A4 outline template"
   },
   "designer": {
     "aria": "Label printing",
@@ -292,7 +294,8 @@
     "warnQrTooTall": "The QR ({{qr}} mm) is taller than the sticker allows (max {{max}} mm for a {{height}} mm sticker).",
     "warnTooManyKeys": "At most 40 custom columns.",
     "warnFitsWidth": "{{columns}} × {{width}} mm + gaps needs {{needed}} mm; an A4 page has {{available}} mm of usable width.",
-    "warnFitsHeight": "A {{height}} mm sticker is taller than the {{available}} mm of usable page height."
+    "warnFitsHeight": "A {{height}} mm sticker is taller than the {{available}} mm of usable page height.",
+    "preset70x37": "70 × 37 mm · 24 per A4 (3 × 8)"
   },
   "sticker": {
     "assetQrTitle": "Asset QR {{code}}",

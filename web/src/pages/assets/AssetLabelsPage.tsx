@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useSmartBack } from '@/lib/back'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, CheckSquare, ChevronLeft, ChevronRight, Printer, Square, TriangleAlert, X } from 'lucide-react'
@@ -212,6 +212,9 @@ export default function AssetLabelsPage() {
             </div>
             <div className="flex items-center gap-2">
               <span className="text-sm text-slate-600">{t('labels.selected', { count: picked.size })}</span>
+              <Link to="/assets/labels/template" className="text-xs font-medium text-brand-700 hover:underline">
+                {t('labels.templateLink')}
+              </Link>
               <Button onClick={goToSheet} disabled={picked.size === 0}>
                 <Printer className="h-4 w-4" /> {t('labels.previewPrint')}
               </Button>

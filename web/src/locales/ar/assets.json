@@ -250,7 +250,9 @@
     "missing_other": "تعذر تحميل {{missing}} من {{count}} معرّف محدد (محذوف أو خارج غرفك) — تم تخطي ملصقاته.",
     "nothingToPrint": "لا شيء للطباعة.",
     "pickAssets": "اختر أصولًا",
-    "toMakeSheet": "لإنشاء ورقة."
+    "toMakeSheet": "لإنشاء ورقة.",
+    "templateMeta": "شبكة {{cols}} × {{rows}} · {{count}} ملصقًا · {{w}} × {{h}} مم",
+    "templateLink": "قالب A4 بالإطار"
   },
   "designer": {
     "aria": "طباعة الملصقات",
@@ -328,7 +330,8 @@
     "warnQrTooTall": "حجم QR ({{qr}} ملم) أكبر مما يسمح الملصق (الحد الأقصى {{max}} ملم لملصق ارتفاعه {{height}} ملم).",
     "warnTooManyKeys": "40 عمودًا مخصصًا كحد أقصى.",
     "warnFitsWidth": "{{columns}} × {{width}} ملم مع المسافات تحتاج {{needed}} ملم؛ وعرض ورقة A4 الصالح {{available}} ملم.",
-    "warnFitsHeight": "ملصق بارتفاع {{height}} ملم أطول من الارتفاع الصالح في الصفحة ({{available}} ملم)."
+    "warnFitsHeight": "ملصق بارتفاع {{height}} ملم أطول من الارتفاع الصالح في الصفحة ({{available}} ملم).",
+    "preset70x37": "70 × 37 مم · 24 في A4 (3 × 8)"
   },
   "sticker": {
     "assetQrTitle": "QR الأصل {{code}}",

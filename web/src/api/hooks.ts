@@ -1054,9 +1054,12 @@ export const LABEL_PAPER_PRESETS: LabelPaperPresetDef[] = [
   { id: '50x25', label: '50 × 25 mm · 3 per row', paper: { widthMm: 50, heightMm: 25, columns: 3, gapMm: 1, marginMm: 10 } },
   { id: '70x40', label: '70 × 40 mm · 2 per row', paper: { widthMm: 70, heightMm: 40, columns: 2, gapMm: 2, marginMm: 10 } },
   { id: '38x21.5', label: '38 × 21.5 mm Avery · 5 per row', paper: { widthMm: 38, heightMm: 21.5, columns: 5, gapMm: 0, marginMm: 10 } },
+  // 3 × 8 = 24 stickers on one A4, edge to edge (no margin, no gap): the sheet the clinic prints and
+  // then feeds back through the laser to put toner on the labels' surface.
+  { id: '70x37', label: '70 × 37 mm · 24 per A4 (3 × 8)', paper: { widthMm: 70, heightMm: 37, columns: 3, gapMm: 0, marginMm: 0 } },
 ]
 
-const LABEL_PRESET_IDS: LabelPaperPreset[] = ['50x25', '70x40', '38x21.5', 'custom']
+const LABEL_PRESET_IDS: LabelPaperPreset[] = ['50x25', '70x40', '38x21.5', '70x37', 'custom']
 
 /**
  * A finite number from `v`, or `fallback`. `Number(null)`, `Number('')` and `Number(true)` are 0/1,

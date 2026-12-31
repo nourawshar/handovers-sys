@@ -218,7 +218,9 @@
     "missing_other": "Seçilen {{count}} kimlikten {{missing}} tanesi yüklenemedi (silinmiş ya da odalarınızda değil) — o etiketler atlandı.",
     "nothingToPrint": "Yazdırılacak bir şey yok.",
     "pickAssets": "Demirbaş seçin",
-    "toMakeSheet": "ve sayfa oluşturun."
+    "toMakeSheet": "ve sayfa oluşturun.",
+    "templateMeta": "{{cols}} × {{rows}} ızgara · {{count}} etiket · {{w}} × {{h}} mm",
+    "templateLink": "A4 şablon çerçevesi"
   },
   "designer": {
     "aria": "Etiket yazdırma",
@@ -292,7 +294,8 @@
     "warnQrTooTall": "QR ({{qr}} mm) etiketin izin verdiğinden yüksek ({{height}} mm etiket için en fazla {{max}} mm).",
     "warnTooManyKeys": "En fazla 40 özel sütun.",
     "warnFitsWidth": "{{columns}} × {{width}} mm + boşluklar {{needed}} mm istiyor; A4 sayfada {{available}} mm kullanılabilir genişlik var.",
-    "warnFitsHeight": "{{height}} mm etiket, {{available}} mm kullanılabilir sayfa yüksekliğinden yüksek."
+    "warnFitsHeight": "{{height}} mm etiket, {{available}} mm kullanılabilir sayfa yüksekliğinden yüksek.",
+    "preset70x37": "70 × 37 mm · A4'te 24 adet (3 × 8)"
   },
   "sticker": {
     "assetQrTitle": "Demirbaş QR {{code}}",

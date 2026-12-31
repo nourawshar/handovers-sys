@@ -16,6 +16,7 @@ import ReturnPage from '@/pages/assignments/ReturnPage'
 import ReturnRecordPage from '@/pages/assignments/ReturnRecordPage'
 import ReturnReceiptPage from '@/pages/assignments/ReturnReceiptPage'
 import AssetLabelsPage from '@/pages/assets/AssetLabelsPage'
+import LabelTemplatePage from '@/pages/assets/LabelTemplatePage'
 import AssignmentLabelPage from '@/pages/assignments/AssignmentLabelPage'
 import ScanPage from '@/pages/ScanPage'
 import GenericAssignPage from '@/pages/assignments/GenericAssignPage'
@@ -78,6 +79,7 @@ export default function App() {
         <Route path="/assignments/:id/return-receipt" element={<ReturnReceiptPage />} />
         {/* Phase 11: sticker sheets / single stickers, also outside the layout (no nav on paper). */}
         <Route path="/assets/labels" element={<AssetLabelsPage />} />
+        <Route path="/assets/labels/template" element={<LabelTemplatePage />} />
         <Route path="/assignments/:id/label" element={<AssignmentLabelPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/login" replace />} />
