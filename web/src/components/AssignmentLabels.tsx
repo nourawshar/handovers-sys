@@ -57,6 +57,8 @@ export function comparisonLabel(t: TFn, fieldKey: string, fallback: string): str
       case 'BackupTotalGB': return t('assignments:field.backupTotalGbWhich', { which })
       case 'BackupEmail': return t('assignments:field.backupEmail', { which })
       case 'PhoneNumber': return t('assignments:field.whatsappNumber', { which })
+      case 'Business': return t('assignments:field.whatsappType', { which })
+      case 'AppVariant': return t('assignments:field.appVariant', { which })
       default: return fallback
     }
   }
@@ -76,6 +78,7 @@ export function comparisonValue(t: TFn, value: unknown): string {
   if (value === null || value === undefined || value === '') return '—'
   if (typeof value === 'boolean') return value ? t('common:yes') : t('common:no')
   const s = String(value)
+  if (s === 'BUSINESS' || s === 'NORMAL') return s === 'BUSINESS' ? t('assignments:field.variantBusiness') : t('assignments:field.variantNormal')
   return (CONDITIONS as readonly string[]).includes(s.toUpperCase()) ? conditionLabel(t, s) : s
 }
 

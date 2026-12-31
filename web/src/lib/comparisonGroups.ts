@@ -14,6 +14,7 @@ export const COMPARISON_GROUPS: { key: ComparisonGroupKey; fields: string[] }[] 
   {
     key: 'wa1',
     fields: [
+      'wa1PhoneNumber', 'wa1Business', 'wa1AppVariant',
       'wa1ChatNormalCount', 'wa1ChatArchivedCount', 'wa1BackupDate',
       'wa1BackupUsedGB', 'wa1BackupTotalGB', 'wa1BackupEmail',
     ],
@@ -21,6 +22,7 @@ export const COMPARISON_GROUPS: { key: ComparisonGroupKey; fields: string[] }[] 
   {
     key: 'wa2',
     fields: [
+      'wa2PhoneNumber', 'wa2Business', 'wa2AppVariant',
       'wa2ChatNormalCount', 'wa2ChatArchivedCount', 'wa2BackupDate',
       'wa2BackupUsedGB', 'wa2BackupTotalGB', 'wa2BackupEmail',
     ],

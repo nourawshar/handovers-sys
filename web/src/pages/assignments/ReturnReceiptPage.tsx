@@ -211,6 +211,11 @@ function ReceiptBody({ r }: { r: ReturnRecord }) {
           <div className="receipt-sign-label">Teslim Eden / Returned by employee</div>
           <div className="receipt-sign-note">Ad Soyad / Name · Tarih / Date</div>
         </div>
+        <div>
+          <div className="receipt-sign-line" />
+          <div className="receipt-sign-label">Genel Müdür / General Manager</div>
+          <div className="receipt-sign-note">İmza &amp; Kaşe / Signature &amp; Stamp</div>
+        </div>
       </section>
     </div>
   )
@@ -275,7 +280,7 @@ export default function ReturnReceiptPage() {
         .receipt-photo span { display: block; margin-top: 3px; font-size: 11px; color: #475569; }
         .receipt-notes { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-        .receipt-signatures { break-inside: avoid; display: grid; grid-template-columns: 1fr 1fr; gap: 48px; margin-top: 40px; }
+        .receipt-signatures { break-inside: avoid; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 32px; margin-top: 40px; }
         .receipt-sign-line { border-bottom: 1px solid #0f172a; height: 42px; }
         .receipt-sign-label { font-size: 12px; font-weight: 600; color: #0f172a; margin-top: 6px; }
         .receipt-sign-note { font-size: 10px; color: #64748b; }

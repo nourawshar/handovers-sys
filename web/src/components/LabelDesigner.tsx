@@ -38,7 +38,7 @@ const PRESET_KEYS: Record<string, string> = {
   '50x25': 'designer.preset50x25',
   '70x40': 'designer.preset70x40',
   '38x21.5': 'designer.preset38x215',
-  '70x37': 'designer.preset70x37',
+  '50x30': 'designer.preset50x30',
 }
 
 /** Same rules the server enforces, so Save is disabled before a round-trip that would only fail. */

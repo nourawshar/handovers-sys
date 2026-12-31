@@ -243,7 +243,10 @@
     "photos": "الصور",
     "photoType": "صورة {{type}}",
     "chatCountNormal": "عدد المحادثات (العادية)",
-    "chatCountArchived": "عدد المحادثات (المؤرشفة)"
+    "chatCountArchived": "عدد المحادثات (المؤرشفة)",
+    "whatsappType": "نوع واتساب {{which}} (Business/Normal)",
+    "variantBusiness": "Business",
+    "variantNormal": "Normal"
   },
   "items": {
     "title": "العناصر ({{count}})",

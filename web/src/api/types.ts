@@ -833,7 +833,7 @@ export interface HandoverHistory {
 /* ---------- Phase 12: label designer (GET/PUT /settings/label, GET /settings/label/fields) ---------- */
 
 /** Paper presets the designer offers; `custom` means the numbers were typed by hand. */
-export type LabelPaperPreset = '50x25' | '70x40' | '38x21.5' | '70x37' | 'custom'
+export type LabelPaperPreset = '50x25' | '70x40' | '38x21.5' | '50x30' | 'custom'
 
 export interface LabelPaper {
   preset: LabelPaperPreset

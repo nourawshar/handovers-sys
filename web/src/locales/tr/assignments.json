@@ -203,7 +203,10 @@
     "photos": "Fotoğraflar",
     "photoType": "{{type}} fotoğrafı",
     "chatCountNormal": "Sohbet sayısı (normal)",
-    "chatCountArchived": "Sohbet sayısı (arşiv)"
+    "chatCountArchived": "Sohbet sayısı (arşiv)",
+    "whatsappType": "WhatsApp {{which}} türü (Business/Normal)",
+    "variantBusiness": "Business",
+    "variantNormal": "Normal"
   },
   "items": {
     "title": "Kalemler ({{count}})",

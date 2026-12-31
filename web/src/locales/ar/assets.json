@@ -331,7 +331,7 @@
     "warnTooManyKeys": "40 عمودًا مخصصًا كحد أقصى.",
     "warnFitsWidth": "{{columns}} × {{width}} ملم مع المسافات تحتاج {{needed}} ملم؛ وعرض ورقة A4 الصالح {{available}} ملم.",
     "warnFitsHeight": "ملصق بارتفاع {{height}} ملم أطول من الارتفاع الصالح في الصفحة ({{available}} ملم).",
-    "preset70x37": "70 × 37 مم · 24 في A4 (3 × 8)"
+    "preset50x30": "50 × 30 مم · 24 في A4 (3 × 8)"
   },
   "sticker": {
     "assetQrTitle": "QR الأصل {{code}}",

@@ -203,7 +203,10 @@
     "photos": "Photos",
     "photoType": "{{type}} photo",
     "chatCountNormal": "Chat count (normal)",
-    "chatCountArchived": "Chat count (archived)"
+    "chatCountArchived": "Chat count (archived)",
+    "whatsappType": "WhatsApp {{which}} type (Business/Normal)",
+    "variantBusiness": "Business",
+    "variantNormal": "Normal"
   },
   "items": {
     "title": "Items ({{count}})",
