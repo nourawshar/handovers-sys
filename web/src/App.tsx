@@ -13,6 +13,7 @@ import EmployeeDetailPage from '@/pages/EmployeeDetailPage'
 import AssignmentDetailPage from '@/pages/assignments/AssignmentDetailPage'
 import AssignmentReceiptPage from '@/pages/assignments/AssignmentReceiptPage'
 import ReturnPage from '@/pages/assignments/ReturnPage'
+import MoveAssignmentPage from '@/pages/assignments/MoveAssignmentPage'
 import ReturnRecordPage from '@/pages/assignments/ReturnRecordPage'
 import ReturnReceiptPage from '@/pages/assignments/ReturnReceiptPage'
 import AssetLabelsPage from '@/pages/assets/AssetLabelsPage'
@@ -52,6 +53,7 @@ export default function App() {
           <Route path="/assignments/new" element={<RequireRole access="assets.new"><GenericAssignPage /></RequireRole>} />
           <Route path="/assignments/:id" element={<AssignmentDetailPage />} />
           <Route path="/assignments/:id/return" element={<RequireRole access="assets.new"><ReturnPage /></RequireRole>} />
+          <Route path="/assignments/:id/move" element={<RequireRole access="assets.new"><MoveAssignmentPage /></RequireRole>} />
           <Route path="/assignments/:id/return-record" element={<ReturnRecordPage />} />
 
           <Route path="/accounts" element={<RequireRole access="accounts"><AccountsPage /></RequireRole>} />

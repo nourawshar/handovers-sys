@@ -53,6 +53,9 @@ const ERROR_MESSAGES = Object.freeze({
   accountNotFound: 'Account not found',
   categoryNotFound: 'Category not found',
   returnRecordNotFound: 'Return record not found',
+  employeeNotFound: 'Employee not found',
+  moveSameEmployee: 'Pick a different employee — the asset is already handed to this one',
+  moveItemsOutstanding: 'This return still has {count} item(s) not returned. Hand everything back before moving the assignment.',
 
   /* ───────────── assets — duplicates and guards ───────────── */
   duplicateImei: 'This IMEI is already used by another phone — each phone needs its own IMEI',

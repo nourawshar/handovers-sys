@@ -149,6 +149,42 @@ const returnBody = z.object({
     .nullish(),
 });
 
+// POST /api/v1/assignments/:id/move — close this handover (same return service) and open an identical one
+// for another employee ("zimmet devri"). Returns both assignment ids so the client can print the return
+// receipt for the outgoing holder and the handover receipt for the incoming one.
+const moveBody = z.object({
+  ...returnBody.shape,
+  return: returnBody.shape.return,
+  targetEmployeeId: z.uuid(),
+  targetWorkIdentityId: z.uuid().nullish(),
+  targetWorkIdentity: z
+    .object({ name: z.string().trim().min(1).max(80), departmentTeamId: z.uuid().nullish(), roomId: z.uuid().nullish() })
+    .nullish(),
+});
+
+router.post(
+  '/:id/move',
+  write,
+  validate({ params: idParams, body: moveBody }),
+  asyncHandler(async (req, res) => {
+    const { moveAssignment } = require('../services/move.service');
+    const assignment = await loadScoped(req.params.id, req);
+    assertReturnable(assignment);
+    const { targetEmployeeId, targetWorkIdentityId, targetWorkIdentity, returnCondition, returnNotes, itemConditions, return: returnState } = req.body;
+    const result = await moveAssignment(
+      assignment,
+      { targetEmployeeId, targetWorkIdentityId, targetWorkIdentity, returnCondition, returnNotes, returnState, itemConditions },
+      req.user,
+    );
+    await audit(req, 'assignment.move', 'Assignment', assignment.id, {
+      assignmentCode: assignment.assignmentCode,
+      toAssignmentCode: result.created.assignmentCode,
+      toEmployeeId: result.created.employeeId,
+    });
+    res.status(201).json({ data: result });
+  }),
+);
+
 router.post(
   '/:id/return',
   write,

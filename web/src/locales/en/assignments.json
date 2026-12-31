@@ -244,7 +244,8 @@
     "showSnapshot": "Show snapshot",
     "hideSnapshot": "Hide snapshot",
     "information": "Information",
-    "returnRecord": "Return record"
+    "returnRecord": "Return record",
+    "moveAssignment": "Move assignment"
   },
   "wizard": {
     "title": "Assign an asset",
@@ -541,5 +542,23 @@
   },
   "receipt": {
     "printPdf": "Print / Save as PDF"
+  },
+  "move": {
+    "title": "Move assignment",
+    "subtitle": "Close this handover and give the same equipment to another employee",
+    "notes": "Return notes (optional)",
+    "countsHint": "The chat counts you enter become the new handover's starting values.",
+    "next": "Continue to the new employee",
+    "targetEmployee": "New employee",
+    "seatOptional": "Seat name (optional)",
+    "seatHint": "For a call-centre employee a seat is required — the same name they use on their phone.",
+    "confirm": "Move the assignment",
+    "pickEmployee": "Choose the new employee first.",
+    "failed": "The assignment was not moved.",
+    "done": "{{from}} returned everything; the assignment now belongs to {{to}}.",
+    "printReturn": "Print return receipt (outgoing)",
+    "printHandover": "Print handover receipt (incoming)",
+    "viewReturnRecord": "View return record",
+    "viewNewAssignment": "View new assignment"
   }
 }

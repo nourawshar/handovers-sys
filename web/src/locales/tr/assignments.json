@@ -244,7 +244,8 @@
     "showSnapshot": "Anlık görüntüyü göster",
     "hideSnapshot": "Anlık görüntüyü gizle",
     "information": "Bilgiler",
-    "returnRecord": "İade kaydı"
+    "returnRecord": "İade kaydı",
+    "moveAssignment": "Zimmet devri"
   },
   "wizard": {
     "title": "Demirbaş zimmetle",
@@ -541,5 +542,23 @@
   },
   "receipt": {
     "printPdf": "Yazdır / PDF olarak kaydet"
+  },
+  "move": {
+    "title": "Zimmet devri",
+    "subtitle": "Bu zimmeti kapatıp aynı cihazları başka bir çalışana devret",
+    "notes": "İade notu (isteğe bağlı)",
+    "countsHint": "Girdiğin sohbet sayıları yeni zimmetin başlangıç değerleri olur.",
+    "next": "Yeni çalışana geç",
+    "targetEmployee": "Yeni çalışan",
+    "seatOptional": "Koltuk adı (isteğe bağlı)",
+    "seatHint": "Çağrı merkezi çalışanı için koltuk zorunludur — telefonunda kullandığı ad.",
+    "confirm": "Zimmeti devret",
+    "pickEmployee": "Önce yeni çalışanı seçin.",
+    "failed": "Zimmet devredilemedi.",
+    "done": "{{from}} her şeyi iade etti; zimmet artık {{to}} adına.",
+    "printReturn": "İade belgesini yazdır (eski çalışan)",
+    "printHandover": "Teslim belgesini yazdır (yeni çalışan)",
+    "viewReturnRecord": "İade kaydını gör",
+    "viewNewAssignment": "Yeni zimmeti gör"
   }
 }

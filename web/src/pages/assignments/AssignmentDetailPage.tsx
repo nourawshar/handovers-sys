@@ -203,7 +203,10 @@ export default function AssignmentDetailPage() {
             </>
           )}
           {isAdmin && a.status === 'ACTIVE' && (
-            <Link to={`/assignments/${a.id}/return`}><Button><ArrowRightLeft className="h-4 w-4" /> {t('detail.returnDevice')}</Button></Link>
+            <>
+              <Link to={`/assignments/${a.id}/return`}><Button><ArrowRightLeft className="h-4 w-4" /> {t('detail.returnDevice')}</Button></Link>
+              <Link to={`/assignments/${a.id}/move`}><Button variant="secondary"><ArrowRightLeft className="h-4 w-4" /> {t('detail.moveAssignment')}</Button></Link>
+            </>
           )}
         </div>
       </div>
